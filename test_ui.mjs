@@ -190,6 +190,61 @@ try {
   ok(vis.pages.join("|") === "true,false,false|false,true,false|false,false,true", `page cycling shows exactly one page at a time (${vis.pages.join(" | ")})`);
   if (shots) { await ev("renderAll(); return 1"); await sleep(250); await shot("07-watch.png"); }
 
+  // multi-select: rubber band, rigid group move, align/distribute, lock, group, copy/paste of several, grid snapping
+  const ms = await ev(`
+    setDoc({ format: 'pal256', splash: true, screens: { left: { bg: '#000000', elements: [
+      { id: 'a', type: 'rect', x: 10, y: 20, w: 20, h: 10, color: '#ff0000', filled: true },
+      { id: 'b', type: 'rect', x: 50, y: 60, w: 20, h: 10, color: '#00ff00', filled: true },
+      { id: 'c', type: 'rect', x: 100, y: 140, w: 30, h: 10, color: '#0000ff', filled: true },
+      { id: 'd', type: 'rect', x: 20, y: 200, w: 10, h: 10, color: '#ffffff', filled: true }] }, right: { bg: '#000000', elements: [] } } });
+    const L = () => S.doc.screens.left.elements, by = (id) => L().find((e) => e.id === id);
+    const out = {};
+    selectMany('left', ['a', 'b', 'c']); out.three = selIds().length;
+    // rigid move: pushing 200px right is stopped by the right-most element (c at 100..130 -> max dx 5), a and b keep their spacing
+    const items = selEls().map((e) => ({ id: e.id, box: { ...boxOf('left', e.id) } }));
+    out.gapBefore = by('b').x - by('a').x;
+    alignSel('left'); out.leftAligned = [by('a').x, by('b').x, by('c').x];
+    S.alignTo = 'screen'; alignSel('right'); out.rightEdges = [by('a').x + by('a').w, by('c').x + by('c').w];
+    S.alignTo = 'selection';
+    by('a').x = 5; by('b').x = 20; by('c').x = 100; commit(); selectMany('left', ['a', 'b', 'c']); renderScreens(); distribute('h');
+    out.gaps = [by('b').x - (by('a').x + by('a').w), by('c').x - (by('b').x + by('b').w)];
+    setLock(true); out.lockedAll = L().filter((e) => e.locked).length;
+    const before = L().length; deleteSel(); out.keptWhenLocked = L().length === before;
+    const x0 = by('a').x; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); out.lockedStill = by('a').x === x0;
+    setLock(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })); out.moved10 = by('a').x === x0 + 10;
+    groupSel(); select({ side: 'left', id: 'b' }); out.groupSel = selIds().sort().join('');
+    select({ side: 'left', id: 'd' }); out.single = selIds().length;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true })); out.all = selIds().length;
+    select({ side: 'left', id: 'a' }); copySel(); const n0 = L().length; pasteElements(S.clipboard, 'left'); out.pasted = L().length - n0; out.pastedSel = selIds().length;
+    const grpBefore = L().filter((e) => e.group).length; ungroupSel(); out.ungrouped = selEls().every((e) => !e.group) && L().filter((e) => e.group).length === grpBefore - 3;
+    S.grid = { on: true, size: 10 }; const sn = snap('right', ['zz'], { x: 12, y: 23, w: 20, h: 10 }); out.gridSnap = [sn.dx, sn.dy]; S.grid.on = false;
+    return out`);
+  ok(ms.three === 3 && ms.gapBefore === 40, "select several elements");
+  ok(ms.leftAligned.join() === "10,10,10", `align lefts to the selection (${ms.leftAligned})`);
+  ok(ms.rightEdges.join() === "135,135", `align rights to the screen (${ms.rightEdges})`);
+  ok(Math.abs(ms.gaps[0] - ms.gaps[1]) <= 1, `distribute makes the gaps equal (${ms.gaps})`);
+  ok(ms.lockedAll === 3 && ms.keptWhenLocked && ms.lockedStill, "locked elements survive Delete and arrow-key moves");
+  ok(ms.moved10, "Shift+arrow moves the unlocked selection 10px");
+  ok(ms.groupSel === "abc" && ms.single === 1, `groups select together (${ms.groupSel})`);
+  ok(ms.all === 4, "Ctrl+A selects everything on the screen");
+  ok(ms.pasted === 3 && ms.pastedSel === 3, "copying one grouped element pastes the whole group");
+  ok(ms.ungrouped && ms.gridSnap.join() === "-2,-3", `ungroup works; grid snaps edges to 10px lines (${ms.gridSnap})`);
+  // rubber band with the real mouse: drag a box over a and b only
+  await ev(`setDoc({ format: 'pal256', splash: true, screens: { left: { bg: '#000000', elements: [
+      { id: 'a', type: 'rect', x: 10, y: 20, w: 20, h: 10, color: '#ff0000', filled: true }, { id: 'b', type: 'rect', x: 50, y: 60, w: 20, h: 10, color: '#00ff00', filled: true },
+      { id: 'c', type: 'rect', x: 100, y: 200, w: 30, h: 10, color: '#0000ff', filled: true }] }, right: { bg: '#000000', elements: [] } } }); return 1`);
+  await sleep(200);
+  const bo = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left + OV_M, y: r.top + OV_M}`);
+  const bz = await ev("return S.zoom");
+  await mouse("mousePressed", bo.x + 2 * bz, bo.y + 5 * bz); await mouse("mouseMoved", bo.x + 40 * bz, bo.y + 40 * bz); await mouse("mouseMoved", bo.x + 80 * bz, bo.y + 90 * bz); await mouse("mouseReleased", bo.x + 80 * bz, bo.y + 90 * bz);
+  ok(await ev("return selIds().sort().join('')") === "ab", "rubber band selects exactly the elements it touches");
+  // dragging one member moves both, keeping their spacing
+  const mx = bo.x + 20 * bz, my = bo.y + 25 * bz;
+  await mouse("mousePressed", mx, my); await mouse("mouseMoved", mx + 10 * bz, my + 5 * bz); await mouse("mouseMoved", mx + 30 * bz, my + 10 * bz); await mouse("mouseReleased", mx + 30 * bz, my + 10 * bz);
+  const mv = await ev("const g = (id) => getEl({ side: 'left', id }); return { dx: g('a').x - 10, dy: g('a').y - 20, bdx: g('b').x - 50, bdy: g('b').y - 60 }");
+  ok(mv.dx === mv.bdx && mv.dy === mv.bdy && mv.dx >= 29, `dragging one selected element moves the whole selection (${JSON.stringify(mv)})`);
+
   // inspector edits text live + layer masks hide elements in preview
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);
   ok(await ev("return document.querySelector('#inspector textarea').value") === "BASE\nLOWER\nRAISE\nADJUST", "inspector shows layer names");

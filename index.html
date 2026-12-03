@@ -129,6 +129,9 @@
   <select id="zoomSel" title="Zoom">
     <option value="auto" selected>Auto</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option>
   </select>
+  <label title="Show a grid and snap to it (Alt while dragging skips snapping)"><input type="checkbox" id="gridOn" /> Grid</label>
+  <select id="gridSize" title="Grid size in screen pixels"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
+  <button id="pngBtn" title="Save a picture of both screens (for sharing or a README)">PNG</button>
   <div class="sep"></div>
   <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
   <button id="flashBtn" title="Put one half in bootloader (BOOT or double-tap reset), then click">Flash</button>
@@ -309,7 +312,7 @@ const cssRgb = (rgb) => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
 // state
 const S = {
   doc: null, fonts: {}, fontList: [], images: {}, presets: {}, meta: { rgbModes: [], backlightLevels: 10 },
-  side: "left", sel: null, zoom: 3, clipboard: null,
+  side: "left", sel: null, extra: [], band: null, grid: { on: false, size: 5 }, alignTo: "selection", zoom: 3, clipboard: null,
   undo: [], redo: [], lastCommit: { key: null, t: 0 },
   sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
     capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true,
@@ -848,8 +851,8 @@ const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], 
 const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 // handle centers in overlay css px, pinned inside the overlay so huge images stay resizable
 function handlePositions(side) {
-  const el = S.sel && S.sel.side === side ? getEl(S.sel) : null;
-  if (!el || !RESIZABLE.has(el.type) || !visible(el)) return [];
+  const el = S.sel && S.sel.side === side && !S.extra.length ? getEl(S.sel) : null;
+  if (!el || el.locked || !RESIZABLE.has(el.type) || !visible(el)) return [];
   const z = S.zoom, maxX = W * z + 2 * OV_M - 5, maxY = H * z + 2 * OV_M - 5;
   return Object.entries(HANDLES).map(([k, [fx, fy]]) => ({
     k, x: Math.max(5, Math.min(maxX, OV_M + (el.x + fx * el.w) * z)), y: Math.max(5, Math.min(maxY, OV_M + (el.y + fy * el.h) * z)),
@@ -905,13 +908,29 @@ function drawOverlay(side) {
   }
   ctx.translate(m, m);
   ctx.lineWidth = Math.max(1, dpr);
+  if (S.grid.on) { // faint grid lines every S.grid.size screen pixels
+    ctx.strokeStyle = "#ffffff14";
+    ctx.beginPath();
+    for (let x = S.grid.size; x < W; x += S.grid.size) { ctx.moveTo(x * z + 0.5, 0); ctx.lineTo(x * z + 0.5, H * z); }
+    for (let y = S.grid.size; y < H; y += S.grid.size) { ctx.moveTo(0, y * z + 0.5); ctx.lineTo(W * z, y * z + 0.5); }
+    ctx.stroke();
+  }
+  const multi = S.extra.length > 0;
   for (const b of S.bboxes[side]) {
-    const isSel = S.sel && S.sel.side === side && S.sel.id === b.id;
+    const isSel = isSelected(side, b.id);
     const isHover = S.hover && S.hover.side === side && S.hover.id === b.id;
     if (!isSel && !isHover && !b.box.ghost) continue;
-    ctx.setLineDash(isSel ? [] : [4 * devicePixelRatio, 3 * devicePixelRatio]);
+    ctx.setLineDash(isSel && !(multi && b.id !== S.sel.id) ? [] : [4 * devicePixelRatio, 3 * devicePixelRatio]);
     ctx.strokeStyle = isSel ? "#5eb0ff" : b.box.ghost ? "#5eb0ff55" : "#5eb0ffaa";
     ctx.strokeRect(b.box.x * z + 0.5, b.box.y * z + 0.5, b.box.w * z - 1, b.box.h * z - 1);
+    if (getEl({ side, id: b.id })?.locked && (isSel || isHover)) { // small padlock marker in the corner
+      ctx.setLineDash([]); ctx.fillStyle = "#facc15"; ctx.fillRect((b.box.x + b.box.w) * z - 7 * dpr, b.box.y * z, 7 * dpr, 7 * dpr);
+    }
+  }
+  if (S.band && S.band.side === side) { // rubber band
+    const r = S.band, x = Math.min(r.x0, r.x1) * z, y = Math.min(r.y0, r.y1) * z;
+    ctx.setLineDash([3 * dpr, 3 * dpr]); ctx.fillStyle = "#5eb0ff22"; ctx.strokeStyle = "#5eb0ff";
+    ctx.fillRect(x, y, Math.abs(r.x1 - r.x0) * z, Math.abs(r.y1 - r.y0) * z); ctx.strokeRect(x + 0.5, y + 0.5, Math.abs(r.x1 - r.x0) * z, Math.abs(r.y1 - r.y0) * z);
   }
   ctx.setLineDash([]); ctx.strokeStyle = "#facc15";
   for (const g of S.guides[side]) {
@@ -975,14 +994,29 @@ function setupStage(stage, side) {
     }
     const id = hitTest(side, p.x, p.y);
     S.side = side;
-    if (!id) { select(null); return; }
-    select({ side, id });
-    const el = getEl(S.sel); const box = S.bboxes[side].find((b) => b.id === id).box;
-    S.drag = { side, id, start: p, orig: { x: el.x, y: el.y }, box: { ...box }, moved: false };
+    if (!id) { // empty space: start a rubber band (shift adds to the selection)
+      S.band = { side, x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey || e.ctrlKey, base: e.shiftKey || e.ctrlKey ? selIds() : [], moved: false };
+      if (!S.band.add) select(null);
+      ov.setPointerCapture(e.pointerId); return;
+    }
+    if (e.shiftKey || e.ctrlKey) { select({ side, id }, { toggle: true }); return; }
+    if (!isSelected(side, id)) select({ side, id });
+    else if (S.sel.id !== id) { const ids = selIds(); S.sel = { side, id }; S.extra = ids.filter((i) => i !== id); renderAll(); }
+    const items = selEls().filter((e2) => !e2.locked).map((e2) => ({ id: e2.id, orig: { x: e2.x, y: e2.y }, box: { ...boxOf(side, e2.id) }, image: e2.type === "image" }));
+    if (!items.length) { if (S.sel && getEl(S.sel)?.locked) status("Locked element: unlock it to move it", ""); return; }
+    S.drag = { side, id, items, start: p, moved: false, box: unionBox(items.map((i) => i.box)) };
     ov.setPointerCapture(e.pointerId);
   });
   ov.addEventListener("pointermove", (e) => {
     const p = pt(e);
+    if (S.band && S.band.side === side) {
+      const b = S.band; b.x1 = p.x; b.y1 = p.y; b.moved = true;
+      const r = { x: Math.min(b.x0, b.x1), y: Math.min(b.y0, b.y1), w: Math.abs(b.x1 - b.x0), h: Math.abs(b.y1 - b.y0) };
+      const hit = S.bboxes[side].filter((bb) => !bb.box.ghost && overlaps(bb.box, r)).map((bb) => bb.id);
+      const ids = [...new Set([...b.base, ...hit])];
+      if (JSON.stringify(ids) !== JSON.stringify(selIds())) selectMany(side, ids); else drawOverlay(side);
+      return;
+    }
     if (!S.drag) {
       const id = hitTest(side, p.x, p.y); const hv = id ? { side, id } : null;
       if (JSON.stringify(hv) !== JSON.stringify(S.hover)) { S.hover = hv; drawOverlay(side); }
@@ -1008,12 +1042,24 @@ function setupStage(stage, side) {
     }
     if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
     S.guides[side] = [];
-    if (!e.altKey) { const s = snap(side, d.id, { ...d.box, x: d.box.x + dx, y: d.box.y + dy }); dx += s.dx; dy += s.dy; S.guides[side] = s.guides; }
+    if (!e.altKey) { const s = snap(side, d.items.map((i) => i.id), { ...d.box, x: d.box.x + dx, y: d.box.y + dy }); dx += s.dx; dy += s.dy; S.guides[side] = s.guides; }
+    // keep every moved element on screen as a rigid body (images only need 1px visible)
+    let lx = -1e9, hx = 1e9, ly = -1e9, hy = 1e9;
+    for (const it of d.items) {
+      const b = it.box;
+      lx = Math.max(lx, it.image ? 1 - b.w - b.x : -b.x); hx = Math.min(hx, it.image ? W - 1 - b.x : W - (b.x + b.w));
+      ly = Math.max(ly, it.image ? 1 - b.h - b.y : -b.y); hy = Math.min(hy, it.image ? H - 1 - b.y : H - (b.y + b.h));
+    }
+    if (lx <= hx) dx = Math.max(lx, Math.min(hx, dx));
+    if (ly <= hy) dy = Math.max(ly, Math.min(hy, dy));
     if (dx || dy) d.moved = true;
-    const el = getEl({ side, id: d.id }); el.x = d.orig.x + dx; el.y = d.orig.y + dy; clampEl(el);
+    for (const it of d.items) { const el = getEl({ side, id: it.id }); el.x = it.orig.x + dx; el.y = it.orig.y + dy; clampEl(el); }
     renderScreens(); syncInspectorXY();
   });
-  const end = () => { if (!S.drag) return; const moved = S.drag.moved; S.drag = null; S.guides[side] = []; if (moved) commit(); renderAll(); };
+  const end = () => {
+    if (S.band) { const moved = S.band.moved; S.band = null; if (!moved && !S.sel) renderAll(); else renderAll(); return; }
+    if (!S.drag) return; const moved = S.drag.moved; S.drag = null; S.guides[side] = []; if (moved) commit(); renderAll();
+  };
   ov.addEventListener("pointerup", end); ov.addEventListener("pointercancel", end);
   ov.addEventListener("pointerleave", () => { if (S.hover) { S.hover = null; drawOverlay(side); } });
   ov.addEventListener("dblclick", () => { const inp = $("#inspector [data-primary]"); if (inp) { inp.focus(); inp.select?.(); } });
@@ -1039,11 +1085,12 @@ function snapEdges(side, id, box, k) {
 }
 
 // snap the moving box to screen edges/center and other elements' edges/centers
-function snap(side, id, box) {
+function snap(side, ids, box) {
+  ids = Array.isArray(ids) ? ids : [ids];
   // 67 = the firmware's center anchor (135/2 truncated), so centered text snaps exactly to it
   const xs = [{ v: 0 }, { v: Math.trunc(W / 2), c: true }, { v: W }], ys = [{ v: 0 }, { v: H / 2, c: true }, { v: H }];
   for (const b of S.bboxes[side]) {
-    if (b.id === id || b.box.ghost) continue;
+    if (ids.includes(b.id) || b.box.ghost) continue;
     xs.push({ v: b.box.x }, { v: b.box.x + b.box.w }, { v: b.box.x + Math.trunc(b.box.w / 2), c: true });
     ys.push({ v: b.box.y }, { v: b.box.y + b.box.h }, { v: b.box.y + Math.trunc(b.box.h / 2), c: true });
   }
@@ -1055,6 +1102,10 @@ function snap(side, id, box) {
     }
     return r && { d: Math.round(r.d), v: r.v };
   };
+  if (S.grid.on) { // nearest grid lines to the box edges
+    const g = S.grid.size, near = (v) => ({ v: Math.round(v / g) * g });
+    xs.push(near(box.x), near(box.x + box.w)); ys.push(near(box.y), near(box.y + box.h));
+  }
   const sx = best(xs, box.x, box.w), sy = best(ys, box.y, box.h);
   const guides = []; if (sx) guides.push({ axis: "x", v: sx.v }); if (sy) guides.push({ axis: "y", v: sy.v });
   return { dx: sx ? sx.d : 0, dy: sy ? sy.d : 0, guides };
@@ -1063,7 +1114,35 @@ function snap(side, id, box) {
 // =====================================================================================================================
 // document ops
 function getEl(ref) { if (!ref) return null; return S.doc.screens[ref.side].elements.find((e) => e.id === ref.id) || null; }
-function select(ref) { S.sel = ref; if (ref) S.side = ref.side; renderAll(); }
+// Selection = primary element (S.sel, what the inspector edits) + S.extra (more ids on the same screen). Elements sharing
+// a `group` always select together; `locked` elements can be selected but not moved, resized or deleted.
+const selIds = () => (S.sel ? [S.sel.id, ...S.extra] : []);
+const selEls = () => (S.sel ? selIds().map((id) => getEl({ side: S.sel.side, id })).filter(Boolean) : []);
+const isSelected = (side, id) => !!S.sel && S.sel.side === side && (S.sel.id === id || S.extra.includes(id));
+function groupIds(side, id) {
+  const el = getEl({ side, id });
+  return el && el.group ? S.doc.screens[side].elements.filter((e) => e.group === el.group).map((e) => e.id) : [id];
+}
+function select(ref, { toggle = false } = {}) {
+  if (!ref) { S.sel = null; S.extra = []; renderAll(); return; }
+  S.side = ref.side;
+  if (toggle && S.sel && S.sel.side === ref.side) {
+    const ids = selIds(), gids = groupIds(ref.side, ref.id);
+    const next = gids.every((g) => ids.includes(g)) ? ids.filter((i) => !gids.includes(i)) : [...new Set([...ids, ...gids])];
+    S.sel = next.length ? { side: ref.side, id: next[next.length - 1] } : null;
+    S.extra = next.filter((i) => S.sel && i !== S.sel.id);
+  } else {
+    S.sel = ref; S.extra = groupIds(ref.side, ref.id).filter((i) => i !== ref.id);
+  }
+  renderAll();
+}
+function selectMany(side, ids) {
+  const all = [...new Set(ids.flatMap((i) => groupIds(side, i)))];
+  S.side = side; S.sel = all.length ? { side, id: all[all.length - 1] } : null; S.extra = all.slice(0, -1);
+  renderAll();
+}
+const unlocked = () => selEls().filter((e) => !e.locked);
+function warnLocked() { status("Locked: unlock it first (Lock button in the inspector or the right-click menu)", "err"); }
 
 function commit(key = null) {
   const snapStr = JSON.stringify(S.doc);
@@ -1076,7 +1155,7 @@ function commit(key = null) {
 }
 function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push(u); S.doc = JSON.parse(u.before); S.current = u.before; afterHistory(); }
 function redo() { const u = S.redo.pop(); if (!u) return; S.undo.push(u); S.doc = JSON.parse(u.after); S.current = u.after; afterHistory(); }
-function afterHistory() { if (S.sel && !getEl(S.sel)) S.sel = null; S.lastCommit = { key: null, t: 0 }; scheduleSave(); renderAll(); }
+function afterHistory() { if (S.sel && !getEl(S.sel)) S.sel = null; S.extra = S.sel ? S.extra.filter((i) => getEl({ side: S.sel.side, id: i })) : []; S.lastCommit = { key: null, t: 0 }; scheduleSave(); renderAll(); }
 function updateUndoButtons() { $("#undoBtn").disabled = !S.undo.length; $("#redoBtn").disabled = !S.redo.length; }
 
 let saveTimer = null;
@@ -1107,36 +1186,78 @@ function placeInGap(el, side) {
 }
 
 function deleteSel() {
-  if (!S.sel) return; const els = S.doc.screens[S.sel.side].elements;
-  const i = els.findIndex((e) => e.id === S.sel.id); if (i < 0) return;
-  els.splice(i, 1); S.sel = els[Math.min(i, els.length - 1)] ? { side: S.sel.side, id: els[Math.min(i, els.length - 1)].id } : null;
+  const els = selEls(); if (!els.length) return;
+  const del = els.filter((e) => !e.locked);
+  if (!del.length) return warnLocked();
+  const list = S.doc.screens[S.sel.side].elements, first = list.indexOf(del[0]);
+  S.doc.screens[S.sel.side].elements = list.filter((e) => !del.includes(e));
+  const left = S.doc.screens[S.sel.side].elements, side = S.sel.side;
+  S.sel = left.length ? { side, id: left[Math.min(first, left.length - 1)].id } : null; S.extra = [];
   commit(); renderAll();
+  if (del.length < els.length) status(`${els.length - del.length} locked element(s) were kept`, "err");
 }
 function duplicateSel(toSide) {
-  const el = getEl(S.sel); if (!el) return;
-  const copy = { ...clone(el), id: uid() };
-  const side = toSide || S.sel.side;
-  if (!toSide) { copy.x += 6; copy.y += 6; }
-  clampEl(copy);
-  const els = S.doc.screens[side].elements;
-  if (toSide) els.push(copy); else els.splice(els.findIndex((e) => e.id === el.id) + 1, 0, copy);
-  commit(); select({ side, id: copy.id });
+  const els = selEls(); if (!els.length) return;
+  const side = toSide || S.sel.side, list = S.doc.screens[side].elements, groups = new Map(), copies = [];
+  for (const el of els) {
+    const copy = { ...clone(el), id: uid() };
+    if (el.group) { if (!groups.has(el.group)) groups.set(el.group, "g" + uid()); copy.group = groups.get(el.group); }
+    if (!toSide) { copy.x += 6; copy.y += 6; }
+    clampEl(copy); copies.push(copy);
+  }
+  if (toSide) list.push(...copies); else list.splice(list.indexOf(els.at(-1)) + 1, 0, ...copies);
+  commit(); selectMany(side, copies.map((c) => c.id));
 }
 function moveOrder(delta) {
-  if (!S.sel) return; const els = S.doc.screens[S.sel.side].elements;
-  const i = els.findIndex((e) => e.id === S.sel.id), j = i + delta;
-  if (i < 0 || j < 0 || j >= els.length) return;
-  [els[i], els[j]] = [els[j], els[i]]; commit(); renderAll();
+  const list = S.doc.screens[S.sel?.side]?.elements; if (!list) return;
+  const ids = new Set(selIds()), idx = list.map((e, i) => (ids.has(e.id) ? i : -1)).filter((i) => i >= 0);
+  if (!idx.length) return;
+  for (const i of delta > 0 ? [...idx].reverse() : idx) { // move each selected element one step, without jumping over another selected one
+    const j = i + delta;
+    if (j < 0 || j >= list.length || ids.has(list[j].id)) continue;
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  commit(); renderAll();
 }
+function boxOf(side, id) { return S.bboxes[side].find((x) => x.id === id)?.box; }
+const unionBox = (boxes) => boxes.reduce((u, b) => (u ? union(u, b) : { ...b }), null);
 function alignSel(how) {
-  const el = getEl(S.sel); if (!el) return;
-  const b = S.bboxes[S.sel.side].find((x) => x.id === el.id)?.box; if (!b) return;
-  let dx = 0, dy = 0;
-  if (how === "left") dx = -b.x; if (how === "hcenter") dx = Math.round((W - b.w) / 2) - b.x; if (how === "right") dx = W - b.w - b.x;
-  if (how === "top") dy = -b.y; if (how === "vcenter") dy = Math.round((H - b.h) / 2) - b.y; if (how === "bottom") dy = H - b.h - b.y;
-  if (how === "gap") { dx = Math.round((W - b.w) / 2) - b.x; el.x += dx; placeInGap(el, S.sel.side); commit(); renderAll(); return; }
-  el.x += dx; el.y += dy; clampEl(el); commit(); renderAll();
+  const els = unlocked(); if (!els.length) return warnLocked();
+  const side = S.sel.side, ref = els.length > 1 && S.alignTo === "selection" ? unionBox(els.map((e) => boxOf(side, e.id)).filter(Boolean)) : { x: 0, y: 0, w: W, h: H };
+  if (how === "gap" && els.length === 1) {
+    const el = els[0], b = boxOf(side, el.id); if (!b) return;
+    el.x += Math.round((W - b.w) / 2) - b.x; placeInGap(el, side); commit(); renderAll(); return;
+  }
+  for (const el of els) {
+    const b = boxOf(side, el.id); if (!b) continue;
+    let dx = 0, dy = 0;
+    if (how === "left") dx = ref.x - b.x; if (how === "hcenter") dx = Math.round(ref.x + (ref.w - b.w) / 2) - b.x; if (how === "right") dx = ref.x + ref.w - b.w - b.x;
+    if (how === "top") dy = ref.y - b.y; if (how === "vcenter") dy = Math.round(ref.y + (ref.h - b.h) / 2) - b.y; if (how === "bottom") dy = ref.y + ref.h - b.h - b.y;
+    el.x += dx; el.y += dy; clampEl(el);
+  }
+  commit(); renderAll();
 }
+// spread 3+ elements so the gaps between them are equal (first and last stay put)
+function distribute(axis) {
+  const els = unlocked(), side = S.sel.side; if (els.length < 3) return;
+  const horiz = axis === "h", boxes = els.map((e) => ({ e, b: boxOf(side, e.id) })).filter((o) => o.b).sort((a, c) => (horiz ? a.b.x - c.b.x : a.b.y - c.b.y));
+  const first = boxes[0].b, last = boxes.at(-1).b, total = horiz ? last.x + last.w - first.x : last.y + last.h - first.y;
+  const gap = (total - boxes.reduce((n, o) => n + (horiz ? o.b.w : o.b.h), 0)) / (boxes.length - 1);
+  let pos = horiz ? first.x : first.y;
+  for (const { e, b } of boxes) {
+    const d = Math.round(pos) - (horiz ? b.x : b.y);
+    if (horiz) e.x += d; else e.y += d;
+    clampEl(e); pos += (horiz ? b.w : b.h) + gap;
+  }
+  commit(); renderAll();
+}
+function setLock(on) { const els = selEls(); if (!els.length) return; for (const e of els) e.locked = on || undefined; commit(); renderAll(); }
+function groupSel() {
+  const els = selEls(); if (els.length < 2) return;
+  const g = "g" + uid(); for (const e of els) e.group = g;
+  commit(); renderAll(); status(`Grouped ${els.length} elements (click one to select all; Ungroup in the inspector)`, "ok");
+}
+function ungroupSel() { for (const e of selEls()) delete e.group; S.extra = S.extra.slice(); commit(); renderAll(); }
 
 // =====================================================================================================================
 // images
@@ -1184,16 +1305,17 @@ function renderList() {
   const els = S.doc.screens[S.side].elements;
   if (!els.length) list.append(h("div", { class: "empty" }, "Nothing here yet. Add something above, or pick a preset."));
   els.forEach((el) => {
-    const sel = S.sel && S.sel.side === S.side && S.sel.id === el.id;
+    const sel = isSelected(S.side, el.id);
     const masked = Array.isArray(el.layers) && el.layers.length;
     list.append(h("div", {
-      class: `elrow${sel ? " sel" : ""}${el.hidden ? " hidden" : ""}`, onclick: () => select({ side: S.side, id: el.id }),
+      class: `elrow${sel ? " sel" : ""}${el.hidden ? " hidden" : ""}`, onclick: (e) => select({ side: S.side, id: el.id }, { toggle: e.shiftKey || e.ctrlKey }),
       onmouseenter: () => { S.hover = { side: S.side, id: el.id }; drawOverlay(S.side); },
       onmouseleave: () => { S.hover = null; drawOverlay(S.side); },
     },
       h("span", { class: "ic" }, TYPES[el.type].ic),
       h("span", { class: "nm", title: elName(el) }, elName(el), masked ? h("span", { class: "muted" }, ` · L${el.layers.map((l) => l + 1).join(",")}`) : null,
-        hasWhen(el) ? h("span", { class: "muted", title: "Has 'Show when' conditions" }, " · ⚑") : null),
+        hasWhen(el) ? h("span", { class: "muted", title: "Has 'Show when' conditions" }, " · ⚑") : null,
+        el.group ? h("span", { class: "muted", title: "Grouped: selects together" }, " · ⛓") : null, el.locked ? h("span", { class: "muted", title: "Locked" }, " · 🔒") : null),
       h("button", { class: "eye", title: el.hidden ? "Show (also included in build)" : "Hide (excluded from build)", onclick: (e) => { e.stopPropagation(); el.hidden = !el.hidden; commit(); renderAll(); } }, el.hidden ? "◌" : "●")));
   });
 }
@@ -1247,8 +1369,9 @@ function renderInspector() {
       field("Right bg", colorCtl(S.doc.screens.right, "bg", "bgright", true)));
     return;
   }
+  if (S.extra.length) { renderMultiInspector(box); return; }
   const side = S.sel.side;
-  const set = (k, v, key = k) => { el[k] = v; clampEl(el); commit(el.id + key); renderScreens(); renderList(); renderWarnings(); syncInspectorXY(); };
+  const set = (k, v, key = k) => { if (el.locked && (k === "x" || k === "y" || k === "w" || k === "h" || k === "scale")) return warnLocked(); el[k] = v; clampEl(el); commit(el.id + key); renderScreens(); renderList(); renderWarnings(); syncInspectorXY(); };
 
   box.append(h("div", { class: "insp-title" },
     h("span", { class: "ic", style: "color:var(--accent);font-weight:700" }, TYPES[el.type].ic),
@@ -1259,6 +1382,7 @@ function renderInspector() {
     h("button", { title: "Cut (Ctrl+X)", onclick: () => copySel(true) }, "Cut"),
     h("button", { title: "Copy (Ctrl+C); paste with Ctrl+V or right-click → Paste here", onclick: () => copySel() }, "Copy"),
     h("button", { title: "Duplicate (Ctrl+D)", onclick: () => duplicateSel() }, "Duplicate"),
+    h("button", { class: el.locked ? "on" : "", title: "Lock: can't be moved, resized or deleted by accident", onclick: () => setLock(!el.locked) }, el.locked ? "🔒 Locked" : "Lock"),
     h("button", { title: `Copy to the ${side === "left" ? "right" : "left"} screen`, onclick: () => duplicateSel(side === "left" ? "right" : "left") }, side === "left" ? "→ Right" : "← Left"),
     h("button", { class: "danger", title: "Delete (Del)", onclick: deleteSel }, "Delete")));
 
@@ -1421,6 +1545,25 @@ function renderInspector() {
   if (!visible(el) && !el.hidden) box.append(h("div", { class: "muted" }, "Hidden in the current simulator state. ",
     Array.isArray(el.layers) && el.layers.length && !el.layers.includes(S.sim.layer)
       ? h("a", { href: "#", style: "color:var(--accent)", onclick: (e) => { e.preventDefault(); S.sim.layer = el.layers[0]; renderSim(); renderAll(); } }, "Jump to its layer") : null));
+}
+
+function renderMultiInspector(box) {
+  const els = selEls(), side = S.sel.side, locked = els.filter((e) => e.locked).length, grouped = els.some((e) => e.group);
+  box.append(h("h3", {}, `${els.length} elements selected`),
+    h("div", { class: "muted" }, "Drag to move them together · Shift+click adds or removes · drag on empty space to box-select · Ctrl+A selects all on this screen."));
+  const row = (label, kids) => box.append(field(label, h("div", { class: "alignbar" }, ...kids)));
+  const btn = (txt, title, fn, cls = "icon") => h("button", { class: cls, title, onclick: fn }, txt);
+  box.append(field("Align to", h("select", { onchange: (e) => { S.alignTo = e.target.value; } },
+    h("option", { value: "selection", selected: S.alignTo === "selection" }, "the selection"), h("option", { value: "screen", selected: S.alignTo === "screen" }, "the screen"))));
+  row("Align", [["left", "⇤", "left edges"], ["hcenter", "↔", "centers horizontally"], ["right", "⇥", "right edges"], ["top", "⤒", "top edges"], ["vcenter", "↕", "centers vertically"], ["bottom", "⤓", "bottom edges"]]
+    .map(([k, t, tip]) => btn(t, `Align ${tip}`, () => alignSel(k))));
+  row("Distribute", [btn("⇔ Horizontally", "Equal gaps between elements, left to right (3+)", () => distribute("h"), ""), btn("⇕ Vertically", "Equal gaps between elements, top to bottom (3+)", () => distribute("v"), "")]);
+  row("Group", [btn(grouped ? "Regroup" : "Group", "Select and move these together from now on", groupSel, ""), grouped ? btn("Ungroup", "Break the group(s) apart", ungroupSel, "") : null].filter(Boolean));
+  row("Lock", [btn(locked === els.length ? "🔒 Unlock" : "Lock", "Locked elements can't be moved, resized or deleted by accident", () => setLock(locked !== els.length), "")]);
+  row("Order", [btn("↑ Backward", "Draw earlier [", () => moveOrder(-1), ""), btn("↓ Forward", "Draw later ]", () => moveOrder(1), "")]);
+  row("Edit", [btn("Cut", "Ctrl+X", () => copySel(true), ""), btn("Copy", "Ctrl+C", () => copySel(), ""), btn("Duplicate", "Ctrl+D", () => duplicateSel(), ""),
+    btn(side === "left" ? "→ Right" : "← Left", "Copy all to the other screen", () => duplicateSel(side === "left" ? "right" : "left"), ""), btn("Delete", "Del", deleteSel, "danger")]);
+  box.append(h("div", { class: "muted", style: "margin-top:4px" }, els.map(elName).join(" · ")));
 }
 
 function syncInspectorXY() { const el = getEl(S.sel); if (!el) return; for (const i of $$("#inspector [data-xy]")) if (document.activeElement !== i) i.value = el[i.dataset.xy]; }
@@ -1649,36 +1792,39 @@ async function doStock() {
 // clipboard: elements travel as JSON on the system clipboard (works across tabs and reloads); pasting an
 // image from another app adds it as an image, pasting plain text adds a Text element
 const isTyping = (t) => /INPUT|TEXTAREA|SELECT/.test(t.tagName) && t.type !== "checkbox" && t.type !== "range";
-const clipJson = (el) => JSON.stringify({ lcdStudio: 1, elements: [clone(el)] });
+const clipJson = (els) => JSON.stringify({ lcdStudio: 1, elements: els.map(clone) });
 
 function copySel(cut = false, clipboardData = null) {
-  const el = getEl(S.sel); if (!el) return false;
-  S.clipboard = clone(el);
-  if (clipboardData) clipboardData.setData("text/plain", clipJson(el));
-  else navigator.clipboard?.writeText(clipJson(el)).catch(() => {});
+  const els = selEls(); if (!els.length) return false;
+  if (cut && els.some((e) => e.locked)) { warnLocked(); return false; }
+  S.clipboard = els.map(clone);
+  if (clipboardData) clipboardData.setData("text/plain", clipJson(els));
+  else navigator.clipboard?.writeText(clipJson(els)).catch(() => {});
   if (cut) deleteSel();
-  status(cut ? `Cut ${elName(el)}` : `Copied ${elName(el)}`, "ok");
+  status(`${cut ? "Cut" : "Copied"} ${els.length > 1 ? `${els.length} elements` : elName(els[0])}`, "ok");
   return true;
 }
 
-// at: screen pixel to center the pasted element on (context menu), else offset so it doesn't hide its source
+// at: screen pixel to center the pasted element(s) on (context menu), else offset so they don't hide their source
 function pasteElements(els, side = S.side, at = null) {
-  const added = [];
+  const list = S.doc.screens[side].elements, groups = new Map(), added = [];
   for (const src of els) {
     if (!src || !TYPES[src.type]) continue;
     if (src.type === "image" && !S.images[src.asset]) { status("That image isn't in this studio's library; drop the file in instead", "err"); continue; }
     const el = { ...clone(src), id: uid() };
-    clampEl(el);
-    const list = S.doc.screens[side].elements;
-    if (at) {
-      const b = drawEl(new Raster([0, 0, 0]), el, S.doc.screens[side]).box;
-      el.x += Math.round(at.x - (b.x + b.w / 2)); el.y += Math.round(at.y - (b.y + b.h / 2)); clampEl(el);
-    } else {
-      for (let i = 0; i < 20 && list.some((o) => o.type === el.type && o.x === el.x && o.y === el.y); i++) { el.x += 6; el.y += 6; clampEl(el); }
-    }
-    list.push(el); added.push(el);
+    if (el.group) { if (!groups.has(el.group)) groups.set(el.group, "g" + uid()); el.group = groups.get(el.group); }
+    clampEl(el); added.push(el);
   }
-  if (added.length) { commit(); select({ side, id: added.at(-1).id }); status(`Pasted ${elName(added.at(-1))}`, "ok"); }
+  if (!added.length) return;
+  const scr = S.doc.screens[side], boxes = added.map((el) => drawEl(new Raster([0, 0, 0]), el, scr).box);
+  if (at) {
+    const u = unionBox(boxes), dx = Math.round(at.x - (u.x + u.w / 2)), dy = Math.round(at.y - (u.y + u.h / 2));
+    for (const el of added) { el.x += dx; el.y += dy; clampEl(el); }
+  } else {
+    for (let i = 0; i < 20 && added.every((el) => list.some((o) => o.type === el.type && o.x === el.x && o.y === el.y)); i++) for (const el of added) { el.x += 6; el.y += 6; clampEl(el); }
+  }
+  list.push(...added); commit(); selectMany(side, added.map((e) => e.id));
+  status(`Pasted ${added.length > 1 ? `${added.length} elements` : elName(added[0])}`, "ok");
 }
 
 document.addEventListener("copy", (e) => { if (!isTyping(e.target) && !$("dialog[open]") && copySel(false, e.clipboardData)) e.preventDefault(); });
@@ -1691,7 +1837,7 @@ document.addEventListener("paste", (e) => {
   const text = e.clipboardData.getData("text/plain");
   try { const d = JSON.parse(text); if (d && d.lcdStudio === 1) { pasteElements(d.elements); return; } } catch {}
   if (text.trim()) { addElement("text", S.side, { text: cps(text.trim().split("\n")[0], MAX_TEXT) }); return; }
-  if (S.clipboard) pasteElements([S.clipboard]);
+  if (S.clipboard) pasteElements(S.clipboard);
 });
 
 // right-click menu on the screens
@@ -1705,9 +1851,10 @@ function openMenu(ev, side, at) {
       item("Cut", "Ctrl+X", () => copySel(true)),
       item("Copy", "Ctrl+C", () => copySel()),
     ] : null,
-    item("Paste here", "Ctrl+V", () => pasteElements([S.clipboard], side, at), !S.clipboard),
+    item("Paste here", "Ctrl+V", () => pasteElements(S.clipboard, side, at), !S.clipboard),
     el ? [
       h("hr"),
+      item(el.locked ? "Unlock" : "Lock", "", () => setLock(!el.locked)),
       item("Duplicate", "Ctrl+D", () => duplicateSel()),
       item(`Copy to ${other} screen`, "", () => duplicateSel(other)),
       item("Draw on top", "]", () => moveOrder(1)),
@@ -1734,22 +1881,46 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicateSel(); return; }
   if (e.key === "Escape") { closeMenu(); select(null); return; }
+  if (mod && e.key.toLowerCase() === "a") { e.preventDefault(); selectMany(S.side, S.doc.screens[S.side].elements.map((x) => x.id)); return; }
   if (!S.sel) return;
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSel(); return; }
   if (e.key === "[") { moveOrder(-1); return; }
   if (e.key === "]") { moveOrder(1); return; }
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (d) {
-    e.preventDefault(); const el = getEl(S.sel), k = e.shiftKey ? 10 : 1;
-    if (e.altKey && RESIZABLE.has(el.type)) { el.w += d[0] * k; el.h += d[1] * k; clampEl(el); commit(el.id + "resize"); renderAll(); return; }
-    el.x += d[0] * k; el.y += d[1] * k; clampEl(el); commit(el.id + "nudge"); renderScreens(); syncInspectorXY();
+    e.preventDefault(); const els = unlocked(), k = e.shiftKey ? 10 : 1;
+    if (!els.length) return warnLocked();
+    if (e.altKey) { const rs = els.filter((x) => RESIZABLE.has(x.type)); for (const x of rs) { x.w += d[0] * k; x.h += d[1] * k; clampEl(x); } if (rs.length) { commit(S.sel.id + "resize"); renderAll(); } return; }
+    for (const x of els) { x.x += d[0] * k; x.y += d[1] * k; clampEl(x); }
+    commit(S.sel.id + "nudge"); renderScreens(); syncInspectorXY();
   }
 });
+
+// grid + PNG export
+function saveGrid() { try { localStorage.setItem("lcdGrid", JSON.stringify(S.grid)); } catch {} }
+function exportPng() {
+  const sc = 4, pad = 28, gap = 56, bez = 10, label = 30, cw = W * sc + 2 * bez;
+  const c = document.createElement("canvas"); c.width = pad * 2 + gap + 2 * cw; c.height = pad * 2 + label + H * sc + 2 * bez;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#0c0e14"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingEnabled = false; ctx.font = "600 15px system-ui, sans-serif"; ctx.textAlign = "center";
+  SIDES.forEach((side, i) => {
+    const x = pad + i * (cw + gap), y = pad + label;
+    ctx.fillStyle = "#8b93a7"; ctx.fillText(side.toUpperCase(), x + cw / 2, pad + 12);
+    ctx.fillStyle = "#05060a"; ctx.strokeStyle = "#232836"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(x, y, cw, H * sc + 2 * bez, 12); ctx.fill(); ctx.stroke();
+    ctx.drawImage($(`.stage[data-side="${side}"] .lcd`), x + bez, y + bez, W * sc, H * sc);
+  });
+  c.toBlob((blob) => { const a = h("a", { href: URL.createObjectURL(blob), download: "lily58-lcd-mockup.png" }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); status("Saved lily58-lcd-mockup.png", "ok"); });
+}
 
 // =====================================================================================================================
 // boot
 function wire() {
   $("#undoBtn").onclick = undo; $("#redoBtn").onclick = redo;
+  $("#gridOn").onchange = (e) => { S.grid.on = e.target.checked; saveGrid(); SIDES.forEach(drawOverlay); };
+  $("#gridSize").onchange = (e) => { S.grid.size = +e.target.value; saveGrid(); SIDES.forEach(drawOverlay); };
+  $("#pngBtn").onclick = exportPng;
   $("#buildBtn").onclick = doBuild; $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
   $("#downloadBtn").onclick = () => { location.href = "/api/download"; };
   $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
@@ -1807,12 +1978,13 @@ function setDoc(layout) {
     d.screens[side].elements = (d.screens[side].elements || []).filter((el) => TYPES[el.type]);
     for (const el of d.screens[side].elements) { el.id ||= uid(); clampEl(el); }
   }
-  S.doc = d; S.sel = null; S.graphs = {};
+  S.doc = d; S.sel = null; S.extra = []; S.graphs = {};
   renderAll();
 }
 
 (async function boot() {
   wire();
+  try { const g = JSON.parse(localStorage.getItem("lcdGrid")); if (g && [4, 5, 8, 10, 15].includes(g.size)) { S.grid = { on: !!g.on, size: g.size }; $("#gridOn").checked = S.grid.on; $("#gridSize").value = g.size; } } catch {}
   S.zoomPref = "auto";
   try { const z = localStorage.getItem("lcdZoom"); if (["auto", "2", "3", "4"].includes(z)) { S.zoomPref = z; $("#zoomSel").value = z; } } catch {}
   try {
