@@ -111,6 +111,20 @@ try {
   ok(await ev("return S.doc.screens.left.elements.length") === 7, "Delete removes the selected element");
   await shot("02-edited.png");
 
+  // color picker opens on the element's current color, and typing a hex applies it live
+  const pk = await ev(`
+    const el = S.doc.screens.left.elements.find(e => e.type === 'lock' && e.lock === 'num'); el.offColor = '#12ab34'; commit(); select({side: 'left', id: el.id});
+    const btns = [...document.querySelectorAll('#inspector .swatchbtn')]; const off = btns[btns.length - 1]; off.click();
+    const startHex = document.querySelector('#picker input').value;
+    const inp = document.querySelector('#picker input'); inp.value = '#ff8000'; inp.dispatchEvent(new Event('input'));
+    const after = getEl(S.sel).offColor; const lcd = getComputedStyle(document.querySelectorAll('#picker .sw')[1]).backgroundColor;
+    closePicker(); return {startHex, after, lcd, open: !!document.querySelector('#picker')}`);
+  ok(pk.startHex === "#12ab34", `picker opens on the current color (${pk.startHex})`);
+  if (shots) { await ev(`const b = [...document.querySelectorAll('#inspector .swatchbtn')]; b[b.length - 1].click(); return 1`); await sleep(200); await shot("05-picker.png"); await ev("closePicker(); return 1"); }
+  ok(pk.after === "#ff8000" && !pk.open, "typing a hex in the picker updates the element");
+  ok(pk.lcd === "rgb(255, 125, 0)", // #ff8000 -> QMK hsv(21,255,255) -> color.c -> RGB565
+ `picker previews the RGB565 color the LCD shows (${pk.lcd})`);
+
   // clipboard: copy -> paste on the other screen, cut removes, pasting plain text makes a Text element
   const clip = await ev(`
     const fire = (type, dt) => document.dispatchEvent(new ClipboardEvent(type, { clipboardData: dt, bubbles: true, cancelable: true }));
