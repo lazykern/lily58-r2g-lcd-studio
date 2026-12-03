@@ -218,19 +218,41 @@ def font_payload(fonts: dict) -> list:
 # ---------------------------------------------------------------------------------------------------------------------
 # images
 
+MAX_SOURCE_PIXELS = 40_000_000  # per frame; guards against decompression bombs, not a practical limit
+
+
 def store_image(data_url: str) -> dict:
+    """Store an uploaded image. Anything larger than the biggest placeable size (4x the screen, 540x960) is
+    downscaled here -- extra pixels could never reach the LCD -- keeping aspect, every frame and its timing."""
     raw = base64.b64decode(data_url.split(",", 1)[-1])
+    iid = hashlib.sha1(raw).hexdigest()  # of the original upload, so re-uploading the same file dedupes
     im = Image.open(io.BytesIO(raw))
-    im.load()
+    if im.width * im.height > MAX_SOURCE_PIXELS:
+        raise ValueError(f"{im.width}x{im.height} is over {MAX_SOURCE_PIXELS // 1_000_000} megapixels")
     frames = getattr(im, "n_frames", 1)
     if frames > MAX_FRAMES:
         raise ValueError(f"{frames} frames; max {MAX_FRAMES}")
-    if im.width > 1024 or im.height > 1024:
-        raise ValueError("image larger than 1024px; downscale it first")
-    iid = hashlib.sha1(raw).hexdigest()
+    im.load()
+    meta = {"frames": frames, "format": im.format}
+    s = min(1.0, codegen.MAX_IMG_W / im.width, codegen.MAX_IMG_H / im.height)
+    if s < 1:
+        size = (max(1, round(im.width * s)), max(1, round(im.height * s)))
+        out, durations = [], []
+        for fr in ImageSequence.Iterator(im):
+            out.append(fr.convert("RGBA").resize(size, Image.LANCZOS))
+            durations.append(int(fr.info.get("duration") or 100))
+        buf = io.BytesIO()
+        if len(out) > 1:
+            out[0].save(buf, format="PNG", save_all=True, append_images=out[1:], duration=durations, loop=0)
+        else:
+            out[0].save(buf, format="PNG")
+        meta["original"] = [im.width, im.height]
+        raw, (w, h) = buf.getvalue(), size
+    else:
+        w, h = im.width, im.height
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     (IMAGES_DIR / f"{iid}.bin").write_bytes(raw)
-    meta = {"w": im.width, "h": im.height, "frames": frames, "format": im.format}
+    meta.update(w=w, h=h)
     (IMAGES_DIR / f"{iid}.json").write_text(json.dumps(meta))
     return {"id": iid, **meta}
 

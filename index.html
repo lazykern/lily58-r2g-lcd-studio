@@ -969,7 +969,7 @@ async function addImages(files, side = S.side, at = null) {
       S.doc.screens[side].elements.push(el);
       if (at) { el.x = Math.round(at.x - el.w / 2); el.y = Math.round(at.y - el.h / 2); clampEl(el); } else placeInGap(el, side);
       commit(); select({ side, id: el.id });
-      status(`Added ${file.name} (${info.w}×${info.h}${info.frames > 1 ? `, ${info.frames} frames` : ""})`, "ok");
+      status(`Added ${file.name} (${info.original ? `${info.original.join("×")} → ` : ""}${info.w}×${info.h}${info.frames > 1 ? `, ${info.frames} frames` : ""})`, "ok");
     } catch (e) { status(`${file.name}: ${e.message}`, "err"); }
   }
 }
@@ -1124,7 +1124,7 @@ function renderInspector() {
         const bpp = { pal256: 1, pal16: 0.5, rgb565: 2 }[S.doc.format] || 1, v = visibleRect(el);
         const est = Math.round((v.w * v.h * bpp * info.frames) / 1024);
         const cropped = v.w < el.w || v.h < el.h;
-        box.append(h("div", { class: "muted" }, `source ${info.w}×${info.h} · ${info.frames} frame${info.frames > 1 ? "s" : ""} · on screen ${v.w}×${v.h}${cropped ? " (rest is cropped)" : ""} · ≈${est} KB flash before compression`));
+        box.append(h("div", { class: "muted" }, `source ${info.w}×${info.h}${info.original ? ` (downscaled from ${info.original.join("×")}; 540×960 is the largest usable size)` : ""} · ${info.frames} frame${info.frames > 1 ? "s" : ""} · on screen ${v.w}×${v.h}${cropped ? " (rest is cropped)" : ""} · ≈${est} KB flash before compression`));
       }
       box.append(h("button", { onclick: () => { S.replaceTarget = { ...S.sel }; $("#imgFile").click(); } }, "Replace image…"));
       continue;

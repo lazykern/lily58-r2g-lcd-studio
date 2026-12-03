@@ -47,6 +47,13 @@ assert codegen.qmk_hsv("#ff0000") == "0, 255, 255" and codegen.qmk_hsv("accent")
 anim = server.store_image(data_url([sprite(0), sprite(1), sprite(2)]))
 still = server.store_image(data_url([sprite(0, 40, alpha=True)], "PNG"))
 assert anim["frames"] == 3 and still["frames"] == 1
+# huge uploads are downscaled to the largest placeable size (540x960), keeping aspect, frames and timing
+big = server.store_image(data_url([Image.new("RGB", (2000, 1500), (9, 9, 9))], "PNG"))
+assert (big["w"], big["h"], big["original"]) == (540, 405, [2000, 1500]), big
+big_anim = server.store_image(data_url([sprite(i, 1200) for i in range(3)]))
+assert (big_anim["w"], big_anim["h"], big_anim["frames"]) == (540, 540, 3), big_anim
+with Image.open(server.IMAGES_DIR / f"{big_anim['id']}.bin") as im:
+    assert [(im.seek(i), int(im.info["duration"]))[1] for i in range(im.n_frames)] == [120, 80, 200]
 
 jb = next(f["file"] for f in server.system_fonts() if "JetBrainsMonoNerdFontMono-Bold.ttf" in f["file"])
 font_id = server.create_font({"file": jb, "size": 16, "aa": True, "glyphs": ""})  # nerd-font terminal icon
