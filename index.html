@@ -1,0 +1,1285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lily58 LCD Studio</title>
+<style>
+  :root {
+    --bg: #0c0e14; --panel: #141821; --panel2: #1a1f2b; --border: #262c3a; --text: #e6e9f0; --muted: #8b93a7;
+    --accent: #5eb0ff; --accent2: #2f6fb8; --danger: #f87171; --ok: #4ade80; --warn: #fbbf24; --sel: #5eb0ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: #3a4357; background: #20263400; background: #212837; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent2); border-color: var(--accent); font-weight: 600; }
+  button.danger { color: #fecaca; border-color: #5b2330; background: #2a161b; }
+  button.icon { padding: 3px 7px; min-width: 26px; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  input[type=text], input[type=number], select, textarea { background: #0e1119; border: 1px solid var(--border); border-radius: 5px; padding: 4px 6px; min-width: 0; }
+  input[type=number] { width: 64px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=color] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; }
+  textarea { width: 100%; resize: vertical; }
+  label { cursor: pointer; }
+  h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+  header .brand { font-weight: 700; margin-right: 6px; }
+  header .brand span { color: var(--muted); font-weight: 400; }
+  header .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+  #status { margin-left: auto; color: var(--muted); max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--danger); } #status.busy { color: var(--warn); }
+
+  main { flex: 1; display: grid; grid-template-columns: 260px 1fr 310px; min-height: 0; }
+  aside { background: var(--panel); overflow-y: auto; overflow-x: hidden; padding: 12px; display: flex; flex-direction: column; gap: 16px; }
+  aside.left { border-right: 1px solid var(--border); }
+  aside.right { border-left: 1px solid var(--border); }
+  section.card { display: flex; flex-direction: column; gap: 8px; }
+
+  .palette { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .palette button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; }
+  .palette .ic { width: 18px; text-align: center; color: var(--accent); font-weight: 700; }
+
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { flex: 1; }
+  .ellist { display: flex; flex-direction: column; gap: 2px; }
+  .elrow { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px; cursor: pointer; border: 1px solid transparent; }
+  .elrow:hover { background: var(--panel2); }
+  .elrow.sel { border-color: var(--sel); background: #16233a; }
+  .elrow.hidden .nm { opacity: .4; text-decoration: line-through; }
+  .elrow .ic { width: 18px; text-align: center; color: var(--muted); font-size: 11px; }
+  .elrow .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .elrow .eye { background: none; border: none; padding: 0 3px; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 12px; padding: 6px; }
+
+  .center { overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 18px; gap: 12px; }
+  .screens { display: flex; gap: 36px; align-items: flex-start; }
+  .screen { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+  .screen .head { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+  .screen .head b { color: var(--text); letter-spacing: .06em; }
+  .screen.active .head b { color: var(--accent); }
+  .bezel { padding: 10px; background: #05060a; border-radius: 12px; border: 2px solid #232836; box-shadow: 0 8px 30px #0008; }
+  .screen.active .bezel { border-color: #2d4a73; }
+  .stage { position: relative; }
+  .stage canvas.lcd { display: block; image-rendering: pixelated; width: 100%; height: 100%; }
+  .stage .anims { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .stage .anims img { position: absolute; image-rendering: pixelated; }
+  .stage canvas.ov { position: absolute; inset: 0; cursor: default; touch-action: none; }
+  .stage.drop { outline: 2px dashed var(--accent); outline-offset: 4px; }
+  .hint { color: var(--muted); font-size: 12px; text-align: center; max-width: 640px; }
+  kbd { background: var(--panel2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; }
+
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .field { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 6px; }
+  .field > span { color: var(--muted); font-size: 12px; }
+  .field .ctl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .field .ctl > input[type=text], .field .ctl > select { flex: 1; width: 100%; }
+  .xy { display: flex; gap: 6px; align-items: center; }
+  .xy input { width: 58px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 3px; }
+  .chips button { padding: 1px 7px; font-size: 12px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .alignbar { display: flex; gap: 3px; flex-wrap: wrap; }
+  .insp-title { display: flex; align-items: center; gap: 6px; }
+  .insp-title input { flex: 1; font-weight: 600; }
+
+  .warn { color: var(--warn); font-size: 12px; display: flex; gap: 6px; cursor: pointer; }
+  .warn::before { content: "⚠"; }
+  .okline { color: var(--ok); font-size: 12px; }
+  .report { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+
+  .sim .field { grid-template-columns: 70px 1fr 34px; }
+  .sim output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; border: 1px solid #0006; vertical-align: middle; }
+
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 16px; max-width: min(760px, 92vw); width: 100%; }
+  dialog::backdrop { background: #0009; }
+  dialog h2 { margin: 0 0 12px; font-size: 16px; }
+  dialog pre { background: #0a0c12; border: 1px solid var(--border); border-radius: 6px; padding: 10px; max-height: 50vh; overflow: auto; font-size: 11px; white-space: pre-wrap; }
+  .fontrow { display: flex; align-items: center; gap: 8px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; }
+  .fontrow canvas { image-rendering: pixelated; background: #000; border-radius: 3px; }
+  .fontrow .nm { flex: 1; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Lily58 LCD Studio <span>· 135×240 ×2</span></div>
+  <select id="presetSel" title="Start from a preset (undoable)">
+    <option value="">Presets…</option>
+  </select>
+  <button class="icon" id="undoBtn" title="Undo (Ctrl+Z)">↶</button>
+  <button class="icon" id="redoBtn" title="Redo (Ctrl+Shift+Z)">↷</button>
+  <div class="sep"></div>
+  <button id="fontsBtn" title="Add fonts from your system or a TTF/OTF file">Fonts</button>
+  <button id="importBtn" title="Load a layout file (.json exported from the studio)">Import</button>
+  <button id="exportBtn" title="Save layout + images + fonts to one file">Export</button>
+  <select id="zoomSel" title="Zoom">
+    <option value="2">2×</option><option value="3" selected>3×</option><option value="4">4×</option>
+  </select>
+  <div class="sep"></div>
+  <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
+  <button id="flashBtn" title="Put one half in bootloader (BOOT or double-tap reset), then click">Flash</button>
+  <button id="downloadBtn" title="Download the .uf2">.uf2</button>
+  <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
+  <div id="status">Loading…</div>
+</header>
+
+<main>
+  <aside class="left">
+    <section class="card">
+      <h3>Add</h3>
+      <div class="palette" id="palette"></div>
+    </section>
+    <section class="card">
+      <h3>Elements</h3>
+      <div class="tabs">
+        <button data-side="left" class="sideTab">Left</button>
+        <button data-side="right" class="sideTab">Right</button>
+      </div>
+      <div class="ellist" id="elList"></div>
+      <div class="muted">Top of list draws first; lower rows draw on top.</div>
+    </section>
+  </aside>
+
+  <div class="center" id="center">
+    <div class="screens" id="screens"></div>
+    <div class="hint">
+      Drag to move · snaps to center &amp; other elements (<kbd>Alt</kbd> to skip) · <kbd>←↑→↓</kbd> nudge (<kbd>Shift</kbd> ×10)
+      · <kbd>Del</kbd> · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> · <kbd>[</kbd> <kbd>]</kbd> reorder
+      · drop images onto a screen · <a href="#" id="helpLink" style="color:var(--accent)">more</a>
+    </div>
+  </div>
+
+  <aside class="right">
+    <section class="card" id="inspector"></section>
+    <section class="card sim" id="simPanel"></section>
+    <section class="card" id="warnPanel"></section>
+    <section class="card" id="buildPanel"></section>
+  </aside>
+</main>
+
+<input type="file" id="imgFile" accept="image/png,image/gif,image/webp,image/jpeg" hidden multiple />
+<input type="file" id="importFile" accept="application/json,.json" hidden />
+
+<dialog id="fontsDlg">
+  <h2>Fonts</h2>
+  <div id="fontList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px"></div>
+  <h3>Add a font</h3>
+  <div class="grid2">
+    <div class="field"><span>System font</span><div class="ctl"><input type="text" id="sysFontSearch" list="sysFontList" placeholder="type to search… e.g. JetBrains" /></div></div>
+    <div class="field"><span>…or file</span><div class="ctl"><input type="file" id="fontFile" accept=".ttf,.otf" /></div></div>
+    <div class="field"><span>Size (px)</span><div class="ctl"><input type="number" id="fontSize" value="16" min="6" max="72" /></div></div>
+    <div class="field"><span>Smooth</span><div class="ctl"><label><input type="checkbox" id="fontAA" checked /> anti-aliased (mono4)</label></div></div>
+    <div class="field" style="grid-column:1/-1"><span>Extra glyphs</span><div class="ctl"><input type="text" id="fontGlyphs" placeholder="paste icons/accented letters (e.g. Nerd Font icons)" style="flex:1" /></div></div>
+  </div>
+  <datalist id="sysFontList"></datalist>
+  <div class="row" style="margin-top:12px;justify-content:flex-end">
+    <span class="muted" id="fontMsg" style="margin-right:auto"></span>
+    <button id="fontCreate" class="primary">Create font</button>
+    <button id="fontClose">Close</button>
+  </div>
+</dialog>
+
+<dialog id="logDlg">
+  <h2 id="logTitle">Build log</h2>
+  <pre id="logText"></pre>
+  <div class="row" style="justify-content:flex-end"><button id="logClose">Close</button></div>
+</dialog>
+
+<dialog id="confirmDlg">
+  <h2 id="confirmTitle"></h2>
+  <p id="confirmText" class="muted"></p>
+  <div class="row" style="justify-content:flex-end"><button id="confirmNo">Cancel</button><button id="confirmYes" class="primary">OK</button></div>
+</dialog>
+
+<dialog id="helpDlg">
+  <h2>How it works</h2>
+  <div class="muted" style="display:flex;flex-direction:column;gap:8px">
+    <div><b style="color:var(--text)">What you see is what gets flashed.</b> The preview draws with the real Pixellari bitmap fonts decoded from the firmware, the same clamping rules and the same RGB565 color math as the generated C code.</div>
+    <div><b style="color:var(--text)">Accent color</b> follows your RGB matrix hue/saturation live, like the stock UI. Change it in the simulator to preview.</div>
+    <div><b style="color:var(--text)">Show on layers</b> lets an element (e.g. a different character pose) appear only on some layers.</div>
+    <div><b style="color:var(--text)">Images</b>: PNG / GIF / WebP / APNG. Transparency is flattened onto the screen background. Pixel art stays crisp when scaled (nearest-neighbour). Animated images always draw on top of overlapping elements on the real screen.</div>
+    <div><b style="color:var(--text)">Dynamic elements</b> (values, locks, layer, bars…) repaint their own box with the background when they change, so avoid putting them over images.</div>
+    <div><b style="color:var(--text)">Flashing</b>: Build, then hold BOOT / double-tap reset on one half, click Flash, repeat for the other half. Your Vial keymap is kept.</div>
+    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+C/V copy/paste (works across screens) · [ ] move down/up the draw order · arrows nudge (Shift ×10) · Esc deselect · Ctrl+Enter build.</div>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="helpClose">Close</button></div>
+</dialog>
+
+<script>
+"use strict";
+// =====================================================================================================================
+// constants & tiny helpers
+const W = 135, H = 240, SIDES = ["left", "right"], MAX_LAYERS = 16, MAX_TEXT = 40, SNAP = 3;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : String(kid));
+  return e;
+};
+const clampI = (v, lo, hi, d) => { v = Math.round(Number(v)); if (!Number.isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
+const clampN = (v, lo, hi, d) => { v = Number(v); if (!Number.isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
+const cps = (s, n) => Array.from(String(s ?? "")).slice(0, n).join("");
+const uid = () => "e" + Math.random().toString(36).slice(2, 9);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const u8 = (v) => ((v % 256) + 256) % 256;
+
+async function api(method, path, body) {
+  const opt = { method, headers: { "X-Studio": "1" } };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) { const e = new Error((data && (data.error || data.log)) || r.statusText); e.data = data; throw e; }
+  return data;
+}
+
+function status(msg, cls = "") { const s = $("#status"); s.className = cls; s.innerHTML = ""; if (cls === "busy") s.append(h("span", { class: "spin" }), " "); s.append(msg); s.title = msg; }
+
+// =====================================================================================================================
+// color math -- mirrors QMK so preview pixels match the panel
+// '#rrggbb' -> QMK HSV888 exactly like codegen.qmk_hsv (python colorsys.rgb_to_hsv, then int(x*255))
+function hexToHsv(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+  const maxc = Math.max(r, g, b), minc = Math.min(r, g, b), v = maxc;
+  if (minc === maxc) return [0, 0, Math.trunc(v * 255)];
+  const s = (maxc - minc) / maxc;
+  const rc = (maxc - r) / (maxc - minc), gc = (maxc - g) / (maxc - minc), bc = (maxc - b) / (maxc - minc);
+  let hh = r === maxc ? bc - gc : g === maxc ? 2 + rc - bc : 4 + gc - rc;
+  hh = (hh / 6) % 1; if (hh < 0) hh += 1; // python's float modulo
+  return [Math.trunc(hh * 255), Math.trunc(s * 255), Math.trunc(v * 255)];
+}
+// quantum/color.c hsv_to_rgb_impl (no CIE), then RGB565 like qp_tft_panel
+function hsvToRgb([hh, s, v]) {
+  let rgb;
+  if (s === 0) rgb = [v, v, v];
+  else {
+    const region = Math.trunc((hh * 6) / 255), rem = u8((hh * 2 - region * 85) * 3);
+    const p = (v * (255 - s)) >> 8, q = (v * (255 - ((s * rem) >> 8))) >> 8, t = (v * (255 - ((s * (255 - rem)) >> 8))) >> 8;
+    rgb = region === 0 || region === 6 ? [v, t, p] : region === 1 ? [q, v, p] : region === 2 ? [p, v, t] : region === 3 ? [p, q, v] : region === 4 ? [t, p, v] : [v, p, q];
+  }
+  const r5 = rgb[0] >> 3, g6 = rgb[1] >> 2, b5 = rgb[2] >> 3;
+  return [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)];
+}
+// qp_internal_interpolate_palette: fg/bg blend in HSV for anti-aliased fonts
+const palCache = new Map();
+function palette(fg, bg, steps) {
+  const key = fg.join() + "|" + bg.join() + "|" + steps;
+  if (palCache.has(key)) return palCache.get(key);
+  let hf = fg[0], hb = bg[0];
+  if (hf - hb >= 128) hb += 256; else if (hf - hb <= -128) hb -= 256;
+  const out = [];
+  for (let i = 0; i < steps; i++) {
+    out.push(hsvToRgb([
+      u8(Math.trunc(((hf - hb) * i) / (steps - 1)) + hb),
+      u8(Math.trunc(((fg[1] - bg[1]) * i) / (steps - 1)) + bg[1]),
+      u8(Math.trunc(((fg[2] - bg[2]) * i) / (steps - 1)) + bg[2]),
+    ]));
+  }
+  if (palCache.size > 500) palCache.clear();
+  palCache.set(key, out);
+  return out;
+}
+const cssRgb = (rgb) => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+
+// =====================================================================================================================
+// state
+const S = {
+  doc: null, fonts: {}, fontList: [], images: {}, presets: {}, meta: { rgbModes: [], backlightLevels: 10 },
+  side: "left", sel: null, zoom: 3, clipboard: null,
+  undo: [], redo: [], lastCommit: { key: null, t: 0 },
+  sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false },
+  graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
+  building: false, lastBuild: null,
+};
+
+const accentHsv = () => [S.sim.hue, S.sim.sat, 255];
+const hsvOf = (spec) => (spec === "accent" ? accentHsv() : hexToHsv(spec || "#ffffff"));
+const fontOf = (id) => S.fonts[id] || S.fonts.px18;
+
+// =====================================================================================================================
+// element types: defaults, inspector fields, clamping (mirrors codegen._normalize_element)
+const SOURCES = { wpm: "WPM", hue: "RGB hue", sat: "RGB saturation", val: "RGB brightness", speed: "RGB speed", backlight: "LCD backlight", layer: "Layer number" };
+const srcMax = (el) => ({ wpm: el.max || 150, hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS }[el.source]);
+const srcVal = (src) => ({ wpm: S.sim.wpm, hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val, speed: S.sim.speed, backlight: S.sim.bl, layer: S.sim.layer + 1 }[src]);
+const ALIGNS = { left: 0, center: 1, right: 2 };
+const OS_DEFAULT = { macos: "MacOS", ios: "Apple", windows: "Windows", linux: "Linux", unsure: "Unsure" };
+const TEXTLIKE = new Set(["text", "value", "layername", "lock", "os", "rgbmode"]);
+const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph"]);
+
+const TYPES = {
+  text: { label: "Text", ic: "T", make: () => ({ text: "Hello", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
+  value: { label: "Value", ic: "#", make: () => ({ source: "wpm", template: "WPM:{}", percent: false, max: 150, font: "px18", align: "center", x: 67, y: 100, color: "#ffffff" }) },
+  layer: { label: "Layer boxes", ic: "▦", make: () => ({ font: "px18", x: 2, y: 100, count: 4, cellW: 30, step: 33, style: "box", color: "accent", textColor: "#ffffff", activeTextColor: "#000000", labels: [] }) },
+  layername: { label: "Layer name", ic: "L", make: () => ({ names: ["BASE", "LOWER", "RAISE", "ADJUST"], font: "px24", align: "center", x: 67, y: 100, color: "accent" }) },
+  lock: { label: "Caps/Num lock", ic: "⇪", make: () => ({ lock: "caps", label: "CAPS", labelOff: "", font: "px18", align: "center", x: 67, y: 100, color: "accent", offColor: "#505050" }) },
+  os: { label: "Host OS", ic: "⌘", make: () => ({ font: "px18", align: "center", x: 67, y: 100, color: "accent", names: {} }) },
+  rgbmode: { label: "RGB effect", ic: "✦", make: () => ({ font: "px18", align: "center", x: 67, y: 100, lines: 2, gap: 20, color: "accent" }) },
+  bar: { label: "Bar", ic: "▬", make: () => ({ source: "wpm", max: 150, x: 10, y: 100, w: 115, h: 12, color: "accent", outline: true, direction: "right" }) },
+  graph: { label: "Graph", ic: "∿", make: () => ({ source: "wpm", max: 150, x: 0, y: 100, w: 135, h: 50, color: "accent", every: 1 }) },
+  rect: { label: "Shape", ic: "□", make: () => ({ x: 10, y: 100, w: 115, h: 2, color: "#ffffff", filled: true }) },
+  image: { label: "Image / GIF", ic: "▣", make: null },
+};
+
+function elName(el) {
+  if (el.name) return el.name;
+  const t = TYPES[el.type].label;
+  if (el.type === "text") return `"${el.text}"`;
+  if (el.type === "value") return `${t}: ${el.template || "{}"}`.replace("{}", `‹${el.source}›`);
+  if (el.type === "lock") return `${el.lock} lock`;
+  if (el.type === "bar" || el.type === "graph") return `${t}: ${SOURCES[el.source]}`;
+  if (el.type === "image") { const i = S.images[el.asset]; return i ? `Image ${i.w}×${i.h}${i.frames > 1 ? ` · ${i.frames}f` : ""}` : "Image (missing)"; }
+  return t;
+}
+
+function layerExtent(el) { return (el.count - 1) * el.step + el.cellW; }
+
+function clampEl(el) {
+  const f = el.font !== undefined ? fontOf(el.font) : null;
+  if (f && !S.fonts[el.font]) el.font = "px18";
+  const lh = f ? f.lineHeight : 0;
+  if (TEXTLIKE.has(el.type)) { el.x = clampI(el.x, 0, W, 67); }
+  switch (el.type) {
+    case "text": case "value": case "layername": case "lock": case "os":
+      el.y = clampI(el.y, 0, H - lh, 0); break;
+    case "rgbmode":
+      el.lines = clampI(el.lines, 1, 3, 1);
+      el.gap = clampI(el.gap, Math.floor(lh / 2), 80, lh + 2);
+      el.y = clampI(el.y, 0, H - lh - (el.lines - 1) * el.gap, 0); break;
+    case "layer": {
+      el.count = clampI(el.count, 1, 9, 4);
+      el.cellW = clampI(el.cellW, 4, W, 32);
+      el.step = clampI(el.step, el.cellW, W, el.cellW + 1);
+      if (layerExtent(el) > W) {
+        el.step = Math.max(el.cellW, Math.floor((W - el.cellW) / Math.max(1, el.count - 1)));
+        if (layerExtent(el) > W) el.count = Math.max(1, Math.floor((W - el.cellW) / el.step) + 1);
+      }
+      const hh = lh + (el.style === "underline" ? 2 : 0);
+      el.x = clampI(el.x, 0, W - layerExtent(el), 0);
+      el.y = clampI(el.y, 0, H - hh, 0); break;
+    }
+    case "bar": case "graph": case "rect":
+      el.w = clampI(el.w, 1, W, 60); el.h = clampI(el.h, 1, H, 12);
+      el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0);
+      if (el.max !== undefined) el.max = clampI(el.max, 1, 1000, 150);
+      if (el.every !== undefined) el.every = clampI(el.every, 1, 50, 1);
+      break;
+    case "image": {
+      const info = S.images[el.asset];
+      if (!info) break;
+      el.scale = clampN(el.scale, 0.05, 16, 1);
+      const fit = Math.min(W / info.w, H / info.h);
+      if (Math.floor(info.w * el.scale) > W || Math.floor(info.h * el.scale) > H) el.scale = Math.floor(fit * 1000) / 1000;
+      el.w = Math.max(1, Math.floor(info.w * el.scale)); el.h = Math.max(1, Math.floor(info.h * el.scale));
+      el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0); break;
+    }
+  }
+  return el;
+}
+
+// =====================================================================================================================
+// renderer: an exact software model of the generated firmware drawing one frame after a "force" redraw
+function sanitize(font, s) { let out = ""; for (const c of String(s)) out += font.glyphs[c] ? c : (font.glyphs["?"] ? "?" : ""); return out; }
+function textWidth(font, s) { let w = 0; for (const c of s) w += font.glyphs[c].w; return w; }
+
+class Raster {
+  constructor(bgHsv) { this.px = new Uint8ClampedArray(W * H * 4); this.fill(0, 0, W, H, bgHsv); }
+  fillRgb(x, y, w, hh, rgb) {
+    for (let j = Math.max(0, y); j < Math.min(H, y + hh); j++)
+      for (let i = Math.max(0, x); i < Math.min(W, x + w); i++) { const o = (j * W + i) * 4; this.px[o] = rgb[0]; this.px[o + 1] = rgb[1]; this.px[o + 2] = rgb[2]; this.px[o + 3] = 255; }
+  }
+  fill(x, y, w, hh, hsv) { if (w > 0 && hh > 0) this.fillRgb(x, y, w, hh, hsvToRgb(hsv)); }
+  outline(x, y, w, hh, hsv) { const c = hsvToRgb(hsv); this.fillRgb(x, y, w, 1, c); this.fillRgb(x, y + hh - 1, w, 1, c); this.fillRgb(x, y, 1, hh, c); this.fillRgb(x + w - 1, y, 1, hh, c); }
+  // text_at() from the generated C; returns the drawn box or null
+  text(ax, y, align, font, s, fg, bg) {
+    const w = s ? textWidth(font, s) : 0;
+    if (w <= 0 || w > W) return null;
+    let x = align === 0 ? ax : align === 1 ? ax - Math.trunc(w / 2) : ax - w;
+    if (x + w > W) x = W - w;
+    if (x < 0) x = 0;
+    const pal = palette(fg, bg, 1 << font.bpp);
+    let cx = x;
+    for (const c of s) {
+      const g = font.glyphs[c];
+      for (let j = 0; j < font.lineHeight; j++) {
+        const row = g.rows[j];
+        for (let i = 0; i < g.w; i++) {
+          const px = cx + i, py = y + j;
+          if (px < 0 || px >= W || py < 0 || py >= H) continue;
+          const rgb = pal[row.charCodeAt(i) - 48], o = (py * W + px) * 4;
+          this.px[o] = rgb[0]; this.px[o + 1] = rgb[1]; this.px[o + 2] = rgb[2]; this.px[o + 3] = 255;
+        }
+      }
+      cx += g.w;
+    }
+    return { x, y, w, h: font.lineHeight };
+  }
+  blit(x, y, data, w, hh) {
+    for (let j = 0; j < hh; j++) for (let i = 0; i < w; i++) {
+      const s = (j * w + i) * 4, px = x + i, py = y + j;
+      if (px < 0 || px >= W || py < 0 || py >= H) continue;
+      const o = (py * W + px) * 4;
+      // RGB565 quantize like the panel
+      const r5 = data[s] >> 3, g6 = data[s + 1] >> 2, b5 = data[s + 2] >> 3;
+      this.px[o] = (r5 << 3) | (r5 >> 2); this.px[o + 1] = (g6 << 2) | (g6 >> 4); this.px[o + 2] = (b5 << 3) | (b5 >> 2); this.px[o + 3] = 255;
+    }
+  }
+}
+
+function modeLines(name, lines) {
+  const chars = [...name]; const out = [""]; let cap = true;
+  for (const ch of chars) {
+    if (ch === "_") { if (out.length < lines) out.push(""); else out[out.length - 1] += " "; cap = true; }
+    else { let c = ch; if (cap && c >= "a" && c <= "z") c = c.toUpperCase(); if (!cap && c >= "A" && c <= "Z") c = c.toLowerCase(); out[out.length - 1] += c; cap = false; }
+  }
+  return out;
+}
+
+const imgCache = {};   // asset id -> {img, ready}
+const frameCache = {}; // id|w|h|bg -> ImageData pixels
+function assetImg(id) {
+  if (!imgCache[id]) {
+    const img = new Image();
+    imgCache[id] = { img, ready: false };
+    img.onload = () => { imgCache[id].ready = true; renderScreens(); };
+    img.src = `/api/images/${id}`;
+  }
+  return imgCache[id];
+}
+function framePixels(el, bgHex) {
+  const key = `${el.asset}|${el.w}|${el.h}|${bgHex}`;
+  if (frameCache[key]) return frameCache[key];
+  const a = assetImg(el.asset);
+  if (!a.ready) return null;
+  const c = document.createElement("canvas"); c.width = el.w; c.height = el.h;
+  const ctx = c.getContext("2d"); ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = bgHex; ctx.fillRect(0, 0, el.w, el.h);
+  ctx.drawImage(a.img, 0, 0, el.w, el.h);
+  return (frameCache[key] = ctx.getImageData(0, 0, el.w, el.h).data);
+}
+
+function visible(el) { return !el.hidden && (!Array.isArray(el.layers) || !el.layers.length || el.layers.includes(S.sim.layer)); }
+
+// draws one element; returns {box: selection box, drawn: true if pixels drawn, notes:[...]}
+function drawEl(R, el, scr) {
+  const bg = hsvOf(scr.bg);
+  const notes = [];
+  if (TEXTLIKE.has(el.type) || el.type === "layer") var font = fontOf(el.font);
+  const al = ALIGNS[el.align] ?? 1;
+  const san = (s, n = MAX_TEXT) => { const raw = cps(s, n); const out = sanitize(font, raw); if (out !== raw) notes.push("some characters aren't in this font (shown as ?)"); return out; };
+  const anchorBox = (y, hh) => { const w = 24; const x = al === 0 ? el.x : al === 1 ? el.x - w / 2 : el.x - w; return { x: Math.max(0, Math.min(W - w, x)), y, w, h: hh, ghost: true }; };
+  const textEl = (s, color, y = el.y) => {
+    const b = R.text(el.x, y, al, font, s, hsvOf(color), bg);
+    if (!b && s && textWidth(font, s) > W) notes.push("text is wider than the screen and won't be drawn");
+    return b;
+  };
+  switch (el.type) {
+    case "text": { const b = textEl(san(el.text), el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes }; }
+    case "value": {
+      const tpl = cps(el.template ?? "{}", MAX_TEXT); const i = tpl.indexOf("{}");
+      const pre = san(i < 0 ? tpl : tpl.slice(0, i)), post = san(i < 0 ? "" : tpl.slice(i + 2));
+      let v = srcVal(el.source); if (el.percent) v = Math.trunc((v * 100) / srcMax(el));
+      const b = textEl(pre + v + post, el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "layername": {
+      const names = (el.names || []).slice(0, MAX_LAYERS).map((n) => san(n));
+      const s = S.sim.layer < names.length ? names[S.sim.layer] : "";
+      const b = textEl(s, el.color);
+      const widest = Math.max(24, ...names.map((n) => (n ? textWidth(font, n) : 0)).filter((w) => w <= W));
+      const x = al === 0 ? el.x : al === 1 ? el.x - Math.trunc(widest / 2) : el.x - widest;
+      return { box: { x: Math.max(0, Math.min(W - widest, x)), y: el.y, w: Math.min(W, widest), h: font.lineHeight }, notes };
+    }
+    case "lock": {
+      const on = !!S.sim[el.lock], label = san(el.label ?? "CAP"), off = el.labelOff ? san(el.labelOff) : label;
+      const b = textEl(on ? label : off, on ? el.color : el.offColor || "#505050");
+      return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "os": {
+      const names = { ...OS_DEFAULT, ...(el.names || {}) };
+      const b = textEl(san(names[S.sim.os] ?? ""), el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "rgbmode": {
+      const lines = modeLines(S.sim.mode, el.lines); let box = null;
+      for (let i = 0; i < el.lines; i++) {
+        const b = R.text(el.x, el.y + i * el.gap, al, font, i < lines.length ? sanitize(font, lines[i]) : "", hsvOf(el.color), bg);
+        if (b) box = box ? union(box, b) : b;
+      }
+      const full = { x: 0, y: el.y, w: W, h: (el.lines - 1) * el.gap + font.lineHeight };
+      return { box: box ? { ...full, x: box.x, w: box.w } : anchorBox(el.y, full.h), notes };
+    }
+    case "layer": {
+      const lh = font.lineHeight, col = hsvOf(el.color), tc = hsvOf(el.textColor), atc = hsvOf(el.activeTextColor);
+      for (let i = 0; i < el.count; i++) {
+        const cx = el.x + i * el.step, mid = cx + Math.trunc(el.cellW / 2);
+        const label = cps(sanitize(font, el.labels?.[i] ? String(el.labels[i]) : String(i + 1)), 8);
+        const on = S.sim.layer === i;
+        if (on) {
+          if (el.style === "box") { R.fill(cx, el.y, el.cellW, lh, col); R.text(mid, el.y, 1, font, label, atc, col); }
+          else if (el.style === "glyph") R.text(mid, el.y, 1, font, label, atc, col);
+          else if (el.style === "underline") { R.text(mid, el.y, 1, font, label, col, bg); R.fill(cx, el.y + lh, el.cellW, 2, col); }
+          else R.text(mid, el.y, 1, font, label, col, bg);
+        } else {
+          if (el.style === "box") R.fill(cx, el.y, el.cellW, lh, bg);
+          if (el.style === "underline") R.fill(cx, el.y + lh, el.cellW, 2, bg);
+          R.text(mid, el.y, 1, font, label, tc, bg);
+        }
+      }
+      return { box: { x: el.x, y: el.y, w: layerExtent(el), h: lh + (el.style === "underline" ? 2 : 0) }, notes };
+    }
+    case "bar": {
+      const mx = srcMax(el), v = Math.min(srcVal(el.source), mx), col = hsvOf(el.color);
+      R.fill(el.x, el.y, el.w, el.h, bg);
+      if (el.direction === "up") { const fh = Math.trunc((el.h * v) / mx); R.fill(el.x, el.y + el.h - fh, el.w, fh, col); }
+      else R.fill(el.x, el.y, Math.trunc((el.w * v) / mx), el.h, col);
+      if (el.outline) R.outline(el.x, el.y, el.w, el.h, col);
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
+    }
+    case "graph": {
+      const mx = srcMax(el), col = hsvOf(el.color), g = S.graphs[el.id];
+      R.fill(el.x, el.y, el.w, el.h, bg);
+      for (let c = 0; c < el.w; c++) {
+        let v = g ? g.vals[c] : Math.round(srcVal(el.source) * (0.55 + 0.45 * Math.sin(c / 6)));
+        if (v == null) continue;
+        v = Math.min(v, mx);
+        const bh = Math.trunc((el.h * v) / mx);
+        R.fill(el.x + c, el.y + el.h - bh, 1, bh, col);
+      }
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
+    }
+    case "rect": {
+      const col = hsvOf(el.color);
+      if (el.filled) R.fill(el.x, el.y, el.w, el.h, col); else R.outline(el.x, el.y, el.w, el.h, col);
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
+    }
+    case "image": {
+      const info = S.images[el.asset];
+      if (!info) { notes.push("image file missing"); return { box: { x: el.x, y: el.y, w: el.w || 20, h: el.h || 20 }, notes }; }
+      const px = framePixels(el, scr.bg);
+      if (px) R.blit(el.x, el.y, px, el.w, el.h);
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes, anim: info.frames > 1 };
+    }
+  }
+  return { box: { x: 0, y: 0, w: 1, h: 1 }, notes };
+}
+const union = (a, b) => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; };
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// =====================================================================================================================
+// screens (DOM)
+function buildScreens() {
+  const root = $("#screens"); root.innerHTML = "";
+  for (const side of SIDES) {
+    const stage = h("div", { class: "stage", "data-side": side },
+      h("canvas", { class: "lcd", width: W, height: H }),
+      h("div", { class: "anims" }),
+      h("canvas", { class: "ov" }));
+    const bgIn = h("input", { type: "color", title: "Screen background", oninput: (e) => { S.doc.screens[side].bg = e.target.value; commit("bg" + side); renderAll(); } });
+    root.append(h("div", { class: "screen", "data-side": side },
+      h("div", { class: "head" }, h("b", {}, side.toUpperCase()), h("span", {}, "bg"), bgIn),
+      h("div", { class: "bezel" }, stage)));
+    setupStage(stage, side);
+  }
+  applyZoom();
+}
+function applyZoom() {
+  for (const st of $$(".stage")) {
+    st.style.width = W * S.zoom + "px"; st.style.height = H * S.zoom + "px";
+    const ov = $(".ov", st); ov.width = W * S.zoom * devicePixelRatio; ov.height = H * S.zoom * devicePixelRatio;
+    ov.style.width = W * S.zoom + "px"; ov.style.height = H * S.zoom + "px";
+  }
+  renderScreens();
+}
+
+function renderScreens() {
+  if (!S.doc) return;
+  for (const side of SIDES) {
+    const scr = S.doc.screens[side];
+    const R = new Raster(hsvOf(scr.bg));
+    const boxes = [];
+    const anims = [];
+    for (const el of scr.elements) {
+      if (!visible(el)) continue;
+      const r = drawEl(R, el, scr);
+      boxes.push({ id: el.id, ...r });
+      if (r.anim) anims.push(el);
+    }
+    S.bboxes[side] = boxes;
+    const stage = $(`.stage[data-side="${side}"]`);
+    $(".lcd", stage).getContext("2d").putImageData(new ImageData(R.px, W, H), 0, 0);
+    // animated images: real panel repaints them on top every frame; show them animating
+    const holder = $(".anims", stage);
+    const want = anims.map((el) => `${el.id}|${el.asset}|${el.x}|${el.y}|${el.w}|${el.h}|${scr.bg}|${S.zoom}`).join(";");
+    if (holder.dataset.key !== want) {
+      holder.dataset.key = want; holder.innerHTML = "";
+      for (const el of anims) holder.append(h("img", { src: `/api/images/${el.asset}`, style: `left:${el.x * S.zoom}px;top:${el.y * S.zoom}px;width:${el.w * S.zoom}px;height:${el.h * S.zoom}px;background:${scr.bg}` }));
+    }
+    $(`.screen[data-side="${side}"] .head input`).value = scr.bg;
+    $(`.screen[data-side="${side}"]`).classList.toggle("active", S.side === side);
+    drawOverlay(side);
+  }
+}
+
+function drawOverlay(side) {
+  const ov = $(`.stage[data-side="${side}"] .ov`), ctx = ov.getContext("2d");
+  const z = S.zoom * devicePixelRatio;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
+  ctx.lineWidth = Math.max(1, devicePixelRatio);
+  for (const b of S.bboxes[side]) {
+    const isSel = S.sel && S.sel.side === side && S.sel.id === b.id;
+    const isHover = S.hover && S.hover.side === side && S.hover.id === b.id;
+    if (!isSel && !isHover && !b.box.ghost) continue;
+    ctx.setLineDash(isSel ? [] : [4 * devicePixelRatio, 3 * devicePixelRatio]);
+    ctx.strokeStyle = isSel ? "#5eb0ff" : b.box.ghost ? "#5eb0ff55" : "#5eb0ffaa";
+    ctx.strokeRect(b.box.x * z + 0.5, b.box.y * z + 0.5, b.box.w * z - 1, b.box.h * z - 1);
+  }
+  ctx.setLineDash([]); ctx.strokeStyle = "#facc15";
+  for (const g of S.guides[side]) {
+    ctx.beginPath();
+    if (g.axis === "x") { ctx.moveTo(g.v * z, 0); ctx.lineTo(g.v * z, H * z); } else { ctx.moveTo(0, g.v * z); ctx.lineTo(W * z, g.v * z); }
+    ctx.stroke();
+  }
+}
+
+function hitTest(side, x, y) {
+  const list = S.bboxes[side];
+  // prefer the selected element when overlapping (easy to keep dragging it), otherwise topmost
+  if (S.sel && S.sel.side === side) {
+    const s = list.find((b) => b.id === S.sel.id);
+    if (s && x >= s.box.x && x < s.box.x + s.box.w && y >= s.box.y && y < s.box.y + s.box.h) return s.id;
+  }
+  for (let i = list.length - 1; i >= 0; i--) { const b = list[i].box; if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return list[i].id; }
+  return null;
+}
+
+function setupStage(stage, side) {
+  const ov = $(".ov", stage);
+  const pt = (e) => { const r = ov.getBoundingClientRect(); return { x: (e.clientX - r.left) / S.zoom, y: (e.clientY - r.top) / S.zoom }; };
+  ov.addEventListener("pointerdown", (e) => {
+    const p = pt(e); const id = hitTest(side, p.x, p.y);
+    S.side = side;
+    if (!id) { select(null); return; }
+    select({ side, id });
+    const el = getEl(S.sel); const box = S.bboxes[side].find((b) => b.id === id).box;
+    S.drag = { side, id, start: p, orig: { x: el.x, y: el.y }, box: { ...box }, moved: false };
+    ov.setPointerCapture(e.pointerId);
+  });
+  ov.addEventListener("pointermove", (e) => {
+    const p = pt(e);
+    if (!S.drag) {
+      const id = hitTest(side, p.x, p.y); const hv = id ? { side, id } : null;
+      if (JSON.stringify(hv) !== JSON.stringify(S.hover)) { S.hover = hv; drawOverlay(side); }
+      ov.style.cursor = id ? "move" : "default"; return;
+    }
+    const d = S.drag; let dx = Math.round(p.x - d.start.x), dy = Math.round(p.y - d.start.y);
+    if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+    S.guides[side] = [];
+    if (!e.altKey) { const s = snap(side, d.id, { ...d.box, x: d.box.x + dx, y: d.box.y + dy }); dx += s.dx; dy += s.dy; S.guides[side] = s.guides; }
+    if (dx || dy) d.moved = true;
+    const el = getEl({ side, id: d.id }); el.x = d.orig.x + dx; el.y = d.orig.y + dy; clampEl(el);
+    renderScreens(); syncInspectorXY();
+  });
+  const end = () => { if (!S.drag) return; const moved = S.drag.moved; S.drag = null; S.guides[side] = []; if (moved) commit(); renderAll(); };
+  ov.addEventListener("pointerup", end); ov.addEventListener("pointercancel", end);
+  ov.addEventListener("pointerleave", () => { if (S.hover) { S.hover = null; drawOverlay(side); } });
+  ov.addEventListener("dblclick", () => { const inp = $("#inspector [data-primary]"); if (inp) { inp.focus(); inp.select?.(); } });
+  // drag & drop image files
+  stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("drop"); });
+  stage.addEventListener("dragleave", () => stage.classList.remove("drop"));
+  stage.addEventListener("drop", (e) => {
+    e.preventDefault(); stage.classList.remove("drop");
+    const p = pt(e); S.side = side;
+    addImages([...e.dataTransfer.files].filter((f) => f.type.startsWith("image/")), side, p);
+  });
+}
+
+// snap the moving box to screen edges/center and other elements' edges/centers
+function snap(side, id, box) {
+  // 67 = the firmware's center anchor (135/2 truncated), so centered text snaps exactly to it
+  const xs = [{ v: 0 }, { v: Math.trunc(W / 2), c: true }, { v: W }], ys = [{ v: 0 }, { v: H / 2, c: true }, { v: H }];
+  for (const b of S.bboxes[side]) {
+    if (b.id === id || b.box.ghost) continue;
+    xs.push({ v: b.box.x }, { v: b.box.x + b.box.w }, { v: b.box.x + Math.trunc(b.box.w / 2), c: true });
+    ys.push({ v: b.box.y }, { v: b.box.y + b.box.h }, { v: b.box.y + Math.trunc(b.box.h / 2), c: true });
+  }
+  // center lines snap the element's center; edge lines snap its left/right (top/bottom) edges
+  const best = (cands, lo, size) => {
+    let r = null;
+    for (const c of cands) for (const e of c.c ? [lo + Math.trunc(size / 2)] : [lo, lo + size]) {
+      const d = c.v - e; if (Math.abs(d) <= SNAP && (!r || Math.abs(d) < Math.abs(r.d))) r = { d, v: c.v };
+    }
+    return r && { d: Math.round(r.d), v: r.v };
+  };
+  const sx = best(xs, box.x, box.w), sy = best(ys, box.y, box.h);
+  const guides = []; if (sx) guides.push({ axis: "x", v: sx.v }); if (sy) guides.push({ axis: "y", v: sy.v });
+  return { dx: sx ? sx.d : 0, dy: sy ? sy.d : 0, guides };
+}
+
+// =====================================================================================================================
+// document ops
+function getEl(ref) { if (!ref) return null; return S.doc.screens[ref.side].elements.find((e) => e.id === ref.id) || null; }
+function select(ref) { S.sel = ref; if (ref) S.side = ref.side; renderAll(); }
+
+function commit(key = null) {
+  const snapStr = JSON.stringify(S.doc);
+  const now = Date.now();
+  if (key && S.lastCommit.key === key && now - S.lastCommit.t < 800 && S.undo.length) S.undo[S.undo.length - 1].after = snapStr;
+  else S.undo.push({ before: S.current, after: snapStr });
+  if (S.undo.length > 200) S.undo.shift();
+  S.redo = []; S.current = snapStr; S.lastCommit = { key, t: now };
+  scheduleSave(); updateUndoButtons();
+}
+function undo() { const u = S.undo.pop(); if (!u) return; S.redo.push(u); S.doc = JSON.parse(u.before); S.current = u.before; afterHistory(); }
+function redo() { const u = S.redo.pop(); if (!u) return; S.undo.push(u); S.doc = JSON.parse(u.after); S.current = u.after; afterHistory(); }
+function afterHistory() { if (S.sel && !getEl(S.sel)) S.sel = null; S.lastCommit = { key: null, t: 0 }; scheduleSave(); renderAll(); }
+function updateUndoButtons() { $("#undoBtn").disabled = !S.undo.length; $("#redoBtn").disabled = !S.redo.length; }
+
+let saveTimer = null;
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
+async function saveNow() { clearTimeout(saveTimer); try { await api("PUT", "/api/layout", S.doc); } catch (e) { status("Autosave failed: " + e.message, "err"); } }
+
+function addElement(type, side = S.side, extra = {}) {
+  const el = { id: uid(), type, ...TYPES[type].make(), ...extra };
+  const els = S.doc.screens[side].elements;
+  clampEl(el);
+  els.push(el);
+  placeInGap(el, side);
+  commit(); select({ side, id: el.id });
+}
+
+// put a new element into the biggest empty vertical band
+function placeInGap(el, side) {
+  const tmp = new Raster([0, 0, 0]);
+  const scr = S.doc.screens[side];
+  const me = drawEl(tmp, el, scr).box;
+  const spans = [];
+  for (const o of scr.elements) { if (o === el || !visible(o)) continue; const b = drawEl(tmp, o, scr).box; spans.push([b.y, b.y + b.h]); }
+  spans.sort((a, b) => a[0] - b[0]);
+  let cur = 0, best = [0, H], bl = -1;
+  for (const [a, b] of [...spans, [H, H]]) { if (a - cur > bl) { bl = a - cur; best = [cur, a]; } cur = Math.max(cur, b); }
+  el.y += Math.round(best[0] + (best[1] - best[0] - me.h) / 2) - me.y;
+  clampEl(el);
+}
+
+function deleteSel() {
+  if (!S.sel) return; const els = S.doc.screens[S.sel.side].elements;
+  const i = els.findIndex((e) => e.id === S.sel.id); if (i < 0) return;
+  els.splice(i, 1); S.sel = els[Math.min(i, els.length - 1)] ? { side: S.sel.side, id: els[Math.min(i, els.length - 1)].id } : null;
+  commit(); renderAll();
+}
+function duplicateSel(toSide) {
+  const el = getEl(S.sel); if (!el) return;
+  const copy = { ...clone(el), id: uid() };
+  const side = toSide || S.sel.side;
+  if (!toSide) { copy.x += 6; copy.y += 6; }
+  clampEl(copy);
+  const els = S.doc.screens[side].elements;
+  if (toSide) els.push(copy); else els.splice(els.findIndex((e) => e.id === el.id) + 1, 0, copy);
+  commit(); select({ side, id: copy.id });
+}
+function moveOrder(delta) {
+  if (!S.sel) return; const els = S.doc.screens[S.sel.side].elements;
+  const i = els.findIndex((e) => e.id === S.sel.id), j = i + delta;
+  if (i < 0 || j < 0 || j >= els.length) return;
+  [els[i], els[j]] = [els[j], els[i]]; commit(); renderAll();
+}
+function alignSel(how) {
+  const el = getEl(S.sel); if (!el) return;
+  const b = S.bboxes[S.sel.side].find((x) => x.id === el.id)?.box; if (!b) return;
+  let dx = 0, dy = 0;
+  if (how === "left") dx = -b.x; if (how === "hcenter") dx = Math.round((W - b.w) / 2) - b.x; if (how === "right") dx = W - b.w - b.x;
+  if (how === "top") dy = -b.y; if (how === "vcenter") dy = Math.round((H - b.h) / 2) - b.y; if (how === "bottom") dy = H - b.h - b.y;
+  if (how === "gap") { dx = Math.round((W - b.w) / 2) - b.x; el.x += dx; placeInGap(el, S.sel.side); commit(); renderAll(); return; }
+  el.x += dx; el.y += dy; clampEl(el); commit(); renderAll();
+}
+
+// =====================================================================================================================
+// images
+async function addImages(files, side = S.side, at = null) {
+  for (const file of files) {
+    try {
+      status(`Uploading ${file.name}…`, "busy");
+      const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+      const info = await api("POST", "/api/images", { dataUrl });
+      S.images[info.id] = info;
+      // big images: fit the screen; small pixel art: largest integer scale that keeps it under ~2/3 of the width
+      let scale = 1;
+      if (info.w > W || info.h > H) scale = Math.floor(Math.min(W / info.w, H / info.h) * 1000) / 1000;
+      else if (info.w <= 48 && info.h <= 48) scale = Math.max(1, Math.min(Math.floor(90 / info.w), Math.floor(160 / info.h)));
+      const el = { id: uid(), type: "image", asset: info.id, scale, x: 0, y: 0, name: file.name.replace(/\.[^.]+$/, "") };
+      clampEl(el);
+      el.x = Math.round((W - el.w) / 2);
+      S.doc.screens[side].elements.push(el);
+      if (at) { el.x = Math.round(at.x - el.w / 2); el.y = Math.round(at.y - el.h / 2); clampEl(el); } else placeInGap(el, side);
+      commit(); select({ side, id: el.id });
+      status(`Added ${file.name} (${info.w}×${info.h}${info.frames > 1 ? `, ${info.frames} frames` : ""})`, "ok");
+    } catch (e) { status(`${file.name}: ${e.message}`, "err"); }
+  }
+}
+
+// =====================================================================================================================
+// panels
+function renderAll() { renderScreens(); renderList(); renderInspector(); renderWarnings(); renderBuildPanel(); updateUndoButtons(); }
+
+function renderPalette() {
+  const p = $("#palette"); p.innerHTML = "";
+  for (const [type, t] of Object.entries(TYPES)) {
+    p.append(h("button", {
+      title: type === "image" ? "PNG, GIF, WebP or APNG; or drop files onto a screen" : `Add ${t.label} to the ${S.side} screen`,
+      onclick: () => (type === "image" ? $("#imgFile").click() : addElement(type)),
+    }, h("span", { class: "ic" }, t.ic), t.label));
+  }
+}
+
+function renderList() {
+  for (const b of $$(".sideTab")) b.classList.toggle("on", b.dataset.side === S.side);
+  const list = $("#elList"); list.innerHTML = "";
+  const els = S.doc.screens[S.side].elements;
+  if (!els.length) list.append(h("div", { class: "empty" }, "Nothing here yet. Add something above, or pick a preset."));
+  els.forEach((el) => {
+    const sel = S.sel && S.sel.side === S.side && S.sel.id === el.id;
+    const masked = Array.isArray(el.layers) && el.layers.length;
+    list.append(h("div", {
+      class: `elrow${sel ? " sel" : ""}${el.hidden ? " hidden" : ""}`, onclick: () => select({ side: S.side, id: el.id }),
+      onmouseenter: () => { S.hover = { side: S.side, id: el.id }; drawOverlay(S.side); },
+      onmouseleave: () => { S.hover = null; drawOverlay(S.side); },
+    },
+      h("span", { class: "ic" }, TYPES[el.type].ic),
+      h("span", { class: "nm", title: elName(el) }, elName(el), masked ? h("span", { class: "muted" }, ` · L${el.layers.map((l) => l + 1).join(",")}`) : null),
+      h("button", { class: "eye", title: el.hidden ? "Show (also included in build)" : "Hide (excluded from build)", onclick: (e) => { e.stopPropagation(); el.hidden = !el.hidden; commit(); renderAll(); } }, el.hidden ? "◌" : "●")));
+  });
+}
+
+// ---- inspector fields
+const FIELDS = {
+  text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color"]],
+  value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
+    ["max", "Max (100%)", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }], ["font"], ["align"], ["color", "Color"]],
+  layer: [["count", "Layers", "num", { min: 1, max: 9 }], ["style", "Style", "select", { options: { box: "Filled box", glyph: "Stock (glyph)", underline: "Underline", color: "Color only" } }],
+    ["labels", "Labels", "list", { hint: "one per line (default 1,2,3…)", max: 9 }], ["font"], ["cellW", "Cell width", "num", { min: 4, max: W }], ["step", "Spacing", "num", { min: 4, max: W }],
+    ["color", "Highlight", "color"], ["textColor", "Text", "color"], ["activeTextColor", "Active text", "color"]],
+  layername: [["names", "Names", "list", { hint: "one per layer, top = layer 1", max: MAX_LAYERS, primary: true }], ["font"], ["align"], ["color", "Color"]],
+  lock: [["lock", "Lock", "select", { options: { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock" } }], ["label", "Label (on)", "text", { primary: true }],
+    ["labelOff", "Label (off)", "text", { hint: "blank = same as on" }], ["font"], ["align"], ["color", "On color"], ["offColor", "Off color", "color", { noAccent: false }]],
+  os: [["font"], ["align"], ["color", "Color"], ["names", "Names", "osnames"]],
+  rgbmode: [["lines", "Max lines", "num", { min: 1, max: 3 }], ["gap", "Line spacing", "num", { min: 1, max: 80 }], ["font"], ["align"], ["color", "Color"]],
+  bar: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }],
+    ["direction", "Fills", "select", { options: { right: "Left → right", up: "Bottom → up" } }], ["size"], ["color", "Color"], ["outline", "Outline", "bool"]],
+  graph: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }],
+    ["every", "Speed", "num", { min: 1, max: 50, hint: "×100ms per column" }], ["size"], ["color", "Color"]],
+  rect: [["size"], ["color", "Color"], ["filled", "Filled", "bool"]],
+  image: [["scale"]],
+};
+
+function field(label, ...ctl) { return h("div", { class: "field" }, h("span", {}, label), h("div", { class: "ctl" }, ...ctl)); }
+
+function renderInspector() {
+  const box = $("#inspector"); box.innerHTML = "";
+  const el = getEl(S.sel);
+  if (!el) {
+    box.append(h("h3", {}, "Screen"),
+      h("div", { class: "muted" }, "Click an element on a screen to edit it. Add elements from the left, or start from a preset."),
+      field("Left bg", colorCtl(S.doc.screens.left, "bg", "bgleft", true)),
+      field("Right bg", colorCtl(S.doc.screens.right, "bg", "bgright", true)));
+    return;
+  }
+  const side = S.sel.side;
+  const set = (k, v, key = k) => { el[k] = v; clampEl(el); commit(el.id + key); renderScreens(); renderList(); renderWarnings(); syncInspectorXY(); };
+
+  box.append(h("div", { class: "insp-title" },
+    h("span", { class: "ic", style: "color:var(--accent);font-weight:700" }, TYPES[el.type].ic),
+    h("input", { type: "text", value: el.name || "", placeholder: elName({ ...el, name: "" }), title: "Name (only shown here)", oninput: (e) => { el.name = e.target.value; commit(el.id + "name"); renderList(); } })));
+  box.append(h("div", { class: "row" },
+    h("button", { class: "icon", title: "Draw earlier (behind) [", onclick: () => moveOrder(-1) }, "↑"),
+    h("button", { class: "icon", title: "Draw later (on top) ]", onclick: () => moveOrder(1) }, "↓"),
+    h("button", { title: "Duplicate (Ctrl+D)", onclick: () => duplicateSel() }, "Duplicate"),
+    h("button", { title: `Copy to the ${side === "left" ? "right" : "left"} screen`, onclick: () => duplicateSel(side === "left" ? "right" : "left") }, side === "left" ? "→ Right" : "← Left"),
+    h("button", { class: "danger", title: "Delete (Del)", onclick: deleteSel }, "Delete")));
+
+  // position + alignment
+  const xy = h("div", { class: "xy" },
+    "x", h("input", { type: "number", "data-xy": "x", value: el.x, oninput: (e) => set("x", e.target.value, "xy") }),
+    "y", h("input", { type: "number", "data-xy": "y", value: el.y, oninput: (e) => set("y", e.target.value, "xy") }));
+  box.append(field(TEXTLIKE.has(el.type) ? "Anchor" : "Position", xy));
+  const ab = h("div", { class: "alignbar" });
+  for (const [k, t, tip] of [["left", "⇤", "Align left"], ["hcenter", "↔", "Center horizontally"], ["right", "⇥", "Align right"], ["top", "⤒", "Align top"], ["vcenter", "↕", "Center vertically"], ["bottom", "⤓", "Align bottom"], ["gap", "Fit gap", "Center in the biggest empty space"]])
+    ab.append(h("button", { class: "icon", title: tip, onclick: () => alignSel(k) }, t));
+  box.append(field("Align", ab));
+
+  for (const [k, label, kind, opt = {}] of FIELDS[el.type]) {
+    if (opt.when && !opt.when(el)) continue;
+    if (k === "font") { box.append(field("Font", fontSelect(el.font, (v) => set("font", v)))); continue; }
+    if (k === "align") {
+      const g = h("div", { class: "alignbar" });
+      for (const a of ["left", "center", "right"]) g.append(h("button", { class: `icon${el.align === a ? " on" : ""}`, title: `Anchor = ${a} edge of the text`, onclick: () => { set("align", a); renderInspector(); } }, { left: "⟸", center: "⟺", right: "⟹" }[a]));
+      box.append(field("Text align", g)); continue;
+    }
+    if (k === "size") {
+      box.append(field("Size", h("div", { class: "xy" },
+        "w", h("input", { type: "number", min: 1, max: W, value: el.w, oninput: (e) => set("w", e.target.value, "size") }),
+        "h", h("input", { type: "number", min: 1, max: H, value: el.h, oninput: (e) => set("h", e.target.value, "size") }))));
+      continue;
+    }
+    if (k === "scale") {
+      const info = S.images[el.asset];
+      const sIn = h("input", { type: "number", step: "0.1", min: 0.05, max: 16, value: el.scale, oninput: (e) => { set("scale", e.target.value); const s = $("[data-imgsize]"); if (s) s.textContent = `${el.w}×${el.h}`; } });
+      const quick = h("div", { class: "alignbar" });
+      for (const s of [1, 2, 3, 4]) quick.append(h("button", { class: `icon${el.scale === s ? " on" : ""}`, onclick: () => { set("scale", s); renderInspector(); } }, `${s}×`));
+      quick.append(h("button", { class: "icon", title: "Largest size that fits", onclick: () => { set("scale", Math.min(W / info.w, H / info.h)); renderInspector(); } }, "Fit"));
+      box.append(field("Scale", sIn, quick));
+      if (info) {
+        const bpp = { pal256: 1, pal16: 0.5, rgb565: 2 }[S.doc.format] || 1;
+        const est = Math.round(el.w * el.h * bpp * info.frames / 1024);
+        box.append(h("div", { class: "muted" }, h("span", { "data-imgsize": "" }, `${el.w}×${el.h}`), ` · source ${info.w}×${info.h} · ${info.frames} frame${info.frames > 1 ? "s" : ""} · ≈${est} KB flash (before compression)`));
+      }
+      box.append(h("button", { onclick: () => { S.replaceTarget = { ...S.sel }; $("#imgFile").click(); } }, "Replace image…"));
+      continue;
+    }
+    if (kind === "text") {
+      box.append(field(label, h("input", { type: "text", value: el[k] ?? "", placeholder: opt.hint || "", "data-primary": opt.primary ? "" : null, maxlength: MAX_TEXT, oninput: (e) => set(k, e.target.value) })));
+    } else if (kind === "num") {
+      box.append(field(label, h("input", { type: "number", min: opt.min, max: opt.max, value: el[k], oninput: (e) => set(k, e.target.value) }), opt.hint ? h("span", { class: "muted" }, opt.hint) : null));
+    } else if (kind === "bool") {
+      box.append(field(label, h("input", { type: "checkbox", checked: !!el[k], onchange: (e) => set(k, e.target.checked) })));
+    } else if (kind === "select" || kind === "source") {
+      const opts = kind === "source" ? SOURCES : opt.options;
+      box.append(field(label, h("select", { onchange: (e) => { set(k, e.target.value); renderInspector(); } }, ...Object.entries(opts).map(([v, t]) => h("option", { value: v, selected: el[k] === v }, t)))));
+    } else if (kind === "color") {
+      box.append(field(label, colorCtl(el, k, el.id + k)));
+    } else if (kind === "list") {
+      box.append(field(label, h("textarea", { rows: Math.min(6, Math.max(3, (el[k] || []).length + 1)), placeholder: opt.hint, "data-primary": opt.primary ? "" : null,
+        oninput: (e) => set(k, e.target.value.split("\n").slice(0, opt.max)), }, (el[k] || []).join("\n"))));
+    } else if (kind === "osnames") {
+      const g = h("div", { style: "display:grid;grid-template-columns:auto 1fr;gap:4px 6px;align-items:center;width:100%" });
+      for (const [os, def] of Object.entries(OS_DEFAULT)) g.append(h("span", { class: "muted" }, os), h("input", { type: "text", value: el.names?.[os] ?? "", placeholder: def, oninput: (e) => { el.names = { ...(el.names || {}), [os]: e.target.value || undefined }; set("names", el.names); } }));
+      box.append(field(label, g));
+    }
+  }
+
+  // layer visibility
+  const chips = h("div", { class: "chips" });
+  const all = !Array.isArray(el.layers) || !el.layers.length;
+  chips.append(h("button", { class: all ? "on" : "", title: "Visible on every layer", onclick: () => { el.layers = []; commit(); renderAll(); } }, "All"));
+  for (let i = 0; i < 8; i++) {
+    const on = !all && el.layers.includes(i);
+    chips.append(h("button", { class: on ? "on" : "", title: `Toggle layer ${i + 1}`, onclick: () => {
+      const set2 = new Set(all ? [] : el.layers); set2.has(i) ? set2.delete(i) : set2.add(i);
+      el.layers = [...set2].sort((a, b) => a - b); commit(); renderAll();
+    } }, String(i + 1)));
+  }
+  box.append(field("Show on layers", chips));
+  if (!visible(el) && !el.hidden) box.append(h("div", { class: "muted" }, `Not visible on layer ${S.sim.layer + 1} (simulator). `, h("a", { href: "#", style: "color:var(--accent)", onclick: (e) => { e.preventDefault(); S.sim.layer = el.layers[0]; renderSim(); renderAll(); } }, "Jump to its layer")));
+}
+
+function syncInspectorXY() { const el = getEl(S.sel); if (!el) return; for (const i of $$("#inspector [data-xy]")) if (document.activeElement !== i) i.value = el[i.dataset.xy]; }
+
+function colorCtl(obj, k, key, noAccent = false) {
+  const isAcc = obj[k] === "accent";
+  const wrap = h("div", { class: "row" });
+  const pick = h("input", { type: "color", value: isAcc ? "#5eb0ff" : obj[k] || "#ffffff", disabled: isAcc,
+    oninput: (e) => { obj[k] = e.target.value; commit(key); renderScreens(); renderList(); } });
+  wrap.append(pick);
+  if (!noAccent) wrap.append(h("label", { title: "Follow the RGB matrix color (updates live on the keyboard)" },
+    h("input", { type: "checkbox", checked: isAcc, onchange: (e) => { obj[k] = e.target.checked ? "accent" : pick.value; commit(); renderAll(); } }), " RGB accent"));
+  return wrap;
+}
+
+function fontSelect(cur, onchange) {
+  const sel = h("select", { onchange: (e) => { if (e.target.value === "__add") { e.target.value = cur; openFonts(); return; } onchange(e.target.value); } });
+  for (const f of S.fontList) sel.append(h("option", { value: f.id, selected: f.id === cur }, `${f.name} · ${f.lineHeight}px`));
+  sel.append(h("option", { value: "__add" }, "+ Add font…"));
+  return sel;
+}
+
+// ---- simulator
+function renderSim() {
+  const p = $("#simPanel"); p.innerHTML = "";
+  const acc = cssRgb(hsvToRgb(accentHsv()));
+  p.append(h("h3", {}, "Simulate keyboard state"));
+  const slider = (k, label, max, fmt = (v) => v) => {
+    const out = h("output", {}, fmt(S.sim[k]));
+    return h("div", { class: "field" }, h("span", {}, label), h("input", { type: "range", min: 0, max, value: S.sim[k], oninput: (e) => { S.sim[k] = +e.target.value; out.textContent = fmt(S.sim[k]); if (k === "hue" || k === "sat") $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); renderScreens(); } }), out);
+  };
+  const layerSel = h("select", { onchange: (e) => { S.sim.layer = +e.target.value; renderAll(); } }, ...Array.from({ length: 8 }, (_, i) => h("option", { value: i, selected: S.sim.layer === i }, `Layer ${i + 1}`)));
+  p.append(h("div", { class: "field" }, h("span", {}, "Layer"), layerSel, h("span")));
+  p.append(h("div", { class: "row" }, ...["caps", "num", "scroll"].map((k) => h("label", {}, h("input", { type: "checkbox", checked: S.sim[k], onchange: (e) => { S.sim[k] = e.target.checked; renderScreens(); } }), ` ${k[0].toUpperCase() + k.slice(1)}`))));
+  p.append(slider("wpm", "WPM", 200));
+  p.append(h("div", { class: "field" }, h("span", {}, "Accent ", h("span", { class: "swatch", id: "accSw", style: `background:${acc}` })), h("input", { type: "range", min: 0, max: 255, value: S.sim.hue, oninput: (e) => { S.sim.hue = +e.target.value; $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); renderScreens(); } }), h("output", {}, "hue")));
+  p.append(slider("sat", "Sat", 255), slider("val", "Bright", 255), slider("speed", "Speed", 255), slider("bl", "Backlight", S.meta.backlightLevels));
+  p.append(h("div", { class: "field" }, h("span", {}, "OS"), h("select", { onchange: (e) => { S.sim.os = e.target.value; renderScreens(); } }, ...Object.entries(OS_DEFAULT).map(([k, v]) => h("option", { value: k, selected: S.sim.os === k }, v))), h("span")));
+  p.append(h("div", { class: "field" }, h("span", {}, "Effect"), h("select", { onchange: (e) => { S.sim.mode = e.target.value; renderScreens(); } }, ...S.meta.rgbModes.map((m) => h("option", { value: m, selected: S.sim.mode === m }, m))), h("span")));
+  p.append(h("label", { title: "Animate typing speed and graphs in real time (100ms ticks like the firmware)" }, h("input", { type: "checkbox", checked: S.sim.demo, onchange: (e) => { S.sim.demo = e.target.checked; demo(); } }), " Live typing demo"));
+}
+
+let demoTimer = null, demoT = 0;
+function demo() {
+  clearInterval(demoTimer);
+  if (!S.sim.demo) { S.graphs = {}; renderScreens(); return; }
+  demoTimer = setInterval(() => {
+    demoT++;
+    S.sim.wpm = Math.max(0, Math.round(70 + 45 * Math.sin(demoT / 25) + 20 * Math.sin(demoT / 7) + (Math.random() - 0.5) * 12));
+    for (const side of SIDES) for (const el of S.doc.screens[side].elements) {
+      if (el.type !== "graph" || !visible(el)) continue;
+      const g = (S.graphs[el.id] ||= { col: 0, tick: 0, vals: [] });
+      if (++g.tick >= el.every) { g.tick = 0; g.vals[g.col] = srcVal(el.source); g.col = (g.col + 1) % el.w; }
+    }
+    const out = $("#simPanel output"); if (out) out.textContent = S.sim.wpm;
+    renderScreens();
+  }, 100);
+}
+
+// ---- warnings
+function renderWarnings() {
+  const p = $("#warnPanel"); p.innerHTML = ""; p.append(h("h3", {}, "Checks"));
+  const items = [];
+  for (const side of SIDES) {
+    const scr = S.doc.screens[side];
+    const tmp = new Raster(hsvOf(scr.bg));
+    const drawn = [];
+    for (const el of scr.elements) { if (!visible(el)) continue; const r = drawEl(tmp, el, scr); drawn.push({ el, ...r }); }
+    for (const d of drawn) for (const n of new Set(d.notes)) items.push({ side, id: d.el.id, msg: `${elName(d.el)}: ${n}` });
+    for (const a of drawn) {
+      if (!DYNAMIC.has(a.el.type) || a.box.ghost) continue;
+      for (const b of drawn) {
+        if (b.el.type !== "image" || !overlaps(a.box, b.box)) continue;
+        items.push({ side, id: a.el.id, msg: `${elName(a.el)} repaints its box over ${elName(b.el)} whenever it changes` });
+      }
+    }
+    const anims = scr.elements.filter((e) => e.type === "image" && !e.hidden && S.images[e.asset]?.frames > 1).length;
+    if (anims > 4) items.push({ side, msg: `${anims} animations on the ${side} screen: may stutter (SPI bandwidth)` });
+  }
+  let flash = 0;
+  const bpp = { pal256: 1, pal16: 0.5, rgb565: 2 }[S.doc.format] || 1;
+  for (const side of SIDES) for (const el of S.doc.screens[side].elements) if (el.type === "image" && !el.hidden && S.images[el.asset]) flash += el.w * el.h * bpp * S.images[el.asset].frames;
+  if (flash > 1.4 * 1024 * 1024) items.push({ msg: `Images need ≈${(flash / 1048576).toFixed(1)} MB before compression: may not fit in flash. Try pal16, fewer frames or smaller scale.` });
+  if (!items.length) p.append(h("div", { class: "okline" }, "✓ No problems found"));
+  for (const it of items.slice(0, 30)) p.append(h("div", { class: "warn", title: it.side ? `On the ${it.side} screen` : "", onclick: () => it.id && select({ side: it.side, id: it.id }) }, `${it.side ? it.side[0].toUpperCase() + ": " : ""}${it.msg}`));
+}
+
+// ---- build panel
+function renderBuildPanel() {
+  const p = $("#buildPanel"); p.innerHTML = "";
+  p.append(h("h3", {}, "Firmware"));
+  p.append(field("Image format", h("select", { onchange: (e) => { S.doc.format = e.target.value; commit(); renderAll(); } },
+    ...[["pal256", "256 colors (pixel art)"], ["pal16", "16 colors (smallest)"], ["rgb565", "full color (biggest)"]].map(([v, t]) => h("option", { value: v, selected: S.doc.format === v }, t)))));
+  p.append(field("Splash", h("label", { title: "Show the Mechboards build-info splash for 7s on the USB half at boot" }, h("input", { type: "checkbox", checked: S.doc.splash !== false, onchange: (e) => { S.doc.splash = e.target.checked; commit(); } }), " stock boot splash")));
+  const b = S.lastBuild;
+  if (b) {
+    const r = h("div", { class: "report" });
+    r.append(h("div", { style: `color:${b.ok ? "var(--ok)" : "var(--danger)"}` }, b.ok ? `✓ Built ${new Date(b.t).toLocaleTimeString()} · .uf2 ${(b.uf2Bytes / 1024).toFixed(0)} KB` : "✗ Build failed"));
+    if (b.sizeLine) r.append(h("div", {}, b.sizeLine));
+    for (const a of b.assets || []) r.append(h("div", {}, `${a.name}: ${(a.bytes / 1024).toFixed(1)} KB`));
+    r.append(h("a", { href: "#", style: "color:var(--accent)", onclick: (e) => { e.preventDefault(); showLog("Build log", b.log); } }, "Show log"));
+    p.append(r);
+  }
+}
+
+function showLog(title, text) { $("#logTitle").textContent = title; $("#logText").textContent = text || "(empty)"; $("#logDlg").showModal(); }
+function confirmDlg(title, text) {
+  return new Promise((res) => {
+    $("#confirmTitle").textContent = title; $("#confirmText").textContent = text;
+    const d = $("#confirmDlg"); d.showModal();
+    $("#confirmYes").onclick = () => { d.close(); res(true); };
+    $("#confirmNo").onclick = () => { d.close(); res(false); };
+  });
+}
+
+// =====================================================================================================================
+// fonts dialog
+let sysFonts = null;
+async function openFonts() {
+  $("#fontsDlg").showModal(); renderFontList();
+  if (!sysFonts) {
+    sysFonts = await api("GET", "/api/system-fonts").catch(() => []);
+    const dl = $("#sysFontList"); dl.innerHTML = "";
+    for (const f of sysFonts) dl.append(h("option", { value: `${f.family} — ${f.style}` }));
+  }
+}
+function fontPreview(f, text = "Abc 123") {
+  const s = sanitize(f, text), w = Math.max(1, textWidth(f, s));
+  const R = { w, h: f.lineHeight };
+  const c = h("canvas", { width: w, height: R.h, style: `height:${Math.min(40, R.h * 2)}px` });
+  const ctx = c.getContext("2d"), img = ctx.createImageData(w, R.h);
+  const pal = palette([0, 0, 255], [0, 0, 0], 1 << f.bpp);
+  let cx = 0;
+  for (const ch of s) { const g = f.glyphs[ch]; for (let j = 0; j < f.lineHeight; j++) for (let i = 0; i < g.w; i++) { const v = pal[g.rows[j].charCodeAt(i) - 48], o = (j * w + cx + i) * 4; img.data[o] = v[0]; img.data[o + 1] = v[1]; img.data[o + 2] = v[2]; img.data[o + 3] = 255; } cx += g.w; }
+  ctx.putImageData(img, 0, 0); return c;
+}
+function renderFontList() {
+  const l = $("#fontList"); l.innerHTML = "";
+  for (const f of S.fontList) {
+    const used = SIDES.some((s) => S.doc.screens[s].elements.some((e) => e.font === f.id));
+    l.append(h("div", { class: "fontrow" }, fontPreview(f),
+      h("span", { class: "nm" }, f.name, h("span", { class: "muted" }, ` · ${f.lineHeight}px · ${f.bpp === 2 ? "smooth" : "crisp"} · ${Object.keys(f.glyphs).length} glyphs`)),
+      f.builtin ? h("span", { class: "muted" }, "built in") : h("button", { class: "danger", disabled: used, title: used ? "In use" : "Delete font", onclick: async () => { await api("DELETE", `/api/fonts/${f.id}`); await loadFonts(); renderFontList(); renderAll(); } }, "Delete")));
+  }
+}
+async function createFont() {
+  const size = +$("#fontSize").value, aa = $("#fontAA").checked, glyphs = $("#fontGlyphs").value;
+  const body = { size, aa, glyphs };
+  const file = $("#fontFile").files[0];
+  if (file) {
+    body.data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+    body.filename = file.name;
+  } else {
+    const q = $("#sysFontSearch").value.trim();
+    const f = (sysFonts || []).find((x) => `${x.family} — ${x.style}` === q);
+    if (!f) { $("#fontMsg").textContent = "Pick a system font from the list, or choose a file."; return; }
+    body.file = f.file;
+  }
+  $("#fontMsg").innerHTML = ""; $("#fontMsg").append(h("span", { class: "spin" }), " rendering…");
+  try {
+    const f = await api("POST", "/api/fonts", body);
+    await loadFonts(); renderFontList();
+    $("#fontMsg").textContent = `Added ${f.name}`;
+    const el = getEl(S.sel); if (el && el.font !== undefined) { el.font = f.id; clampEl(el); commit(); }
+    renderAll();
+  } catch (e) { $("#fontMsg").textContent = e.message; }
+}
+async function loadFonts() {
+  S.fontList = await api("GET", "/api/fonts");
+  S.fonts = Object.fromEntries(S.fontList.map((f) => [f.id, f]));
+}
+
+// =====================================================================================================================
+// build / flash / stock
+async function doBuild() {
+  if (S.building) return;
+  S.building = true; $("#buildBtn").disabled = true; status("Converting assets & compiling…", "busy");
+  await saveNow();
+  try {
+    const r = await api("POST", "/api/build", S.doc).catch((e) => e.data || { ok: false, log: e.message });
+    S.lastBuild = { ...r, t: Date.now() };
+    if (r.ok) status(`Built ✓ ${(r.uf2Bytes / 1024).toFixed(0)} KB — hold BOOT on a half, then Flash`, "ok");
+    else { status("Build failed — see log", "err"); showLog("Build failed", r.log); }
+  } finally { S.building = false; $("#buildBtn").disabled = false; renderBuildPanel(); }
+}
+async function doFlash() {
+  $("#flashBtn").disabled = true; status("Waiting for RPI-RP2 (60s): hold BOOT or double-tap reset on one half…", "busy");
+  try { const r = await api("POST", "/api/flash"); status(r.message, "ok"); }
+  catch (e) { status(e.message, "err"); }
+  finally { $("#flashBtn").disabled = false; }
+}
+async function doStock() {
+  if (!await confirmDlg("Restore stock display?", "Removes the custom display code from the keymap and rebuilds the factory Mechboards firmware. Your layout here is kept.")) return;
+  status("Restoring stock firmware…", "busy");
+  try { const r = await api("POST", "/api/reset"); status(r.message + " Flash it to go back.", "ok"); }
+  catch (e) { status(e.message, "err"); }
+}
+
+// =====================================================================================================================
+// keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== "checkbox" && e.target.type !== "range";
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === "Enter") { e.preventDefault(); doBuild(); return; }
+  if (typing || $("dialog[open]")) return;
+  if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+  if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicateSel(); return; }
+  if (mod && e.key.toLowerCase() === "c") { const el = getEl(S.sel); if (el) { S.clipboard = clone(el); status("Copied", "ok"); } return; }
+  if (mod && e.key.toLowerCase() === "v") {
+    if (!S.clipboard) return;
+    const el = { ...clone(S.clipboard), id: uid() }; clampEl(el);
+    S.doc.screens[S.side].elements.push(el); commit(); select({ side: S.side, id: el.id }); return;
+  }
+  if (e.key === "Escape") { select(null); return; }
+  if (!S.sel) return;
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSel(); return; }
+  if (e.key === "[") { moveOrder(-1); return; }
+  if (e.key === "]") { moveOrder(1); return; }
+  const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (d) {
+    e.preventDefault(); const el = getEl(S.sel), k = e.shiftKey ? 10 : 1;
+    el.x += d[0] * k; el.y += d[1] * k; clampEl(el); commit(el.id + "nudge"); renderScreens(); syncInspectorXY();
+  }
+});
+
+// =====================================================================================================================
+// boot
+function wire() {
+  $("#undoBtn").onclick = undo; $("#redoBtn").onclick = redo;
+  $("#buildBtn").onclick = doBuild; $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
+  $("#downloadBtn").onclick = () => { location.href = "/api/download"; };
+  $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
+  $("#logClose").onclick = () => $("#logDlg").close();
+  $("#helpLink").onclick = (e) => { e.preventDefault(); $("#helpDlg").showModal(); }; $("#helpClose").onclick = () => $("#helpDlg").close();
+  $("#zoomSel").onchange = (e) => { S.zoom = +e.target.value; try { localStorage.setItem("lcdZoom", S.zoom); } catch {} applyZoom(); };
+  for (const b of $$(".sideTab")) b.onclick = () => { S.side = b.dataset.side; renderAll(); renderPalette(); };
+  $("#imgFile").onchange = async (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    if (S.replaceTarget && files[0]) {
+      const ref = S.replaceTarget; S.replaceTarget = null;
+      try {
+        const dataUrl = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(files[0]); });
+        const info = await api("POST", "/api/images", { dataUrl }); S.images[info.id] = info;
+        const el = getEl(ref); if (el) { el.asset = info.id; clampEl(el); commit(); renderAll(); }
+      } catch (err) { status(err.message, "err"); }
+      return;
+    }
+    addImages(files);
+  };
+  $("#exportBtn").onclick = async () => { await saveNow(); location.href = "/api/export"; };
+  $("#importBtn").onclick = () => $("#importFile").click();
+  $("#importFile").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    try {
+      status("Importing…", "busy");
+      const layout = await api("POST", "/api/import", JSON.parse(await f.text()));
+      await loadFonts(); S.images = await api("GET", "/api/images");
+      setDoc(layout); commit(); status(`Imported ${f.name}`, "ok");
+    } catch (err) { status("Import failed: " + err.message, "err"); }
+  };
+  $("#presetSel").onchange = async (e) => {
+    const key = e.target.value; e.target.value = ""; if (!key) return;
+    setDoc(clone(S.presets[key].layout)); commit(); status(`Loaded preset "${S.presets[key].name}" (Ctrl+Z to undo)`, "ok");
+  };
+}
+
+function setDoc(layout) {
+  const d = layout && layout.screens ? layout : clone(S.presets.stock.layout);
+  d.format ||= "pal256"; if (d.splash === undefined) d.splash = true;
+  for (const side of SIDES) {
+    d.screens[side] ||= { bg: "#000000", elements: [] };
+    d.screens[side].bg ||= "#000000";
+    d.screens[side].elements = (d.screens[side].elements || []).filter((el) => TYPES[el.type]);
+    for (const el of d.screens[side].elements) { el.id ||= uid(); clampEl(el); }
+  }
+  S.doc = d; S.sel = null; S.graphs = {};
+  renderAll();
+}
+
+(async function boot() {
+  wire();
+  try { const z = +localStorage.getItem("lcdZoom"); if ([2, 3, 4].includes(z)) { S.zoom = z; $("#zoomSel").value = z; } } catch {}
+  try {
+    const [meta, presets, layout, images] = await Promise.all([api("GET", "/api/meta"), api("GET", "/api/presets"), api("GET", "/api/layout"), api("GET", "/api/images")]);
+    await loadFonts();
+    S.meta = meta; S.presets = presets; S.images = images;
+    for (const [k, p] of Object.entries(presets)) $("#presetSel").append(h("option", { value: k, title: p.description }, p.name));
+    buildScreens(); renderPalette();
+    setDoc(layout);
+    S.current = JSON.stringify(S.doc);
+    if (!layout) scheduleSave();
+    renderSim();
+    status(meta.customActive ? "Ready · keymap currently has a custom display" : "Ready · keymap currently stock", "");
+  } catch (e) { status("Failed to load: " + e.message, "err"); }
+})();
+</script>
+</body>
+</html>

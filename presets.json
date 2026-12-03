@@ -1,0 +1,78 @@
+{
+  "stock": {
+    "name": "Mechboards stock",
+    "description": "Recreates the factory UI from keyboards/mechboards/common/display_lcd.c",
+    "layout": {
+      "format": "pal256",
+      "splash": true,
+      "screens": {
+        "left": {
+          "bg": "#000000",
+          "elements": [
+            {"id": "s1", "type": "text", "name": "LAYER title", "text": "LAYER", "font": "px24", "align": "center", "x": 67, "y": 10, "color": "#ffffff"},
+            {"id": "s2", "type": "layer", "font": "px24", "x": 0, "y": 45, "count": 4, "cellW": 32, "step": 33, "style": "glyph", "color": "accent", "textColor": "#ffffff", "activeTextColor": "#ffffff"},
+            {"id": "s3", "type": "value", "name": "WPM", "source": "wpm", "template": "WPM:{}", "font": "px24", "align": "center", "x": 67, "y": 80, "color": "#ffffff"},
+            {"id": "s4", "type": "graph", "name": "WPM graph", "source": "wpm", "max": 255, "x": 0, "y": 109, "w": 135, "h": 71, "color": "accent", "every": 1},
+            {"id": "s5", "type": "text", "name": "OS title", "text": "OS", "font": "px24", "align": "center", "x": 67, "y": 190, "color": "#ffffff"},
+            {"id": "s6", "type": "lock", "lock": "caps", "label": "CAP", "font": "px18", "align": "center", "x": 19, "y": 193, "color": "accent", "offColor": "#505050"},
+            {"id": "s7", "type": "lock", "lock": "num", "label": "NUM", "font": "px18", "align": "center", "x": 116, "y": 193, "color": "accent", "offColor": "#505050"},
+            {"id": "s8", "type": "os", "font": "px18", "align": "center", "x": 67, "y": 220, "color": "accent"}
+          ]
+        },
+        "right": {
+          "bg": "#000000",
+          "elements": [
+            {"id": "s9", "type": "text", "name": "RGB title", "text": "RGB", "font": "px24", "align": "center", "x": 67, "y": 10, "color": "#ffffff"},
+            {"id": "s10", "type": "rgbmode", "font": "px18", "align": "center", "x": 67, "y": 40, "lines": 3, "gap": 20, "color": "accent"},
+            {"id": "s11", "type": "text", "text": "Hue:", "font": "px18", "align": "left", "x": 0, "y": 110, "color": "#ffffff"},
+            {"id": "s12", "type": "value", "name": "Hue", "source": "hue", "template": "{}", "font": "px18", "align": "right", "x": 135, "y": 110, "color": "accent"},
+            {"id": "s13", "type": "text", "text": "Sat:", "font": "px18", "align": "left", "x": 0, "y": 130, "color": "#ffffff"},
+            {"id": "s14", "type": "bar", "name": "Sat bar", "source": "sat", "x": 45, "y": 130, "w": 90, "h": 19, "color": "accent", "outline": true, "direction": "right"},
+            {"id": "s15", "type": "text", "text": "Val:", "font": "px18", "align": "left", "x": 0, "y": 150, "color": "#ffffff"},
+            {"id": "s16", "type": "bar", "name": "Val bar", "source": "val", "x": 45, "y": 150, "w": 90, "h": 19, "color": "accent", "outline": true, "direction": "right"},
+            {"id": "s17", "type": "text", "name": "LCD title", "text": "LCD", "font": "px24", "align": "center", "x": 67, "y": 190, "color": "#ffffff"},
+            {"id": "s18", "type": "text", "text": "Bri:", "font": "px18", "align": "left", "x": 0, "y": 220, "color": "#ffffff"},
+            {"id": "s19", "type": "bar", "name": "Brightness bar", "source": "backlight", "x": 45, "y": 220, "w": 90, "h": 19, "color": "accent", "outline": true, "direction": "right"}
+          ]
+        }
+      }
+    }
+  },
+  "dashboard": {
+    "name": "Dashboard",
+    "description": "Named layers, lock pills, WPM bar and an empty stage for your character",
+    "layout": {
+      "format": "pal256",
+      "splash": true,
+      "screens": {
+        "left": {
+          "bg": "#0b0f1a",
+          "elements": [
+            {"id": "d1", "type": "layername", "names": ["BASE", "LOWER", "RAISE", "ADJUST"], "font": "px24", "align": "center", "x": 67, "y": 12, "color": "accent"},
+            {"id": "d2", "type": "layer", "font": "px18", "x": 4, "y": 42, "count": 4, "cellW": 30, "step": 33, "style": "underline", "color": "accent", "textColor": "#6b7280", "activeTextColor": "#ffffff"},
+            {"id": "d3", "type": "rect", "name": "divider", "x": 10, "y": 70, "w": 115, "h": 1, "color": "#1f2937", "filled": true},
+            {"id": "d4", "type": "text", "name": "stage hint", "text": "drop a GIF here", "font": "px18", "align": "center", "x": 67, "y": 130, "color": "#374151"},
+            {"id": "d5", "type": "lock", "lock": "caps", "label": "CAPS", "font": "px18", "align": "center", "x": 34, "y": 214, "color": "accent", "offColor": "#374151"},
+            {"id": "d6", "type": "lock", "lock": "num", "label": "NUM", "font": "px18", "align": "center", "x": 101, "y": 214, "color": "accent", "offColor": "#374151"}
+          ]
+        },
+        "right": {
+          "bg": "#0b0f1a",
+          "elements": [
+            {"id": "d7", "type": "value", "name": "WPM", "source": "wpm", "template": "{}", "font": "px24", "align": "center", "x": 67, "y": 20, "color": "#ffffff"},
+            {"id": "d8", "type": "text", "text": "WPM", "font": "px18", "align": "center", "x": 67, "y": 46, "color": "#6b7280"},
+            {"id": "d9", "type": "bar", "name": "WPM bar", "source": "wpm", "max": 120, "x": 10, "y": 70, "w": 115, "h": 8, "color": "accent", "outline": false, "direction": "right"},
+            {"id": "d10", "type": "graph", "name": "WPM history", "source": "wpm", "max": 120, "x": 10, "y": 90, "w": 115, "h": 60, "color": "accent", "every": 3},
+            {"id": "d11", "type": "rgbmode", "font": "px18", "align": "center", "x": 67, "y": 168, "lines": 2, "gap": 19, "color": "accent"},
+            {"id": "d12", "type": "os", "font": "px18", "align": "center", "x": 67, "y": 218, "color": "#6b7280"}
+          ]
+        }
+      }
+    }
+  },
+  "blank": {
+    "name": "Blank",
+    "description": "Empty black screens",
+    "layout": {"format": "pal256", "splash": true, "screens": {"left": {"bg": "#000000", "elements": []}, "right": {"bg": "#000000", "elements": []}}}
+  }
+}

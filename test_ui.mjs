@@ -1,0 +1,129 @@
+// Real-browser smoke test: drives the running studio (python3 server.py) in headless Chromium over CDP.
+//   node test_ui.mjs [--build] [--shots DIR]
+// Restores the saved layout afterwards. --build also compiles firmware then restores the stock keymap.
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const URL = "http://127.0.0.1:8765/";
+const args = process.argv.slice(2);
+const doBuild = args.includes("--build");
+const shots = args.includes("--shots") ? args[args.indexOf("--shots") + 1] : null;
+const profile = mkdtempSync(join(tmpdir(), "lcdstudio-chrome-"));
+const chrome = spawn("chromium", ["--headless=new", "--remote-debugging-port=9333", `--user-data-dir=${profile}`, "--window-size=1500,1000", "--no-first-run", "about:blank"], { stdio: "ignore" });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ws, seq = 0;
+const pending = new Map(), errors = [];
+const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
+const ev = async (expr) => {
+  const r = await send("Runtime.evaluate", { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error("page: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+};
+const ok = (cond, msg) => { if (!cond) throw new Error("FAIL: " + msg); console.log("OK  " + msg); };
+const shot = async (name) => { if (!shots) return; const r = await send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(shots, name), Buffer.from(r.data, "base64")); };
+const mouse = (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...extra });
+const key = async (k, code, mods = 0) => { await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, modifiers: mods, windowsVirtualKeyCode: { Delete: 46, ArrowRight: 39, z: 90 }[k] }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, modifiers: mods }); };
+
+let saved;
+try {
+  let target;
+  for (let i = 0; i < 50 && !target; i++) { await sleep(200); try { target = (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => t.type === "page"); } catch {} }
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(d.error.message)) : p.res(d.result); }
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
+    if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value ?? a.description).join(" "));
+  };
+  await send("Runtime.enable"); await send("Page.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
+  saved = await (await fetch(URL + "api/layout")).json();
+  await send("Page.navigate", { url: URL });
+  for (let i = 0; i < 50; i++) { await sleep(200); if (await ev("return !!(window.S && S.doc && S.fontList.length)").catch(() => false)) break; }
+  await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit(); return 1`);
+  await sleep(300);
+  ok(await ev("return S.doc.screens.left.elements.length") === 8, "stock preset loaded (8 left elements)");
+  await shot("01-stock.png");
+
+  // the LAYER title must be drawn with real Pixellari pixels: white ink inside its 71px-wide box, black outside
+  const px = await ev(`const c = document.querySelector('.stage[data-side=left] .lcd').getContext('2d');
+    const d = c.getImageData(0, 0, 135, 240).data; let ink = 0, out = 0;
+    for (let y = 10; y < 33; y++) for (let x = 0; x < 135; x++) { const w = d[(y*135+x)*4] > 200; if (w && (x < 32 || x >= 103)) out++; if (w) ink++; }
+    return {ink, out}`);
+  ok(px.ink > 150 && px.out === 0, `LAYER title rendered with bitmap font inside x=32..102 (ink=${px.ink})`);
+
+  // add every element type through the palette buttons
+  const before = await ev("return S.doc.screens.left.elements.length");
+  await ev(`for (const b of document.querySelectorAll('#palette button')) if (!b.textContent.includes('Image')) b.click(); return 1`);
+  ok(await ev("return S.doc.screens.left.elements.length") === before + 10, "added all 10 non-image element types");
+  ok(await ev("return S.doc.screens.left.elements.every(e => { const c = JSON.parse(JSON.stringify(e)); clampEl(c); return JSON.stringify(c) === JSON.stringify(e); })"), "every element is already clamped (valid)");
+
+  // image upload via the real addImages path (animated? use a canvas PNG)
+  await ev(`const c = document.createElement('canvas'); c.width = 16; c.height = 16; const x = c.getContext('2d'); x.fillStyle = '#f0f'; x.fillRect(2,2,12,12);
+    const blob = await new Promise(r => c.toBlob(r)); await addImages([new File([blob], 'pink.png', {type: 'image/png'})], 'right'); return 1`);
+  const img = await ev("const e = S.doc.screens.right.elements.at(-1); return {type: e.type, scale: e.scale, w: e.w}");
+  ok(img.type === "image" && img.scale === 5 && img.w === 80, `16px pixel art auto-upscaled ×5 to 80px (${JSON.stringify(img)})`);
+  await sleep(400);
+  const pink = await ev(`const e = S.doc.screens.right.elements.at(-1); const d = document.querySelector('.stage[data-side=right] .lcd').getContext('2d').getImageData(e.x + 40, e.y + 40, 1, 1).data; return [...d]`);
+  ok(pink[0] > 240 && pink[1] < 10 && pink[2] > 240, "image pixels drawn into the preview");
+
+  // drag the WPM value on the left screen with the mouse; it should move and snap to center
+  await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit(); return 1`);
+  await sleep(200);
+  const r = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left, y: r.top}`);
+  const z = await ev("return S.zoom");
+  const sx = r.x + 67 * z, sy = r.y + 90 * z; // inside "WPM:72"
+  await mouse("mousePressed", sx, sy); await mouse("mouseMoved", sx + 2 * z, sy + 30 * z); await mouse("mouseMoved", sx + 2 * z, sy + 41 * z); await mouse("mouseReleased", sx + 2 * z, sy + 41 * z);
+  const wpm = await ev("return S.doc.screens.left.elements.find(e => e.type === 'value')");
+  ok(wpm.y === 121 && wpm.x === 67, `drag moved WPM to y=121 and snapped x back to center 67 (got ${wpm.x},${wpm.y})`);
+  ok(await ev("return S.sel && getEl(S.sel).type") === "value", "drag selected the element");
+
+  // keyboard: nudge, undo, delete
+  await key("ArrowRight", "ArrowRight");
+  ok((await ev("return getEl(S.sel).x")) === 68, "arrow key nudges 1px");
+  await key("z", "KeyZ", 2); await key("z", "KeyZ", 2);
+  ok((await ev("return S.doc.screens.left.elements.find(e => e.type === 'value').y")) === 80, "Ctrl+Z twice undoes nudge + drag");
+  await ev("select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1");
+  await key("Delete", "Delete");
+  ok(await ev("return S.doc.screens.left.elements.length") === 7, "Delete removes the selected element");
+  await shot("02-edited.png");
+
+  // inspector edits text live + layer masks hide elements in preview
+  await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);
+  ok(await ev("return document.querySelector('#inspector textarea').value") === "BASE\nLOWER\nRAISE\nADJUST", "inspector shows layer names");
+  await ev(`const el = getEl(S.sel); el.layers = [1]; commit(); renderAll(); return 1`);
+  ok(await ev("return S.bboxes.left.some(b => b.id === S.sel.id)") === false, "element limited to layer 2 is hidden on layer 1");
+  await ev(`S.sim.layer = 1; renderAll(); return 1`);
+  ok(await ev("return S.bboxes.left.some(b => b.id === S.sel.id)") === true, "…and shown on layer 2");
+  await ev(`S.sim.demo = true; demo(); return 1`); await sleep(700); await ev(`S.sim.demo = false; demo(); return 1`);
+  await shot("03-dashboard.png");
+
+  // fonts dialog lists system fonts
+  await ev(`await openFonts(); return 1`); await sleep(300);
+  ok(await ev("return document.querySelectorAll('#sysFontList option').length") > 10, "fonts dialog lists system fonts");
+  await shot("04-fonts.png");
+  await ev(`document.querySelector('#fontsDlg').close(); return 1`);
+
+  // CSRF guard: POST without the header is rejected
+  ok((await fetch(URL + "api/flash", { method: "POST" })).status === 403, "POST without X-Studio header is refused");
+
+  if (doBuild) {
+    await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit(); return 1`);
+    await ev(`await doBuild(); return 1`);
+    ok(await ev("return S.lastBuild && S.lastBuild.ok"), "Build button compiles the stock preset");
+  }
+  ok(errors.length === 0, `no page errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+} catch (e) {
+  console.error(e.message); if (errors.length) console.error("page errors:", errors); process.exitCode = 1;
+} finally {
+  // put the user's layout back (or remove ours)
+  try {
+    const restore = saved ?? (await (await fetch(URL + "api/presets")).json()).stock.layout;
+    await fetch(URL + "api/layout", { method: "PUT", headers: { "X-Studio": "1", "Content-Type": "application/json" }, body: JSON.stringify(restore) });
+    if (doBuild) await fetch(URL + "api/reset", { method: "POST", headers: { "X-Studio": "1" } });
+  } catch {}
+  ws?.close(); chrome.kill(); await sleep(300); rmSync(profile, { recursive: true, force: true });
+}

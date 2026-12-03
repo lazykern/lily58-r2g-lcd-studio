@@ -1,0 +1,143 @@
+"""End-to-end check: real fonts, real images, real `qmk compile`. Leaves the keymap stock afterwards.
+
+    python3 test_build.py      (re-execs under qmk's python like server.py)
+"""
+import base64
+import io
+import json
+import shutil
+import tempfile
+from pathlib import Path
+
+import server  # noqa: E402 -- re-execs under qmk python if needed
+from PIL import Image, ImageDraw
+
+import codegen
+import qff
+
+tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-test-"))
+server.DATA_DIR, server.FONTS_DIR, server.IMAGES_DIR = tmp, tmp / "fonts", tmp / "images"
+server.LAYOUT_FILE = tmp / "layout.json"
+PRESETS = json.loads((Path(__file__).parent / "presets.json").read_text())
+
+
+def data_url(frames, fmt="GIF"):
+    buf = io.BytesIO()
+    if len(frames) > 1:
+        frames[0].save(buf, format=fmt, save_all=True, append_images=frames[1:], duration=[120, 80, 200][:len(frames)], loop=0)
+    else:
+        frames[0].save(buf, format=fmt)
+    return "data:image/x;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def sprite(i, size=24, alpha=False):
+    im = Image.new("RGBA" if alpha else "RGB", (size, size), (0, 0, 0, 0) if alpha else (20, 20, 40))
+    ImageDraw.Draw(im).ellipse([2 + i, 2, size - 3, size - 3 - i], fill=(255, 120 + 40 * i, 60, 255))
+    return im
+
+
+# ---- unit checks ----------------------------------------------------------------------------------------------------
+assert codegen.c_str('a"b\\c?é') == '"a\\"b\\\\c\\077\\303\\251"'
+f18 = server.load_fonts()["px18"]["data"]
+assert qff.sanitize(f18, "Hi☃!") == "Hi?!"
+assert qff.text_width(f18, "LAYER") == 52  # matches the rendered Pixellari 18 strip
+assert codegen.qmk_hsv("#ff0000") == "0, 255, 255" and codegen.qmk_hsv("accent") == "acc_h, acc_s, 255"
+
+# ---- assets ---------------------------------------------------------------------------------------------------------
+anim = server.store_image(data_url([sprite(0), sprite(1), sprite(2)]))
+still = server.store_image(data_url([sprite(0, 40, alpha=True)], "PNG"))
+assert anim["frames"] == 3 and still["frames"] == 1
+
+jb = next(f["file"] for f in server.system_fonts() if "JetBrainsMonoNerdFontMono-Bold.ttf" in f["file"])
+font_id = server.create_font({"file": jb, "size": 16, "aa": True, "glyphs": ""})  # nerd-font terminal icon
+font = server.load_fonts()[font_id]["data"]
+assert font["bpp"] == 2 and "" in font["glyphs"]
+
+E = lambda **kw: kw  # noqa: E731
+KITCHEN = {
+    "format": "rgb565", "splash": False,
+    "screens": {
+        "left": {"bg": "#101820", "elements": [
+            E(type="text", text="Hi  there", font=font_id, align="left", x=2, y=0, color="#ffcc00"),
+            E(type="value", source="wpm", template="{} wpm 100%", font="px18", align="right", x=135, y=20, color="accent"),
+            E(type="value", source="val", template="V {}", percent=True, font="px18", x=67, y=40),
+            E(type="layer", font="px18", x=0, y=60, count=6, cellW=20, step=22, style="box", labels=["A", "B"]),
+            E(type="layer", font="px18", x=0, y=82, count=4, cellW=30, step=33, style="underline"),
+            E(type="layer", font="px18", x=0, y=106, count=4, style="color"),
+            E(type="layername", names=["BASE", "NAV", "SYM"], font=font_id, x=67, y=128, color="accent"),
+            E(type="lock", lock="scroll", label="SCR", labelOff="scr", font="px18", x=20, y=150),
+            E(type="image", asset=anim["id"], scale=2, x=80, y=150, layers=[0, 1]),
+            E(type="image", asset=still["id"], scale=1, x=0, y=180, layers=[2]),
+            E(type="rect", x=0, y=239, w=135, h=1, color="#ff00ff", filled=True),
+        ]},
+        "right": {"bg": "#000000", "elements": [
+            E(type="os", font="px24", x=67, y=0, names={"linux": "Tux"}),
+            E(type="rgbmode", font="px18", x=67, y=30, lines=3, gap=18),
+            E(type="rgbmode", font=font_id, x=67, y=90, lines=1),
+            E(type="bar", source="speed", x=0, y=120, w=135, h=10, direction="right", outline=False),
+            E(type="bar", source="backlight", x=0, y=135, w=12, h=60, direction="up"),
+            E(type="graph", source="layer", x=20, y=135, w=115, h=60, every=2),
+            E(type="rect", x=20, y=200, w=50, h=30, color="#00ff00", filled=False),
+            E(type="image", asset=anim["id"], scale=1, x=100, y=200),
+        ]},
+    },
+}
+HOSTILE = {
+    "format": "nope", "screens": {"left": {"bg": "red", "elements": [
+        E(type="text", text="x" * 500, font="missing", x=-99, y=99999),
+        E(type="bar", x="NaN", y=None, w=9999, h=-5),
+        E(type="graph", w=0, h=0),
+        E(type="layer", count=99, cellW=200, step=1000),
+        E(type="rgbmode", lines=9, gap=-3, y=239),
+        E(type="evil", x=1),
+        "not an object",
+        E(type="image", asset="../../etc/passwd"),
+    ]}},
+}
+
+# ---- bounds check on every normalized element ----------------------------------------------------------------------
+fonts = server.load_fonts()
+for layout in [p["layout"] for p in PRESETS.values()] + [KITCHEN, HOSTILE]:
+    norm = codegen.normalize(layout, fonts, server.load_images())
+    for side in codegen.SIDES:
+        for el in norm["screens"][side]["elements"]:
+            if "w" in el:
+                assert 0 <= el["x"] and el["x"] + el["w"] <= 135 and 0 <= el["y"] and el["y"] + el["h"] <= 240, el
+            if el["type"] == "layer":
+                assert el["x"] + (el["count"] - 1) * el["step"] + el["cellW"] <= 135, el
+            if "font" in el and el["type"] != "layer":
+                lh = fonts[el["font"]]["data"]["lineHeight"]
+                extra = (el["lines"] - 1) * el["gap"] if el["type"] == "rgbmode" else 0
+                assert 0 <= el["y"] <= 240 - lh - extra, el
+try:
+    codegen.normalize({"screens": {"left": {"elements": [E(type="image", asset=anim["id"], scale=8)]}}}, fonts, server.load_images())
+    raise AssertionError("oversized image accepted")
+except codegen.LayoutError:
+    pass
+print("OK  unit + bounds checks")
+
+# ---- export -> wipe -> import round trip keeps images and fonts working -----------------------------------------
+server.LAYOUT_FILE.write_text(json.dumps(KITCHEN))
+bundle = json.loads(json.dumps(server.export_bundle()))
+assert set(bundle["images"]) == {anim["id"], still["id"]} and set(bundle["fonts"]) == {font_id}
+shutil.rmtree(server.IMAGES_DIR)
+shutil.rmtree(server.FONTS_DIR)
+server._font_cache.clear()
+imported = server.import_bundle(bundle)
+assert json.dumps(imported, sort_keys=True) == json.dumps(KITCHEN, sort_keys=True)  # same ids: content-addressed
+assert font_id in server.load_fonts() and anim["id"] in server.load_images()
+print("OK  export/import round trip")
+
+# ---- real compiles --------------------------------------------------------------------------------------------------
+cases = {f"preset {k}": p["layout"] for k, p in PRESETS.items()}
+cases.update({"kitchen sink (every element, custom AA font, anims, masks)": KITCHEN, "hostile input (clamped)": HOSTILE})
+try:
+    for name, layout in cases.items():
+        r = server.build(layout)
+        assert r["ok"], f"{name} failed:\n{r['log'][-4000:]}"
+        print(f"OK  {name}  uf2={r['uf2Bytes']}  assets={sum(a['bytes'] for a in r['assets'])}B")
+finally:
+    server.reset_to_stock()
+    assert server.compile_firmware().returncode == 0, "stock rebuild failed"
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("OK  stock restored + rebuilt")
