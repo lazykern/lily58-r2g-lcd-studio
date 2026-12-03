@@ -78,6 +78,15 @@ KITCHEN = {
             E(type="image", asset=anim["id"], scale=2, x=80, y=150, layers=[0, 1]),
             E(type="image", asset=still["id"], scale=1, x=0, y=180, layers=[2]),
             E(type="rect", x=0, y=239, w=135, h=1, color="#ff00ff", filled=True),
+            # clock with every token, a [literal], a % sign and a custom-font glyph; conditions of every kind
+            E(type="clock", format="[T]YYYY-YY-MMM-MM-M-DD-D ddd HH:H:hh:h:mm:ss A 100%", font="px18", x=67, y=0,
+              when={"activity": "active", "activitySecs": 10, "wpmMin": 5, "wpmMax": 200}),
+            E(type="clock", format="H:mm ", font=font_id, x=67, y=20, when={"host": "on", "caps": "off", "capsWord": "on"}),
+            *[E(type="lock", lock=k, font="px18", x=10 + 15 * i, y=200, when={"mods": ["shift", "gui"]} if i % 2 else {})
+              for i, k in enumerate(codegen.LOCKS)],
+            *[E(type="value", source=s, template="{}", font="px18", x=120, y=40 + 18 * i, when={"activity": "idle", "activitySecs": 60})
+              for i, s in enumerate(("cpu", "ram", "keys", "peakwpm"))],
+            E(type="bar", source="cpu", x=0, y=230, w=60, h=4),
         ]},
         "right": {"bg": "#000000", "elements": [
             E(type="os", font="px24", x=67, y=0, names={"linux": "Tux"}),
@@ -135,6 +144,12 @@ with Image.open(png) as im:
     ref = ref.transpose(Image.Transpose.ROTATE_270).resize((400, 400), Image.NEAREST)
     bgd = Image.new("RGBA", (400, 400), (0, 0, 0, 255)); bgd.alpha_composite(ref)
     assert im.convert("RGB").tobytes() == bgd.convert("RGB").crop((100, 50, 235, 290)).tobytes()
+fmt, args, ph = codegen.clock_parts("[at] H:mm A 5%", f18)
+assert (fmt, ph) == ("at %u:%02u %s 5%%", "at -:-- -- 5%") and args[0] == "st.hour", (fmt, args, ph)
+assert codegen._conditions({"layers": [1], "when": {"activity": "idle", "activitySecs": 3, "mods": ["ctrl"], "host": "off"}}) == \
+    "((0x0002 >> cur_layer) & 1) && (last_input_activity_elapsed() >= 3000UL) && (!st.host_ok) && (st.mods & (MOD_MASK_CTRL))"
+assert codegen._conditions({}) == ""
+
 with server.qmk_lock():  # a second build must not run while one holds the lock (other processes too)
     try:
         server.build(PRESETS["blank"]["layout"], wait=False)

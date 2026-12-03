@@ -58,7 +58,7 @@ try {
   // add every element type through the palette buttons
   const before = await ev("return S.doc.screens.left.elements.length");
   await ev(`for (const b of document.querySelectorAll('#palette button')) if (!b.textContent.includes('Image')) b.click(); return 1`);
-  ok(await ev("return S.doc.screens.left.elements.length") === before + 11, "added all 10 non-image element types + layer badge");
+  ok(await ev("return S.doc.screens.left.elements.length") === before + 12, "added all 11 non-image element types + layer badge");
   const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
     const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
     S.sim.layer = 0; renderScreens(); return {w: b.w, accent: d[1] > 200 && d[2] > 200}`);
@@ -138,6 +138,25 @@ try {
   const here = await ev(`[...document.querySelectorAll('#ctxMenu button')].find(b => b.textContent.startsWith('Paste here')).click();
     const e = S.doc.screens.left.elements.at(-1); const b = S.bboxes.left.find(x => x.id === e.id).box; return {type: e.type, cy: b.y + b.h / 2, menu: !!document.querySelector('#ctxMenu')}`);
   ok(here.type === "os" && Math.abs(here.cy - 150) <= 1 && !here.menu, `Paste here centers it on the click (center y=${here.cy})`);
+
+  // clock / conditions / modifier indicators (Clock & stats preset)
+  const cs = await ev(`
+    setDoc(JSON.parse(JSON.stringify(S.presets.clockstats.layout))); commit();
+    const find = (side, id) => S.bboxes[side].find(b => b.id === id);
+    Object.assign(S.sim, { host: true, idle: 0, shift: false }); renderScreens();
+    const now = new Date(), hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const clockTxt = clockText('HH:mm', S.fonts.px24, now);
+    const typingVis = [!!find('left', 'c6'), !!find('left', 'c5')];
+    S.sim.idle = 45; renderScreens(); const idleVis = [!!find('left', 'c6'), !!find('left', 'c5')];
+    S.sim.host = false; renderScreens(); const ph = clockText('HH:mm', S.fonts.px24, null); const hint = !!find('right', 'c18');
+    const px = (side, x, y) => [...document.querySelector('.stage[data-side=' + side + '] .lcd').getContext('2d').getImageData(x, y, 1, 1).data];
+    const sft = find('left', 'c8').box; const col = (on) => { S.sim.shift = on; renderScreens(); let lit = 0; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(sft.x, sft.y, sft.w, sft.h).data; for (let i = 0; i < d.length; i += 4) lit = Math.max(lit, d[i + 1]); return lit; };
+    return { clockTxt, hhmm, typingVis, idleVis, ph, hint, off: col(false), on: col(true) }`);
+  ok(cs.clockTxt === cs.hhmm, `clock shows the time (${cs.clockTxt})`);
+  ok(cs.typingVis.join() === "true,false" && cs.idleVis.join() === "false,true", "'while typing' / 'when idle' conditions swap elements");
+  ok(cs.ph === "--:--" && cs.hint, "without the companion: clock shows --:-- and the 'run companion' hint appears");
+  ok(cs.on > cs.off + 60, `Shift indicator lights up while Shift is held (green ${cs.off} → ${cs.on})`);
+  if (shots) { await ev("Object.assign(S.sim, { host: true, idle: 0, shift: true }); renderAll(); return 1"); await sleep(200); await shot("06-clockstats.png"); }
 
   // inspector edits text live + layer masks hide elements in preview
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);

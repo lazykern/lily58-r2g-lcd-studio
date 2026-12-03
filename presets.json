@@ -70,6 +70,46 @@
       }
     }
   },
+  "clockstats": {
+    "name": "Clock & stats",
+    "description": "Clock, date and PC CPU/RAM (needs the companion), held-modifier row, Caps Word, a nap message when idle",
+    "layout": {
+      "format": "pal256",
+      "splash": true,
+      "screens": {
+        "left": {
+          "bg": "#05070d",
+          "elements": [
+            {"id": "c1", "type": "clock", "format": "HH:mm", "font": "px24", "align": "center", "x": 67, "y": 14, "color": "#ffffff"},
+            {"id": "c2", "type": "clock", "format": "ddd D MMM", "font": "px18", "align": "center", "x": 67, "y": 42, "color": "accent"},
+            {"id": "c3", "type": "rect", "name": "divider", "x": 12, "y": 68, "w": 111, "h": 1, "color": "#1f2937", "filled": true},
+            {"id": "c4", "type": "layer", "mode": "current", "name": "Layer badge", "font": "px24", "x": 47, "y": 84, "cellW": 40, "step": 41, "count": 4, "style": "box", "color": "accent", "textColor": "#ffffff", "activeTextColor": "#000000", "labels": []},
+            {"id": "c5", "type": "text", "name": "nap", "text": "zzz", "font": "px24", "align": "center", "x": 67, "y": 130, "color": "#374151", "when": {"activity": "idle", "activitySecs": 30}},
+            {"id": "c6", "type": "value", "name": "WPM while typing", "source": "wpm", "template": "{} wpm", "font": "px18", "align": "center", "x": 67, "y": 134, "color": "#ffffff", "when": {"activity": "active", "activitySecs": 30}},
+            {"id": "c7", "type": "lock", "lock": "capsword", "label": "CAPS WORD", "font": "px18", "align": "center", "x": 67, "y": 170, "color": "accent", "offColor": "#05070d"},
+            {"id": "c8", "type": "lock", "lock": "shift", "label": "SFT", "font": "px18", "align": "center", "x": 17, "y": 214, "color": "accent", "offColor": "#374151"},
+            {"id": "c9", "type": "lock", "lock": "ctrl", "label": "CTL", "font": "px18", "align": "center", "x": 50, "y": 214, "color": "accent", "offColor": "#374151"},
+            {"id": "c10", "type": "lock", "lock": "alt", "label": "ALT", "font": "px18", "align": "center", "x": 84, "y": 214, "color": "accent", "offColor": "#374151"},
+            {"id": "c11", "type": "lock", "lock": "gui", "label": "GUI", "font": "px18", "align": "center", "x": 117, "y": 214, "color": "accent", "offColor": "#374151"}
+          ]
+        },
+        "right": {
+          "bg": "#05070d",
+          "elements": [
+            {"id": "c12", "type": "text", "text": "CPU", "font": "px18", "align": "left", "x": 6, "y": 14, "color": "#6b7280"},
+            {"id": "c13", "type": "value", "source": "cpu", "template": "{}%", "font": "px18", "align": "right", "x": 129, "y": 14, "color": "#ffffff"},
+            {"id": "c14", "type": "graph", "name": "CPU history", "source": "cpu", "x": 6, "y": 36, "w": 123, "h": 44, "color": "accent", "every": 10},
+            {"id": "c15", "type": "text", "text": "RAM", "font": "px18", "align": "left", "x": 6, "y": 96, "color": "#6b7280"},
+            {"id": "c16", "type": "value", "source": "ram", "template": "{}%", "font": "px18", "align": "right", "x": 129, "y": 96, "color": "#ffffff"},
+            {"id": "c17", "type": "bar", "name": "RAM bar", "source": "ram", "x": 6, "y": 118, "w": 123, "h": 10, "color": "accent", "outline": false, "direction": "right"},
+            {"id": "c18", "type": "text", "name": "companion hint", "text": "run companion", "font": "px18", "align": "center", "x": 67, "y": 150, "color": "#f87171", "when": {"host": "off"}},
+            {"id": "c19", "type": "value", "name": "keys", "source": "keys", "template": "{} keys", "font": "px18", "align": "center", "x": 67, "y": 186, "color": "#6b7280"},
+            {"id": "c20", "type": "value", "name": "peak", "source": "peakwpm", "template": "peak {} wpm", "font": "px18", "align": "center", "x": 67, "y": 212, "color": "#6b7280"}
+          ]
+        }
+      }
+    }
+  },
   "blank": {
     "name": "Blank",
     "description": "Empty black screens",

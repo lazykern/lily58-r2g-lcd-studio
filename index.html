@@ -311,7 +311,8 @@ const S = {
   doc: null, fonts: {}, fontList: [], images: {}, presets: {}, meta: { rgbModes: [], backlightLevels: 10 },
   side: "left", sel: null, zoom: 3, clipboard: null,
   undo: [], redo: [], lastCommit: { key: null, t: 0 },
-  sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false },
+  sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
+    capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true },
   graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
   building: false, lastBuild: null,
 };
@@ -322,20 +323,44 @@ const fontOf = (id) => S.fonts[id] || S.fonts.px18;
 
 // =====================================================================================================================
 // element types: defaults, inspector fields, clamping (mirrors codegen._normalize_element)
-const SOURCES = { wpm: "WPM", hue: "RGB hue", sat: "RGB saturation", val: "RGB brightness", speed: "RGB speed", backlight: "LCD backlight", layer: "Layer number" };
-const srcMax = (el) => ({ wpm: el.max || 150, hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS }[el.source]);
-const srcVal = (src) => ({ wpm: S.sim.wpm, hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val, speed: S.sim.speed, backlight: S.sim.bl, layer: S.sim.layer + 1 }[src]);
+const SOURCES = { wpm: "WPM", peakwpm: "Peak WPM", keys: "Keys pressed", hue: "RGB hue", sat: "RGB saturation", val: "RGB brightness", speed: "RGB speed",
+  backlight: "LCD backlight", layer: "Layer number", cpu: "PC CPU % (companion)", ram: "PC RAM % (companion)" };
+const MAXED = new Set(["wpm", "peakwpm", "keys"]); // sources whose 100% point is configurable
+const srcMax = (el) => (MAXED.has(el.source) ? el.max || 150 : { hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS, cpu: 100, ram: 100 }[el.source]);
+const srcVal = (src) => ({ wpm: S.sim.wpm, peakwpm: S.sim.peakwpm, keys: S.sim.keys, hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val, speed: S.sim.speed, backlight: S.sim.bl,
+  layer: S.sim.layer + 1, cpu: S.sim.cpu, ram: S.sim.ram }[src]);
+// indicators (mirror codegen.LOCKS); modifiers / Caps Word come from the USB half, synced to the other
+const LOCKS = { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock", capsword: "Caps Word", shift: "Shift held", ctrl: "Ctrl held", alt: "Alt held", gui: "GUI/Super held" };
+const LOCK_LABEL = { caps: "CAP", num: "NUM", scroll: "SCR", capsword: "WORD", shift: "SFT", ctrl: "CTL", alt: "ALT", gui: "GUI" };
+// clock (mirror codegen.CLOCK_TOKEN / CLOCK_C)
+const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function clockText(fmt, font, d) { // d = Date, or null for the "companion not connected" placeholder
+  const p2 = (n) => String(n).padStart(2, "0"), hr = d && d.getHours(), h12 = d && (hr % 12 || 12);
+  const val = d && { YYYY: String(d.getFullYear()).padStart(4, "0"), YY: p2(d.getFullYear() % 100), MMM: MONTHS[d.getMonth()], MM: p2(d.getMonth() + 1), M: String(d.getMonth() + 1),
+    DD: p2(d.getDate()), D: String(d.getDate()), ddd: WDAYS[(d.getDay() + 6) % 7], HH: p2(hr), H: String(hr), hh: p2(h12), h: String(h12), mm: p2(d.getMinutes()), ss: p2(d.getSeconds()), A: hr < 12 ? "AM" : "PM" };
+  const ph = { YYYY: "----", YY: "--", MMM: "---", MM: "--", M: "-", DD: "--", D: "-", ddd: "---", HH: "--", H: "-", hh: "--", h: "-", mm: "--", ss: "--", A: "--" };
+  let out = "", pos = 0;
+  for (const m of fmt.matchAll(CLOCK_TOKEN)) {
+    out += sanitize(font, fmt.slice(pos, m.index));
+    out += m[0].startsWith("[") ? sanitize(font, m[0].slice(1, -1)) : (d ? val : ph)[m[0]];
+    pos = m.index + m[0].length;
+  }
+  return out + sanitize(font, fmt.slice(pos));
+}
 const ALIGNS = { left: 0, center: 1, right: 2 };
 const OS_DEFAULT = { macos: "MacOS", ios: "Apple", windows: "Windows", linux: "Linux", unsure: "Unsure" };
-const TEXTLIKE = new Set(["text", "value", "layername", "lock", "os", "rgbmode"]);
-const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph"]);
+const TEXTLIKE = new Set(["text", "value", "layername", "lock", "os", "rgbmode", "clock"]);
+const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph", "clock"]);
 
 const TYPES = {
   text: { label: "Text", ic: "T", make: () => ({ text: "Hello", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   value: { label: "Value", ic: "#", make: () => ({ source: "wpm", template: "WPM:{}", percent: false, max: 150, font: "px18", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   layer: { label: "Layer boxes", ic: "▦", make: () => ({ mode: "all", font: "px18", x: 2, y: 100, count: 4, cellW: 30, step: 33, style: "box", color: "accent", textColor: "#ffffff", activeTextColor: "#000000", labels: [] }) },
   layername: { label: "Layer name", ic: "L", make: () => ({ names: ["BASE", "LOWER", "RAISE", "ADJUST"], font: "px24", align: "center", x: 67, y: 100, color: "accent" }) },
-  lock: { label: "Caps/Num lock", ic: "⇪", make: () => ({ lock: "caps", label: "CAPS", labelOff: "", font: "px18", align: "center", x: 67, y: 100, color: "accent", offColor: "#505050" }) },
+  lock: { label: "Lock / modifier", ic: "⇪", make: () => ({ lock: "caps", label: "CAPS", labelOff: "", font: "px18", align: "center", x: 67, y: 100, color: "accent", offColor: "#505050" }) },
+  clock: { label: "Clock / date", ic: "◷", make: () => ({ format: "HH:mm", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   os: { label: "Host OS", ic: "⌘", make: () => ({ font: "px18", align: "center", x: 67, y: 100, color: "accent", names: {} }) },
   rgbmode: { label: "RGB effect", ic: "✦", make: () => ({ font: "px18", align: "center", x: 67, y: 100, lines: 2, gap: 20, color: "accent" }) },
   bar: { label: "Bar", ic: "▬", make: () => ({ source: "wpm", max: 150, x: 10, y: 100, w: 115, h: 12, color: "accent", outline: true, direction: "right" }) },
@@ -349,7 +374,8 @@ function elName(el) {
   const t = TYPES[el.type].label;
   if (el.type === "text") return `"${el.text}"`;
   if (el.type === "value") return `${t}: ${el.template || "{}"}`.replace("{}", `‹${el.source}›`);
-  if (el.type === "lock") return `${el.lock} lock`;
+  if (el.type === "lock") return LOCKS[el.lock] || "Lock";
+  if (el.type === "clock") return `Clock ${el.format}`;
   if (el.type === "bar" || el.type === "graph") return `${t}: ${SOURCES[el.source]}`;
   if (el.type === "image") { const i = S.images[el.asset]; return i ? `Image ${i.w}×${i.h}${i.frames > 1 ? ` · ${i.frames}f` : ""}` : "Image (missing)"; }
   return t;
@@ -377,7 +403,7 @@ function clampEl(el) {
   const lh = f ? f.lineHeight : 0;
   if (TEXTLIKE.has(el.type)) { el.x = clampI(el.x, 0, W, 67); }
   switch (el.type) {
-    case "text": case "value": case "layername": case "lock": case "os":
+    case "text": case "value": case "layername": case "lock": case "os": case "clock":
       el.y = clampI(el.y, 0, H - lh, 0); break;
     case "rgbmode":
       el.lines = clampI(el.lines, 1, 3, 1);
@@ -499,7 +525,23 @@ function framePixels(el, bgHex) {
   return (frameCache[key] = ctx.getImageData(0, 0, el.w, el.h).data);
 }
 
-function visible(el) { return !el.hidden && (!Array.isArray(el.layers) || !el.layers.length || el.layers.includes(S.sim.layer)); }
+// mirrors codegen._conditions
+function visible(el) {
+  if (el.hidden) return false;
+  if (Array.isArray(el.layers) && el.layers.length && !el.layers.includes(S.sim.layer)) return false;
+  const w = el.when || {}, sim = S.sim;
+  if (w.activity === "active" && !(sim.idle < clampI(w.activitySecs, 1, 3600, 5))) return false;
+  if (w.activity === "idle" && !(sim.idle >= clampI(w.activitySecs, 1, 3600, 5))) return false;
+  if (sim.wpm < clampI(w.wpmMin, 0, 255, 0) || sim.wpm > clampI(w.wpmMax, 0, 255, 255)) return false;
+  for (const [k, v] of [["caps", sim.caps], ["capsWord", sim.capsword], ["host", sim.host]]) {
+    if (w[k] === "on" && !v) return false;
+    if (w[k] === "off" && v) return false;
+  }
+  if (Array.isArray(w.mods) && w.mods.length && !w.mods.some((m) => sim[m])) return false;
+  return true;
+}
+const hasWhen = (el) => { const w = el.when || {}; return (w.activity && w.activity !== "any") || w.wpmMin > 0 || (w.wpmMax != null && w.wpmMax < 255) ||
+  ["caps", "capsWord", "host"].some((k) => w[k] && w[k] !== "any") || (Array.isArray(w.mods) && w.mods.length > 0); };
 
 // draws one element; returns {box: selection box, drawn: true if pixels drawn, notes:[...]}
 function drawEl(R, el, scr) {
@@ -531,8 +573,12 @@ function drawEl(R, el, scr) {
       return { box: { x: Math.max(0, Math.min(W - widest, x)), y: el.y, w: Math.min(W, widest), h: font.lineHeight }, notes };
     }
     case "lock": {
-      const on = !!S.sim[el.lock], label = san(el.label ?? "CAP"), off = el.labelOff ? san(el.labelOff) : label;
+      const on = !!S.sim[el.lock], label = san(el.label ?? LOCK_LABEL[el.lock] ?? "CAP"), off = el.labelOff ? san(el.labelOff) : label;
       const b = textEl(on ? label : off, on ? el.color : el.offColor || "#505050");
+      return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "clock": {
+      const b = textEl(clockText(cps(el.format ?? "HH:mm", MAX_TEXT), font, S.sim.host ? new Date() : null), el.color);
       return { box: b || anchorBox(el.y, font.lineHeight), notes };
     }
     case "os": {
@@ -1004,7 +1050,8 @@ function renderList() {
       onmouseleave: () => { S.hover = null; drawOverlay(S.side); },
     },
       h("span", { class: "ic" }, TYPES[el.type].ic),
-      h("span", { class: "nm", title: elName(el) }, elName(el), masked ? h("span", { class: "muted" }, ` · L${el.layers.map((l) => l + 1).join(",")}`) : null),
+      h("span", { class: "nm", title: elName(el) }, elName(el), masked ? h("span", { class: "muted" }, ` · L${el.layers.map((l) => l + 1).join(",")}`) : null,
+        hasWhen(el) ? h("span", { class: "muted", title: "Has 'Show when' conditions" }, " · ⚑") : null),
       h("button", { class: "eye", title: el.hidden ? "Show (also included in build)" : "Hide (excluded from build)", onclick: (e) => { e.stopPropagation(); el.hidden = !el.hidden; commit(); renderAll(); } }, el.hidden ? "◌" : "●")));
   });
 }
@@ -1013,20 +1060,21 @@ function renderList() {
 const FIELDS = {
   text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
-    ["max", "Max (100%)", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }], ["font"], ["align"], ["color", "Color"]],
+    ["max", "Max (100%)", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
     ["count", "Layers", "num", { min: 1, max: 9, when: (el) => el.mode !== "current" }], ["style", "Style", "select", { options: { box: "Filled box", glyph: "Stock (glyph)", underline: "Underline", color: "Color only" } }],
     ["labels", "Labels", "list", { hint: "one per line, top = layer 1 (default 1,2,3…)", max: MAX_LAYERS }], ["font"], ["cellW", "Cell width", "num", { min: 4, max: W }],
     ["step", "Spacing", "num", { min: 4, max: W, when: (el) => el.mode !== "current" }],
     ["color", "Highlight", "color"], ["textColor", "Text", "color", { when: (el) => el.mode !== "current" }], ["activeTextColor", "Active text", "color", { when: (el) => el.style === "box" || el.style === "glyph" }]],
   layername: [["names", "Names", "list", { hint: "one per layer, top = layer 1", max: MAX_LAYERS, primary: true }], ["font"], ["align"], ["color", "Color"]],
-  lock: [["lock", "Lock", "select", { options: { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock" } }], ["label", "Label (on)", "text", { primary: true }],
+  clock: [["format", "Format", "clockfmt", { primary: true }], ["font"], ["align"], ["color", "Color"]],
+  lock: [["lock", "Shows", "select", { options: LOCKS }], ["label", "Label (on)", "text", { primary: true, hint: "default: CAP, NUM, SFT…" }],
     ["labelOff", "Label (off)", "text", { hint: "blank = same as on" }], ["font"], ["align"], ["color", "On color"], ["offColor", "Off color", "color", { noAccent: false }]],
   os: [["font"], ["align"], ["color", "Color"], ["names", "Names", "osnames"]],
   rgbmode: [["lines", "Max lines", "num", { min: 1, max: 3 }], ["gap", "Line spacing", "num", { min: 1, max: 80 }], ["font"], ["align"], ["color", "Color"]],
-  bar: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }],
+  bar: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }],
     ["direction", "Fills", "select", { options: { right: "Left → right", up: "Bottom → up" } }], ["size"], ["color", "Color"], ["outline", "Outline", "bool"]],
-  graph: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }],
+  graph: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }],
     ["every", "Speed", "num", { min: 1, max: 50, hint: "×100ms per column" }], ["size"], ["color", "Color"]],
   rect: [["size"], ["color", "Color"], ["filled", "Filled", "bool"]],
   image: [["scale"]],
@@ -1143,6 +1191,12 @@ function renderInspector() {
     } else if (kind === "list") {
       box.append(field(label, h("textarea", { rows: Math.min(6, Math.max(3, (el[k] || []).length + 1)), placeholder: opt.hint, "data-primary": opt.primary ? "" : null,
         oninput: (e) => set(k, e.target.value.split("\n").slice(0, opt.max)), }, (el[k] || []).join("\n"))));
+    } else if (kind === "clockfmt") {
+      const inp = h("input", { type: "text", value: el.format ?? "HH:mm", maxlength: MAX_TEXT, "data-primary": "", oninput: (e) => set("format", e.target.value) });
+      const presets = h("div", { class: "chips" }, ...["HH:mm", "HH:mm:ss", "h:mm A", "ddd D MMM", "DD/MM/YYYY", "YYYY-MM-DD", "ddd HH:mm"].map((f) =>
+        h("button", { title: f, onclick: () => { set("format", f); renderInspector(); } }, f)));
+      box.append(field(label, inp), field("", presets),
+        h("div", { class: "muted" }, "HH/H 24h · hh/h 12h · A AM/PM · mm · ss · YYYY/YY · MM/M · MMM Jan · DD/D · ddd Mon · [text] literal. Time comes from the PC companion; shows --:-- without it."));
     } else if (kind === "osnames") {
       const g = h("div", { style: "display:grid;grid-template-columns:auto 1fr;gap:4px 6px;align-items:center;width:100%" });
       for (const [os, def] of Object.entries(OS_DEFAULT)) g.append(h("span", { class: "muted" }, os), h("input", { type: "text", value: el.names?.[os] ?? "", placeholder: def, oninput: (e) => { el.names = { ...(el.names || {}), [os]: e.target.value || undefined }; set("names", el.names); } }));
@@ -1161,8 +1215,29 @@ function renderInspector() {
       el.layers = [...set2].sort((a, b) => a - b); commit(); renderAll();
     } }, String(i + 1)));
   }
-  box.append(field("Show on layers", chips));
-  if (!visible(el) && !el.hidden) box.append(h("div", { class: "muted" }, `Not visible on layer ${S.sim.layer + 1} (simulator). `, h("a", { href: "#", style: "color:var(--accent)", onclick: (e) => { e.preventDefault(); S.sim.layer = el.layers[0]; renderSim(); renderAll(); } }, "Jump to its layer")));
+  box.append(h("h3", { style: "margin-top:6px" }, "Show when"));
+  box.append(field("Layers", chips));
+  const w = (el.when ||= {});
+  const setW = (k, v) => { w[k] = v; commit(); renderAll(); };
+  const tri = (k, label, title) => field(label, h("select", { title, onchange: (e) => setW(k, e.target.value) },
+    ...[["any", "Any"], ["on", "On"], ["off", "Off"]].map(([v, t]) => h("option", { value: v, selected: (w[k] || "any") === v }, t))));
+  box.append(field("Typing", h("select", { onchange: (e) => setW("activity", e.target.value) },
+    ...[["any", "Any"], ["active", "While typing"], ["idle", "When idle"]].map(([v, t]) => h("option", { value: v, selected: (w.activity || "any") === v }, t))),
+    (w.activity || "any") !== "any" ? h("span", { class: "row" }, h("input", { type: "number", min: 1, max: 3600, value: w.activitySecs ?? 5, title: "seconds since the last key",
+      onchange: (e) => setW("activitySecs", clampI(e.target.value, 1, 3600, 5)) }), "s") : null));
+  box.append(field("WPM range", h("div", { class: "xy" },
+    h("input", { type: "number", min: 0, max: 255, value: w.wpmMin ?? 0, onchange: (e) => setW("wpmMin", clampI(e.target.value, 0, 255, 0)) }), "–",
+    h("input", { type: "number", min: 0, max: 255, value: w.wpmMax ?? 255, onchange: (e) => setW("wpmMax", clampI(e.target.value, 0, 255, 255)) }))));
+  box.append(tri("caps", "Caps Lock"), tri("capsWord", "Caps Word"), tri("host", "Companion", "PC companion program connected (clock / CPU / RAM available)"));
+  const mods = h("div", { class: "chips", title: "Show while any of these is held" });
+  for (const m of ["shift", "ctrl", "alt", "gui"]) {
+    const on = Array.isArray(w.mods) && w.mods.includes(m);
+    mods.append(h("button", { class: on ? "on" : "", onclick: () => { const s = new Set(w.mods || []); on ? s.delete(m) : s.add(m); setW("mods", [...s]); } }, m[0].toUpperCase() + m.slice(1)));
+  }
+  box.append(field("Held mods", mods));
+  if (!visible(el) && !el.hidden) box.append(h("div", { class: "muted" }, "Hidden in the current simulator state. ",
+    Array.isArray(el.layers) && el.layers.length && !el.layers.includes(S.sim.layer)
+      ? h("a", { href: "#", style: "color:var(--accent)", onclick: (e) => { e.preventDefault(); S.sim.layer = el.layers[0]; renderSim(); renderAll(); } }, "Jump to its layer") : null));
 }
 
 function syncInspectorXY() { const el = getEl(S.sel); if (!el) return; for (const i of $$("#inspector [data-xy]")) if (document.activeElement !== i) i.value = el[i.dataset.xy]; }
@@ -1197,7 +1272,13 @@ function renderSim() {
   const layerSel = h("select", { onchange: (e) => { S.sim.layer = +e.target.value; renderAll(); } }, ...Array.from({ length: 8 }, (_, i) => h("option", { value: i, selected: S.sim.layer === i }, `Layer ${i + 1}`)));
   p.append(h("div", { class: "field" }, h("span", {}, "Layer"), layerSel, h("span")));
   p.append(h("div", { class: "row" }, ...["caps", "num", "scroll"].map((k) => h("label", {}, h("input", { type: "checkbox", checked: S.sim[k], onchange: (e) => { S.sim[k] = e.target.checked; renderScreens(); } }), ` ${k[0].toUpperCase() + k.slice(1)}`))));
+  const check = (k, label) => h("label", {}, h("input", { type: "checkbox", checked: S.sim[k], onchange: (e) => { S.sim[k] = e.target.checked; renderScreens(); renderInspector(); } }), ` ${label}`);
+  p.append(h("div", { class: "row" }, check("capsword", "Caps Word"), check("shift", "Shift"), check("ctrl", "Ctrl"), check("alt", "Alt"), check("gui", "GUI")));
   p.append(slider("wpm", "WPM", 200));
+  p.append(slider("idle", "Idle (s)", 60, (v) => (v ? `${v}s` : "typing")));
+  p.append(h("div", { class: "row" }, check("host", "PC companion connected"),
+    h("label", {}, "keys ", h("input", { type: "number", min: 0, value: S.sim.keys, style: "width:72px", oninput: (e) => { S.sim.keys = Math.max(0, +e.target.value || 0); renderScreens(); } }))));
+  p.append(slider("cpu", "PC CPU", 100, (v) => `${v}%`), slider("ram", "PC RAM", 100, (v) => `${v}%`), slider("peakwpm", "Peak WPM", 255));
   p.append(h("div", { class: "field" }, h("span", {}, "Accent ", h("span", { class: "swatch", id: "accSw", style: `background:${acc}` })), h("input", { type: "range", min: 0, max: 255, value: S.sim.hue, oninput: (e) => { S.sim.hue = +e.target.value; $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); renderScreens(); } }), h("output", {}, "hue")));
   p.append(slider("sat", "Sat", 255), slider("val", "Bright", 255), slider("speed", "Speed", 255), slider("bl", "Backlight", S.meta.backlightLevels));
   p.append(h("div", { class: "field" }, h("span", {}, "OS"), h("select", { onchange: (e) => { S.sim.os = e.target.value; renderScreens(); } }, ...Object.entries(OS_DEFAULT).map(([k, v]) => h("option", { value: k, selected: S.sim.os === k }, v))), h("span")));
@@ -1211,7 +1292,14 @@ function demo() {
   if (!S.sim.demo) { S.graphs = {}; renderScreens(); return; }
   demoTimer = setInterval(() => {
     demoT++;
-    S.sim.wpm = Math.max(0, Math.round(70 + 45 * Math.sin(demoT / 25) + 20 * Math.sin(demoT / 7) + (Math.random() - 0.5) * 12));
+    const typing = demoT % 200 < 140; // type for 14s, pause for 6s (exercises "while typing / when idle")
+    if (typing) {
+      S.sim.wpm = Math.max(0, Math.round(70 + 45 * Math.sin(demoT / 25) + 20 * Math.sin(demoT / 7) + (Math.random() - 0.5) * 12));
+      S.sim.idle = 0; if (Math.random() < 0.6) S.sim.keys++;
+    } else {
+      S.sim.wpm = Math.max(0, Math.round(S.sim.wpm * 0.93)); if (demoT % 10 === 0) S.sim.idle++;
+    }
+    S.sim.peakwpm = Math.max(S.sim.peakwpm, S.sim.wpm);
     for (const side of SIDES) for (const el of S.doc.screens[side].elements) {
       if (el.type !== "graph" || !visible(el)) continue;
       const g = (S.graphs[el.id] ||= { col: 0, tick: 0, vals: [] });
@@ -1533,6 +1621,8 @@ function setDoc(layout) {
     S.current = JSON.stringify(S.doc);
     if (!layout) scheduleSave();
     renderSim();
+    // keep clock elements ticking in the preview (the live demo already re-renders every 100ms)
+    setInterval(() => { if (!S.sim.demo && !S.drag && SIDES.some((s) => S.doc.screens[s].elements.some((e) => e.type === "clock" && visible(e)))) renderScreens(); }, 1000);
     status(meta.customActive ? "Ready · keymap currently has a custom display" : "Ready · keymap currently stock", "");
   } catch (e) { status("Failed to load: " + e.message, "err"); }
 })();

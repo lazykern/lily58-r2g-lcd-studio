@@ -25,11 +25,46 @@ SOURCES = {
     "speed": ("rgb_matrix_get_speed()", "255"),
     "backlight": ("get_backlight_level()", "BACKLIGHT_LEVELS"),
     "layer": ("(cur_layer + 1)", str(MAX_LAYERS)),
+    # `st` is the studio state synced master -> slave; cpu/ram come from the PC companion program
+    "cpu": ("st.cpu", "100"),
+    "ram": ("st.ram", "100"),
+    "keys": ("st.keys", None),
+    "peakwpm": ("peak_wpm", None),
 }
+# indicator kinds -> C condition
+LOCKS = {
+    "caps": "host_keyboard_led_state().caps_lock",
+    "num": "host_keyboard_led_state().num_lock",
+    "scroll": "host_keyboard_led_state().scroll_lock",
+    "capsword": "st.caps_word",
+    "shift": "(st.mods & MOD_MASK_SHIFT)",
+    "ctrl": "(st.mods & MOD_MASK_CTRL)",
+    "alt": "(st.mods & MOD_MASK_ALT)",
+    "gui": "(st.mods & MOD_MASK_GUI)",
+}
+LOCK_LABEL = {"caps": "CAP", "num": "NUM", "scroll": "SCR", "capsword": "WORD", "shift": "SFT", "ctrl": "CTL", "alt": "ALT", "gui": "GUI"}
+MOD_MASKS = {"shift": "MOD_MASK_SHIFT", "ctrl": "MOD_MASK_CTRL", "alt": "MOD_MASK_ALT", "gui": "MOD_MASK_GUI"}
 OS_KEYS = ("macos", "ios", "windows", "linux", "unsure")
 OS_DEFAULT = {"macos": "MacOS", "ios": "Apple", "windows": "Windows", "linux": "Linux", "unsure": "Unsure"}
 ALIGN = {"left": 0, "center": 1, "right": 2}
-TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image")
+TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock")
+TEXTLIKE = ("text", "value", "layername", "lock", "os", "rgbmode", "clock")
+
+# clock format tokens (longest first, same regex in index.html); [literal] escapes letters
+CLOCK_TOKEN = re.compile(r"YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+WDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")  # python tm_wday order
+CLOCK_C = {  # token -> (printf, C arg, placeholder)
+    "YYYY": ("%04u", "st.year", "----"), "YY": ("%02u", "st.year % 100", "--"),
+    "MMM": ("%s", "months[st.month < 1 || st.month > 12 ? 0 : st.month - 1]", "---"),
+    "MM": ("%02u", "st.month", "--"), "M": ("%u", "st.month", "-"),
+    "DD": ("%02u", "st.day", "--"), "D": ("%u", "st.day", "-"),
+    "ddd": ("%s", "wdays[st.wday % 7]", "---"),
+    "HH": ("%02u", "st.hour", "--"), "H": ("%u", "st.hour", "-"),
+    "hh": ("%02u", "(st.hour % 12 ? st.hour % 12 : 12)", "--"), "h": ("%u", "(st.hour % 12 ? st.hour % 12 : 12)", "-"),
+    "mm": ("%02u", "st.min", "--"), "ss": ("%02u", "st.sec", "--"),
+    "A": ("%s", "(st.hour < 12 ? \"AM\" : \"PM\")", "--"),
+}
 
 
 class LayoutError(ValueError):
@@ -92,6 +127,51 @@ def c_str(s: str) -> str:
     return '"' + "".join(out) + '"'
 
 
+def _conditions(el: dict) -> str:
+    """'Show when' -> one C boolean expression ('' = always). Mirrors visible() in index.html."""
+    c = []
+    mask = _layers_mask(el.get("layers"))
+    if mask != 0xFFFF:
+        c.append(f"((0x{mask:04X} >> cur_layer) & 1)")
+    w = el.get("when") if isinstance(el.get("when"), dict) else {}
+    act = _choice(w.get("activity"), ("any", "active", "idle"), "any")
+    if act != "any":
+        ms = _int(w.get("activitySecs"), 1, 3600, 5) * 1000
+        c.append(f"(last_input_activity_elapsed() {'<' if act == 'active' else '>='} {ms}UL)")
+    lo, hi = _int(w.get("wpmMin"), 0, 255, 0), _int(w.get("wpmMax"), 0, 255, 255)
+    if lo > 0:
+        c.append(f"(get_current_wpm() >= {lo})")
+    if hi < 255:
+        c.append(f"(get_current_wpm() <= {hi})")
+    for key, expr in (("caps", "host_keyboard_led_state().caps_lock"), ("capsWord", "st.caps_word"), ("host", "st.host_ok")):
+        v = _choice(w.get(key), ("any", "on", "off"), "any")
+        if v != "any":
+            c.append(f"({'' if v == 'on' else '!'}{expr})")
+    mods = [m for m in MOD_MASKS if isinstance(w.get("mods"), list) and m in w["mods"]]
+    if mods:
+        c.append(f"(st.mods & ({' | '.join(MOD_MASKS[m] for m in mods)}))")
+    return " && ".join(c)
+
+
+def clock_parts(fmt: str, font: dict) -> tuple[str, list, str]:
+    """Clock format -> (printf format, C args, placeholder shown while the PC companion isn't connected)."""
+    out, args, ph, pos = [], [], [], 0
+    for m in CLOCK_TOKEN.finditer(fmt):
+        lit = qff.sanitize(font, fmt[pos:m.start()])
+        out.append(lit.replace("%", "%%")); ph.append(lit)
+        tok = m.group(0)
+        if tok.startswith("["):
+            lit = qff.sanitize(font, tok[1:-1])
+            out.append(lit.replace("%", "%%")); ph.append(lit)
+        else:
+            f, a, p = CLOCK_C[tok]
+            out.append(f); args.append(a); ph.append(p)
+        pos = m.end()
+    lit = qff.sanitize(font, fmt[pos:])
+    out.append(lit.replace("%", "%%")); ph.append(lit)
+    return "".join(out), args, "".join(ph)
+
+
 def _layers_mask(v) -> int:
     if not isinstance(v, list) or not v:
         return 0xFFFF
@@ -144,14 +224,14 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
     t = el.get("type")
     if t not in TYPES:
         return None
-    n = {"type": t, "mask": _layers_mask(el.get("layers"))}
+    n = {"type": t, "cond": _conditions(el)}
 
-    if t in ("text", "value", "layername", "lock", "os", "rgbmode", "layer"):
+    if t in TEXTLIKE or t == "layer":
         n["font"] = _font(el, fonts)
         font = fonts[n["font"]]["data"]
         lh = font["lineHeight"]
 
-    if t in ("text", "value", "layername", "lock", "os", "rgbmode"):
+    if t in TEXTLIKE:
         n["align"] = _choice(el.get("align"), ALIGN, "center")
         n["x"] = _int(el.get("x"), 0, LCD_W, 67)  # anchor: left edge / center / right edge
         n["color"] = _color(el.get("color"), "#ffffff")
@@ -169,13 +249,16 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["percent"] = bool(el.get("percent"))
         n["max"] = _int(el.get("max"), 1, 1000, 150)
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
+    elif t == "clock":
+        n["format"] = str(el.get("format", "HH:mm"))[:MAX_TEXT]
+        n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "layername":
         names = el.get("names") if isinstance(el.get("names"), list) else []
         n["names"] = [qff.sanitize(font, str(s)[:MAX_TEXT]) for s in names[:MAX_LAYERS]]
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "lock":
-        n["lock"] = _choice(el.get("lock"), ("caps", "num", "scroll"), "caps")
-        n["label"] = qff.sanitize(font, str(el.get("label", "CAP"))[:MAX_TEXT])
+        n["lock"] = _choice(el.get("lock"), LOCKS, "caps")
+        n["label"] = qff.sanitize(font, str(el.get("label", LOCK_LABEL[n["lock"]]))[:MAX_TEXT])
         off = el.get("labelOff")
         n["labelOff"] = qff.sanitize(font, str(off)[:MAX_TEXT]) if off not in (None, "") else n["label"]
         n["offColor"] = _color(el.get("offColor"), "#505050")
@@ -278,6 +361,85 @@ def resource_counts(norm: dict) -> dict:
 # ---------------------------------------------------------------------------------------------------------------------
 # C generation
 
+HID_ID = 0x5C  # raw HID command id for companion packets (VIA uses 0x01-0x13, Vial 0xFE)
+
+# Keyboard state the screens need but only the USB (master) half knows -- modifiers, Caps Word, key count and the
+# PC companion's clock/CPU/RAM -- kept in `st` on the master and copied to the other half over a split RPC.
+STATE_C = f"""
+#include "transactions.h"
+#include "via.h"
+
+typedef struct __attribute__((packed)) {{
+    uint32_t keys;
+    uint16_t year;
+    uint8_t  mods, caps_word, host_ok, cpu, ram, month, day, wday, hour, min, sec;
+}} studio_state_t;
+static studio_state_t st;
+static uint32_t       host_rx, host_sod;  // master: when the last companion packet arrived, its seconds-of-day
+static bool           host_seen;
+
+// companion packet: [0x{HID_ID:02X}, 1, flags, year lo, year hi, month, day, wday, hour, min, sec, cpu%, ram%]
+void raw_hid_receive_kb(uint8_t *data, uint8_t length) {{
+    if (length < 13 || data[0] != 0x{HID_ID:02X} || data[1] != 1) {{
+        data[0] = id_unhandled;
+        return;
+    }}
+    st.year  = data[3] | (data[4] << 8);
+    st.month = data[5];
+    st.day   = data[6];
+    st.wday  = data[7];
+    host_sod = data[8] * 3600UL + data[9] * 60UL + data[10];
+    st.cpu   = data[11];
+    st.ram   = data[12];
+    host_rx  = timer_read32();
+    host_seen = true;
+    data[1]  = 0xAC;  // ack: this firmware understands the companion
+}}
+
+static void studio_sync_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {{
+    if (in_len == sizeof(st)) memcpy(&st, in, sizeof(st));
+}}
+
+void keyboard_post_init_user(void) {{
+    transaction_register_rpc(STUDIO_SYNC, studio_sync_slave);
+}}
+
+bool process_record_user(uint16_t keycode, keyrecord_t *record) {{
+    if (record->event.pressed) st.keys++;
+    return true;
+}}
+
+void housekeeping_task_user(void) {{
+    if (!is_keyboard_master()) return;
+    uint8_t mods = get_mods();
+#ifndef NO_ACTION_ONESHOT
+    mods |= get_oneshot_mods();
+#endif
+    st.mods = mods;
+#ifdef CAPS_WORD_ENABLE
+    st.caps_word = is_caps_word_on();
+#endif
+    uint32_t age = timer_elapsed32(host_rx);
+    st.host_ok   = host_seen && age < 5000;
+    if (st.host_ok) {{  // keep the clock ticking between packets
+        uint32_t sod = (host_sod + age / 1000) % 86400UL;
+        st.hour      = sod / 3600;
+        st.min       = sod / 60 % 60;
+        st.sec       = sod % 60;
+    }}
+    static studio_state_t sent;
+    static uint32_t       last_try, last_ok;
+    if (timer_elapsed32(last_try) < 30) return;
+    if (memcmp(&sent, &st, sizeof(st)) == 0 && timer_elapsed32(last_ok) < 1000) return;
+    last_try = timer_read32();
+    if (transaction_rpc_send(STUDIO_SYNC, sizeof(st), &st)) {{
+        sent    = st;
+        last_ok = last_try;
+    }}
+}}
+""".splitlines()
+
+
 def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     """Return (custom_display.c source, config.h block).
 
@@ -297,7 +459,6 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         return fonts[fid]["data"]["lineHeight"]
 
     uses_mode = any(el["type"] == "rgbmode" for s in SIDES for el in norm["screens"][s]["elements"])
-    uses_masks = any(el["mask"] != 0xFFFF for s in SIDES for el in norm["screens"][s]["elements"])
     n_images = len(image_syms)
     n_anim_slots = sum(1 for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "image" and el["frames"] > 1)
 
@@ -400,21 +561,35 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
             "}",
         ]
 
-    anim_slot = 0
+    # element drawing first: whether the synced state / hooks are needed depends on what the elements use
+    anim_slot, D, conds = 0, [], {}
     for side in SIDES:
         scr = norm["screens"][side]
         bg = qmk_hsv(scr["bg"])
-        L += ["", f"static void draw_{side}(bool force) {{", f"    if (force) fill(0, 0, LCD_W, LCD_H, {bg});"]
-        for el in scr["elements"]:
-            body, anim_slot = _element_c(el, bg, F, LH, image_syms, anim_slot)
-            guard = el["mask"] != 0xFFFF
-            L.append(f"    // {el['type']} ({el['cid']})")
+        conds[side] = [el["cond"] or "true" for el in scr["elements"]]
+        D += ["", f"static void draw_{side}(bool force, const bool *vis) {{", f"    if (force) fill(0, 0, LCD_W, LCD_H, {bg});"]
+        for i, el in enumerate(scr["elements"]):
+            body, anim_slot = _element_c(el, fonts, F, LH, image_syms, anim_slot, bg)
+            guard = bool(el["cond"])
+            D.append(f"    // {el['type']} ({el['cid']})")
             if guard:
-                L.append(f"    if ((0x{el['mask']:04X} >> cur_layer) & 1) {{")
-            L += [("    " if guard else "") + "    " + line if line else "" for line in body]
+                D.append(f"    if (vis[{i}]) {{")
+            D += [("    " if guard else "") + "    " + line if line else "" for line in body]
             if guard:
-                L.append("    }")
-        L.append("}")
+                D.append("    }")
+        D.append("}")
+    code = "\n".join(D) + "\n".join(c for s in SIDES for c in conds[s])
+    uses_state = "st." in code
+    uses_peak = "peak_wpm" in code
+    if "months[" in code:
+        L.append("static const char *const months[] = {" + ", ".join(c_str(m) for m in MONTHS) + "};")
+    if "wdays[" in code:
+        L.append("static const char *const wdays[] = {" + ", ".join(c_str(d) for d in WDAYS) + "};")
+    if uses_peak:
+        L.append("static uint8_t peak_wpm;")
+    if uses_state:
+        L += STATE_C
+    L += D
 
     loads = []
     for fid in custom_fonts:
@@ -430,9 +605,22 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     L += [
         "    uint8_t layer = get_highest_layer(layer_state);",
         "    if (layer >= 16) layer = 15;",
-        "    bool force = !ready || acc_h != rgb_matrix_get_hue() || acc_s != rgb_matrix_get_sat()"
-        + (" || layer != cur_layer;" if uses_masks else ";"),
-        "    cur_layer  = layer;",
+        "    cur_layer = layer;",
+    ]
+    if uses_peak:
+        L.append("    if (get_current_wpm() > peak_wpm) peak_wpm = get_current_wpm();")
+    L += [
+        "    bool left = is_keyboard_left();",
+        "    // 'Show when' visibility; any change redraws the whole screen",
+        f"    bool vis[{max(len(conds['left']), len(conds['right'])) + 1}] = {{0}};",
+        f"    static bool vis_prev[{max(len(conds['left']), len(conds['right'])) + 1}];",
+        "    if (left) {",
+        *[f"        vis[{i}] = {c};" for i, c in enumerate(conds["left"]) if c != "true"],
+        "    } else {",
+        *[f"        vis[{i}] = {c};" for i, c in enumerate(conds["right"]) if c != "true"],
+        "    }",
+        "    bool force = !ready || acc_h != rgb_matrix_get_hue() || acc_s != rgb_matrix_get_sat() || memcmp(vis, vis_prev, sizeof(vis));",
+        "    memcpy(vis_prev, vis, sizeof(vis));",
         "    if (force) {",
         "        ready = true;",
         "        acc_h = rgb_matrix_get_hue();",
@@ -443,10 +631,10 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     L += ["    " + ln for ln in loads]
     L += [
         "    }",
-        "    if (is_keyboard_left()) {",
-        "        draw_left(force);",
+        "    if (left) {",
+        "        draw_left(force, vis);",
         "    } else {",
-        "        draw_right(force);",
+        "        draw_right(force, vis);",
         "    }",
         "    qp_surface_draw(surface, lcd, 52, 40, false);",
         "    return false;  // replaces the stock Mechboards UI",
@@ -460,18 +648,39 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define QUANTUM_PAINTER_NUM_IMAGES {max(8, n_images)}",
         f"#define QUANTUM_PAINTER_CONCURRENT_ANIMATIONS {max(4, res['anims'])}",
     ]
+    if uses_state:
+        cfg.append("#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC")
     return "\n".join(L), "\n".join(cfg) + "\n"
 
 
-def _element_c(el, bg, F, LH, image_syms, anim_slot):
+def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
     t = el["type"]
     B = []
-    if t in ("text", "value", "layername", "lock", "os", "rgbmode"):
+    if t in TEXTLIKE:
         ax, y, al, font = el["x"], el["y"], ALIGN[el["align"]], F(el["font"])
         fg = qmk_hsv(el["color"])
 
     if t == "text":
         B.append(f"if (force) text_at(NULL, {ax}, {y}, {al}, {font}, {c_str(el['text'])}, {fg}, {bg});")
+    elif t == "clock":
+        fmt, args, placeholder = clock_parts(el["format"], fonts[el["font"]]["data"])
+        B += [
+            "{",
+            "    static span_t sp;",
+            "    static char   last[96];",
+            "    char          b[96];",
+            "    if (st.host_ok) {",
+            f"        snprintf(b, sizeof(b), {c_str(fmt)}{''.join(', ' + a for a in args)});",
+            "    } else {",
+            f"        snprintf(b, sizeof(b), \"%s\", {c_str(placeholder)});  // PC companion not connected",
+            "    }",
+            "    if (force) sp.w = 0;",
+            "    if (force || strcmp(b, last)) {",
+            "        strcpy(last, b);",
+            f"        text_at(&sp, {ax}, {y}, {al}, {font}, b, {fg}, {bg});",
+            "    }",
+            "}",
+        ]
     elif t == "value":
         expr, mx = SOURCES[el["source"]]
         mx = mx or str(el["max"])
@@ -513,7 +722,7 @@ def _element_c(el, bg, F, LH, image_syms, anim_slot):
             "{",
             "    static span_t sp;",
             "    static bool   last;",
-            f"    bool          on = host_keyboard_led_state().{el['lock']}_lock;",
+            f"    bool          on = !!({LOCKS[el['lock']]});",
             "    if (force) sp.w = 0;",
             "    if (force || on != last) {",
             "        last = on;",

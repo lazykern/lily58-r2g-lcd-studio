@@ -43,6 +43,24 @@ for i in range(600):
 
 colors = ["#%06x" % random.randint(0, 0xFFFFFF) for _ in range(300)] + ["#000000", "#ffffff", "#ff0000", "#505050"]
 texts = ["LAYER", "WPM:72", "Hello ☃ world", "~`!@#$%^&*()", "éè"]
+clocks = ["HH:mm", "HH:mm:ss", "h:mm A", "hh A", "ddd D MMM", "DD/MM/YYYY", "YY-M-D", "[Today:] H.mm ☃ 5%", "[MMM]MMM"]
+
+
+def ref_clock(fmt, t):  # reference for what the generated C prints (printf semantics of codegen.CLOCK_C)
+    y, mo, d, wd, hr, mi, se = t
+    h12 = hr % 12 or 12
+    val = {"YYYY": f"{y:04d}", "YY": f"{y % 100:02d}", "MMM": codegen.MONTHS[mo - 1], "MM": f"{mo:02d}", "M": str(mo), "DD": f"{d:02d}", "D": str(d),
+           "ddd": codegen.WDAYS[wd], "HH": f"{hr:02d}", "H": str(hr), "hh": f"{h12:02d}", "h": str(h12), "mm": f"{mi:02d}", "ss": f"{se:02d}",
+           "A": "AM" if hr < 12 else "PM"}
+    out, pos = "", 0
+    for m in codegen.CLOCK_TOKEN.finditer(fmt):
+        out += qff.sanitize(f18, fmt[pos:m.start()])
+        out += qff.sanitize(f18, m.group(0)[1:-1]) if m.group(0).startswith("[") else val[m.group(0)]
+        pos = m.end()
+    return out + qff.sanitize(f18, fmt[pos:])
+
+
+f18 = fonts["px18"]["data"]
 
 script = re.search(r"<script>(.*)</script>", (HERE / "index.html").read_text(), re.S).group(1)
 harness = """
@@ -58,13 +76,15 @@ const out = {
   hsv: input.colors.map(hexToHsv),
   els: input.els.map((e) => clampEl(JSON.parse(JSON.stringify(e)))),
   widths: input.texts.map((t) => { const f = S.fonts.px18; const s = sanitize(f, t); return [s, textWidth(f, s)]; }),
+  clocks: input.clocks.map((f) => [clockText(f, S.fonts.px18, null), clockText(f, S.fonts.px18, new Date(2026, 0, 5, 9, 7, 3)),
+                                   clockText(f, S.fonts.px18, new Date(2026, 11, 27, 23, 59, 59))]),
 };
 console.log(JSON.stringify(out));
 """
 hsv_rows = [list(map(int, ln.split())) for ln in subprocess.run([colortest], capture_output=True, text=True).stdout.splitlines()]
 with tempfile.TemporaryDirectory() as td:
     (Path(td) / "h.js").write_text(harness)
-    (Path(td) / "in.json").write_text(json.dumps({"fonts": font_list, "images": images, "els": els, "colors": colors, "texts": texts, "hsv": [r[:3] for r in hsv_rows]}))
+    (Path(td) / "in.json").write_text(json.dumps({"fonts": font_list, "images": images, "els": els, "colors": colors, "texts": texts, "hsv": [r[:3] for r in hsv_rows], "clocks": clocks}))
     res = subprocess.run(["node", str(Path(td) / "h.js"), str(Path(td) / "in.json")], capture_output=True, text=True)
     if res.returncode:
         sys.exit(res.stderr)
@@ -76,6 +96,31 @@ def q565(r, g, b):
     return [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)]
 bad = [(row, js) for row, js in zip(hsv_rows, out["rgb"]) if q565(*row[3:]) != js]
 assert not bad, f"hsv_to_rgb mismatch e.g. {bad[:3]}"
+
+# clock: placeholder == codegen's, and formatted text == what the C printf produces
+for f, (ph, t1, t2) in zip(clocks, out["clocks"]):
+    assert ph == codegen.clock_parts(f, f18)[2], (f, ph, codegen.clock_parts(f, f18)[2])
+    assert t1 == ref_clock(f, (2026, 1, 5, 0, 9, 7, 3)), (f, t1)      # Mon 5 Jan 2026 09:07:03
+    assert t2 == ref_clock(f, (2026, 12, 27, 6, 23, 59, 59)), (f, t2)  # Sun 27 Dec 2026 23:59:59
+
+# ...and the generated C itself, compiled natively, prints the same
+csrc = ["#include <stdio.h>", "#include <stdint.h>",
+        "static struct { uint16_t year; uint8_t month, day, wday, hour, min, sec; } st;",
+        "static const char *const months[] = {" + ", ".join(codegen.c_str(m) for m in codegen.MONTHS) + "};",
+        "static const char *const wdays[] = {" + ", ".join(codegen.c_str(d) for d in codegen.WDAYS) + "};",
+        "int main(void) { char b[96];"]
+for t in ((2026, 1, 5, 0, 9, 7, 3), (2026, 12, 27, 6, 23, 59, 59)):
+    csrc.append("st.year = %d; st.month = %d; st.day = %d; st.wday = %d; st.hour = %d; st.min = %d; st.sec = %d;" % t)
+    for f in clocks:
+        fmt, args, _ = codegen.clock_parts(f, f18)
+        csrc.append(f"snprintf(b, sizeof(b), {codegen.c_str(fmt)}{''.join(', ' + a for a in args)}); puts(b);")
+csrc.append("return 0; }")
+with tempfile.TemporaryDirectory() as td:
+    (Path(td) / "clock.c").write_text("\n".join(csrc))
+    subprocess.run(["gcc", "-Wall", "-Werror", "-Wno-format-truncation", "-o", f"{td}/clock", f"{td}/clock.c"], check=True)
+    c_out = subprocess.run([f"{td}/clock"], capture_output=True).stdout.decode().splitlines()
+expected = [ref_clock(f, t) for t in ((2026, 1, 5, 0, 9, 7, 3), (2026, 12, 27, 6, 23, 59, 59)) for f in clocks]
+assert c_out == expected, [(a, b) for a, b in zip(c_out, expected) if a != b]
 
 for c, js in zip(colors, out["hsv"]):
     assert ", ".join(map(str, js)) == codegen.qmk_hsv(c), (c, js, codegen.qmk_hsv(c))
@@ -100,4 +145,5 @@ for raw, js in zip(els, out["els"]):
         if k in py2:
             assert js.get(k) == py2[k], (raw["type"], k, js.get(k), py2[k], raw)
     checked += 1
-print(f"OK  preview matches firmware: {len(hsv_rows)} colors vs color.c, {len(colors)} hex->hsv, {len(texts)} text widths, {checked} fuzzed elements")
+print(f"OK  preview matches firmware: {len(hsv_rows)} colors vs color.c, {len(colors)} hex->hsv, {len(texts)} text widths, {checked} fuzzed elements, "
+      f"{len(clocks)} clock formats (JS + compiled C)")

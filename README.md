@@ -23,10 +23,25 @@ Design → **Build** → hold BOOT on one half → **Flash** → repeat for the 
 The build writes `custom_display.c`, `assets/` and generated blocks in `rules.mk` / `config.h`
 (originals kept as `*.orig`) inside the keymap folder.
 
+## PC companion (clock, date, CPU, RAM)
+The keyboard has no real-time clock. `companion/lily58_lcd_companion.py` (stdlib only) sends the PC's time and
+CPU/RAM usage over the VIA raw HID interface once a second; the keyboard keeps counting seconds in between and
+shows `--:--` (and "companion connected = off" conditions) if packets stop for 5 s.
+
+```sh
+python3 companion/lily58_lcd_companion.py --once                     # check: firmware answers?
+systemctl --user enable --now "$PWD/companion/lily58-lcd-companion.service"   # run at login
+```
+
+Layouts that use the clock, CPU/RAM, key count, Caps Word or held-modifier features add these hooks to the
+generated keymap code: `raw_hid_receive_kb`, `process_record_user`, `housekeeping_task_user`,
+`keyboard_post_init_user` (plus a split RPC that copies that state to the other half). Don't define them in
+`keymap.c` as well.
+
 ## Tests
 ```sh
 python3 test_build.py                       # every element/preset/hostile input through real qmk compile
-python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK color.c
+python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK color.c, clock vs compiled C
 node test_ui.mjs [--build]                  # headless Chromium drives the running editor
 ```
 
