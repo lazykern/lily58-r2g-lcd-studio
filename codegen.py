@@ -193,11 +193,14 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["color"] = _color(el.get("color"), "accent")
         n["textColor"] = _color(el.get("textColor"), "#ffffff")
         n["activeTextColor"] = _color(el.get("activeTextColor"), "#ffffff")
+        # "current": a single cell that shows the active layer's label; "all": one cell per layer
+        n["mode"] = _choice(el.get("mode"), ("all", "current"), "all")
         labels = el.get("labels") if isinstance(el.get("labels"), list) else []
-        n["labels"] = [qff.sanitize(font, str(labels[i]) if i < len(labels) and str(labels[i]) else str(i + 1))[:8] for i in range(n["count"])]
+        n_labels = MAX_LAYERS if n["mode"] == "current" else n["count"]
+        n["labels"] = [qff.sanitize(font, str(labels[i]) if i < len(labels) and str(labels[i]) else str(i + 1))[:8] for i in range(n_labels)]
         n["cellW"] = _int(el.get("cellW"), 4, LCD_W, 32)
         n["step"] = _int(el.get("step"), n["cellW"], LCD_W, n["cellW"] + 1)
-        total_w = (n["count"] - 1) * n["step"] + n["cellW"]
+        total_w = n["cellW"] if n["mode"] == "current" else (n["count"] - 1) * n["step"] + n["cellW"]
         if total_w > LCD_W:
             n["step"] = max(n["cellW"], (LCD_W - n["cellW"]) // max(1, n["count"] - 1))
             total_w = (n["count"] - 1) * n["step"] + n["cellW"]
@@ -552,6 +555,32 @@ def _element_c(el, bg, F, LH, image_syms, anim_slot):
         lh = LH(el["font"])
         col, tc, atc = qmk_hsv(el["color"]), qmk_hsv(el["textColor"]), qmk_hsv(el["activeTextColor"])
         style = el["style"]
+        if el["mode"] == "current":
+            x, y, cw, fnt = el["x"], el["y"], el["cellW"], F(el["font"])
+            mid = x + cw // 2
+            B += [
+                "{",
+                f"    static const char *const labels[] = {{{', '.join(c_str(s) for s in el['labels'])}}};",
+                "    static span_t  sp;",
+                "    static uint8_t last;",
+                "    if (force) sp.w = 0;",
+                "    if (force || cur_layer != last) {",
+                "        last = cur_layer;",
+                f"        if (sp.w > 0) fill(sp.x, {y}, sp.w, {lh}, {bg});  // labels can be wider than the cell",
+                "        sp.w = 0;",
+            ]
+            if style == "box":
+                B += [f"        fill({x}, {y}, {cw}, {lh}, {col});",
+                      f"        text_at(&sp, {mid}, {y}, 1, {fnt}, labels[cur_layer], {atc}, {col});"]
+            elif style == "glyph":
+                B.append(f"        text_at(&sp, {mid}, {y}, 1, {fnt}, labels[cur_layer], {atc}, {col});")
+            elif style == "underline":
+                B += [f"        text_at(&sp, {mid}, {y}, 1, {fnt}, labels[cur_layer], {col}, {bg});",
+                      f"        fill({x}, {y + lh}, {cw}, 2, {col});"]
+            else:  # color
+                B.append(f"        text_at(&sp, {mid}, {y}, 1, {fnt}, labels[cur_layer], {col}, {bg});")
+            B += ["    }", "}"]
+            return B, anim_slot
         B += ["{", "    static uint8_t last;", "    if (force || cur_layer != last) {", "        last = cur_layer;"]
         for i, label in enumerate(el["labels"]):
             cx = el["x"] + i * el["step"]

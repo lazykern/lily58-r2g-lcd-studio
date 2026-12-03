@@ -105,6 +105,11 @@
   .fontrow canvas { image-rendering: pixelated; background: #000; border-radius: 3px; }
   .fontrow .nm { flex: 1; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ctx { position: fixed; z-index: 50; min-width: 200px; background: var(--panel2); border: 1px solid #333b4e; border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px #000a; display: flex; flex-direction: column; }
+  .ctx button { display: flex; justify-content: space-between; gap: 16px; border: none; background: none; text-align: left; padding: 6px 10px; border-radius: 5px; }
+  .ctx button:hover:not(:disabled) { background: #26324a; }
+  .ctx .k { color: var(--muted); font-size: 11px; }
+  .ctx hr { border: none; border-top: 1px solid var(--border); margin: 4px 2px; }
   .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -1px; }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>
@@ -153,7 +158,7 @@
     <div class="screens" id="screens"></div>
     <div class="hint">
       Drag to move · snaps to center &amp; other elements (<kbd>Alt</kbd> to skip) · <kbd>←↑→↓</kbd> nudge (<kbd>Shift</kbd> ×10)
-      · <kbd>Del</kbd> · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> · <kbd>[</kbd> <kbd>]</kbd> reorder
+      · <kbd>Del</kbd> · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>X</kbd>/<kbd>C</kbd>/<kbd>V</kbd> · right-click menu · <kbd>[</kbd> <kbd>]</kbd> reorder
       · drop images onto a screen · <a href="#" id="helpLink" style="color:var(--accent)">more</a>
     </div>
   </div>
@@ -209,7 +214,7 @@
     <div><b style="color:var(--text)">Images</b>: PNG / GIF / WebP / APNG. Transparency is flattened onto the screen background. Pixel art stays crisp when scaled (nearest-neighbour). Animated images always draw on top of overlapping elements on the real screen.</div>
     <div><b style="color:var(--text)">Dynamic elements</b> (values, locks, layer, bars…) repaint their own box with the background when they change, so avoid putting them over images.</div>
     <div><b style="color:var(--text)">Flashing</b>: Build, then hold BOOT / double-tap reset on one half, click Flash, repeat for the other half. Your Vial keymap is kept.</div>
-    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+C/V copy/paste (works across screens) · [ ] move down/up the draw order · arrows nudge (Shift ×10) · Esc deselect · Ctrl+Enter build.</div>
+    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+X / Ctrl+C / Ctrl+V cut/copy/paste (across screens, tabs and reloads; paste an image or text copied from another app to add it) · right-click a screen for Paste here and more · [ ] move down/up the draw order · arrows nudge (Shift ×10) · Esc deselect · Ctrl+Enter build.</div>
   </div>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="helpClose">Close</button></div>
 </dialog>
@@ -326,7 +331,7 @@ const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer",
 const TYPES = {
   text: { label: "Text", ic: "T", make: () => ({ text: "Hello", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   value: { label: "Value", ic: "#", make: () => ({ source: "wpm", template: "WPM:{}", percent: false, max: 150, font: "px18", align: "center", x: 67, y: 100, color: "#ffffff" }) },
-  layer: { label: "Layer boxes", ic: "▦", make: () => ({ font: "px18", x: 2, y: 100, count: 4, cellW: 30, step: 33, style: "box", color: "accent", textColor: "#ffffff", activeTextColor: "#000000", labels: [] }) },
+  layer: { label: "Layer boxes", ic: "▦", make: () => ({ mode: "all", font: "px18", x: 2, y: 100, count: 4, cellW: 30, step: 33, style: "box", color: "accent", textColor: "#ffffff", activeTextColor: "#000000", labels: [] }) },
   layername: { label: "Layer name", ic: "L", make: () => ({ names: ["BASE", "LOWER", "RAISE", "ADJUST"], font: "px24", align: "center", x: 67, y: 100, color: "accent" }) },
   lock: { label: "Caps/Num lock", ic: "⇪", make: () => ({ lock: "caps", label: "CAPS", labelOff: "", font: "px18", align: "center", x: 67, y: 100, color: "accent", offColor: "#505050" }) },
   os: { label: "Host OS", ic: "⌘", make: () => ({ font: "px18", align: "center", x: 67, y: 100, color: "accent", names: {} }) },
@@ -348,7 +353,7 @@ function elName(el) {
   return t;
 }
 
-function layerExtent(el) { return (el.count - 1) * el.step + el.cellW; }
+function layerExtent(el) { return el.mode === "current" ? el.cellW : (el.count - 1) * el.step + el.cellW; }
 
 function clampEl(el) {
   const f = el.font !== undefined ? fontOf(el.font) : null;
@@ -525,6 +530,18 @@ function drawEl(R, el, scr) {
     }
     case "layer": {
       const lh = font.lineHeight, col = hsvOf(el.color), tc = hsvOf(el.textColor), atc = hsvOf(el.activeTextColor);
+      const hh = lh + (el.style === "underline" ? 2 : 0);
+      if (el.mode === "current") { // one cell showing the active layer's label (labels may overflow the cell)
+        const i = S.sim.layer, mid = el.x + Math.trunc(el.cellW / 2);
+        const label = cps(sanitize(font, el.labels?.[i] ? String(el.labels[i]) : String(i + 1)), 8);
+        let b;
+        if (el.style === "box") { R.fill(el.x, el.y, el.cellW, lh, col); b = R.text(mid, el.y, 1, font, label, atc, col); }
+        else if (el.style === "glyph") b = R.text(mid, el.y, 1, font, label, atc, col);
+        else if (el.style === "underline") { b = R.text(mid, el.y, 1, font, label, col, bg); R.fill(el.x, el.y + lh, el.cellW, 2, col); }
+        else b = R.text(mid, el.y, 1, font, label, col, bg);
+        const cell = { x: el.x, y: el.y, w: el.cellW, h: hh };
+        return { box: b ? union(cell, b) : cell, notes };
+      }
       for (let i = 0; i < el.count; i++) {
         const cx = el.x + i * el.step, mid = cx + Math.trunc(el.cellW / 2);
         const label = cps(sanitize(font, el.labels?.[i] ? String(el.labels[i]) : String(i + 1)), 8);
@@ -540,7 +557,7 @@ function drawEl(R, el, scr) {
           R.text(mid, el.y, 1, font, label, tc, bg);
         }
       }
-      return { box: { x: el.x, y: el.y, w: layerExtent(el), h: lh + (el.style === "underline" ? 2 : 0) }, notes };
+      return { box: { x: el.x, y: el.y, w: layerExtent(el), h: hh }, notes };
     }
     case "bar": {
       const mx = srcMax(el), v = Math.min(srcVal(el.source), mx), col = hsvOf(el.color);
@@ -670,7 +687,14 @@ function hitTest(side, x, y) {
 function setupStage(stage, side) {
   const ov = $(".ov", stage);
   const pt = (e) => { const r = ov.getBoundingClientRect(); return { x: (e.clientX - r.left) / S.zoom, y: (e.clientY - r.top) / S.zoom }; };
+  ov.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const p = pt(e), id = hitTest(side, p.x, p.y);
+    S.side = side; select(id ? { side, id } : null);
+    openMenu(e, side, { x: Math.round(p.x), y: Math.round(p.y) });
+  });
   ov.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
     const p = pt(e); const id = hitTest(side, p.x, p.y);
     S.side = side;
     if (!id) { select(null); return; }
@@ -843,6 +867,8 @@ function renderPalette() {
       title: type === "image" ? "PNG, GIF, WebP or APNG; or drop files onto a screen" : `Add ${t.label} to the ${S.side} screen`,
       onclick: () => (type === "image" ? $("#imgFile").click() : addElement(type)),
     }, h("span", { class: "ic" }, t.ic), t.label));
+    if (type === "layer") p.append(h("button", { title: `One box showing only the current layer number, on the ${S.side} screen`,
+      onclick: () => addElement("layer", S.side, { mode: "current", font: "px24", cellW: 40, x: 47, name: "Layer badge" }) }, h("span", { class: "ic" }, "▣"), "Layer badge"));
   }
 }
 
@@ -870,9 +896,11 @@ const FIELDS = {
   text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
     ["max", "Max (100%)", "num", { min: 1, max: 1000, when: (el) => el.source === "wpm" }], ["font"], ["align"], ["color", "Color"]],
-  layer: [["count", "Layers", "num", { min: 1, max: 9 }], ["style", "Style", "select", { options: { box: "Filled box", glyph: "Stock (glyph)", underline: "Underline", color: "Color only" } }],
-    ["labels", "Labels", "list", { hint: "one per line (default 1,2,3…)", max: 9 }], ["font"], ["cellW", "Cell width", "num", { min: 4, max: W }], ["step", "Spacing", "num", { min: 4, max: W }],
-    ["color", "Highlight", "color"], ["textColor", "Text", "color"], ["activeTextColor", "Active text", "color"]],
+  layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
+    ["count", "Layers", "num", { min: 1, max: 9, when: (el) => el.mode !== "current" }], ["style", "Style", "select", { options: { box: "Filled box", glyph: "Stock (glyph)", underline: "Underline", color: "Color only" } }],
+    ["labels", "Labels", "list", { hint: "one per line, top = layer 1 (default 1,2,3…)", max: MAX_LAYERS }], ["font"], ["cellW", "Cell width", "num", { min: 4, max: W }],
+    ["step", "Spacing", "num", { min: 4, max: W, when: (el) => el.mode !== "current" }],
+    ["color", "Highlight", "color"], ["textColor", "Text", "color", { when: (el) => el.mode !== "current" }], ["activeTextColor", "Active text", "color", { when: (el) => el.style === "box" || el.style === "glyph" }]],
   layername: [["names", "Names", "list", { hint: "one per layer, top = layer 1", max: MAX_LAYERS, primary: true }], ["font"], ["align"], ["color", "Color"]],
   lock: [["lock", "Lock", "select", { options: { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock" } }], ["label", "Label (on)", "text", { primary: true }],
     ["labelOff", "Label (off)", "text", { hint: "blank = same as on" }], ["font"], ["align"], ["color", "On color"], ["offColor", "Off color", "color", { noAccent: false }]],
@@ -907,6 +935,8 @@ function renderInspector() {
   box.append(h("div", { class: "row" },
     h("button", { class: "icon", title: "Draw earlier (behind) [", onclick: () => moveOrder(-1) }, "↑"),
     h("button", { class: "icon", title: "Draw later (on top) ]", onclick: () => moveOrder(1) }, "↓"),
+    h("button", { title: "Cut (Ctrl+X)", onclick: () => copySel(true) }, "Cut"),
+    h("button", { title: "Copy (Ctrl+C); paste with Ctrl+V or right-click → Paste here", onclick: () => copySel() }, "Copy"),
     h("button", { title: "Duplicate (Ctrl+D)", onclick: () => duplicateSel() }, "Duplicate"),
     h("button", { title: `Copy to the ${side === "left" ? "right" : "left"} screen`, onclick: () => duplicateSel(side === "left" ? "right" : "left") }, side === "left" ? "→ Right" : "← Left"),
     h("button", { class: "danger", title: "Delete (Del)", onclick: deleteSel }, "Delete")));
@@ -1166,6 +1196,7 @@ async function doBuild() {
     const r = await api("POST", "/api/build", S.doc).catch((e) => e.data || { ok: false, log: e.message });
     S.lastBuild = { ...r, t: Date.now() };
     if (r.ok) status(`Built ✓ ${(r.uf2Bytes / 1024).toFixed(0)} KB — hold BOOT on a half, then Flash`, "ok");
+    else if (/already running/.test(r.log || "")) status(r.log, "err");
     else { status("Build failed — see log", "err"); showLog("Build failed", r.log); }
   } finally { S.building = false; $("#buildBtn").disabled = false; renderBuildPanel(); }
 }
@@ -1183,22 +1214,94 @@ async function doStock() {
 }
 
 // =====================================================================================================================
+// clipboard: elements travel as JSON on the system clipboard (works across tabs and reloads); pasting an
+// image from another app adds it as an image, pasting plain text adds a Text element
+const isTyping = (t) => /INPUT|TEXTAREA|SELECT/.test(t.tagName) && t.type !== "checkbox" && t.type !== "range";
+const clipJson = (el) => JSON.stringify({ lcdStudio: 1, elements: [clone(el)] });
+
+function copySel(cut = false, clipboardData = null) {
+  const el = getEl(S.sel); if (!el) return false;
+  S.clipboard = clone(el);
+  if (clipboardData) clipboardData.setData("text/plain", clipJson(el));
+  else navigator.clipboard?.writeText(clipJson(el)).catch(() => {});
+  if (cut) deleteSel();
+  status(cut ? `Cut ${elName(el)}` : `Copied ${elName(el)}`, "ok");
+  return true;
+}
+
+// at: screen pixel to center the pasted element on (context menu), else offset so it doesn't hide its source
+function pasteElements(els, side = S.side, at = null) {
+  const added = [];
+  for (const src of els) {
+    if (!src || !TYPES[src.type]) continue;
+    if (src.type === "image" && !S.images[src.asset]) { status("That image isn't in this studio's library; drop the file in instead", "err"); continue; }
+    const el = { ...clone(src), id: uid() };
+    clampEl(el);
+    const list = S.doc.screens[side].elements;
+    if (at) {
+      const b = drawEl(new Raster([0, 0, 0]), el, S.doc.screens[side]).box;
+      el.x += Math.round(at.x - (b.x + b.w / 2)); el.y += Math.round(at.y - (b.y + b.h / 2)); clampEl(el);
+    } else {
+      for (let i = 0; i < 20 && list.some((o) => o.type === el.type && o.x === el.x && o.y === el.y); i++) { el.x += 6; el.y += 6; clampEl(el); }
+    }
+    list.push(el); added.push(el);
+  }
+  if (added.length) { commit(); select({ side, id: added.at(-1).id }); status(`Pasted ${elName(added.at(-1))}`, "ok"); }
+}
+
+document.addEventListener("copy", (e) => { if (!isTyping(e.target) && !$("dialog[open]") && copySel(false, e.clipboardData)) e.preventDefault(); });
+document.addEventListener("cut", (e) => { if (!isTyping(e.target) && !$("dialog[open]") && copySel(true, e.clipboardData)) e.preventDefault(); });
+document.addEventListener("paste", (e) => {
+  if (isTyping(e.target) || $("dialog[open]")) return;
+  const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+  e.preventDefault();
+  if (files.length) { addImages(files.map((f, i) => (f.name && f.name !== "image.png" ? f : new File([f], `pasted-${i + 1}.png`, { type: f.type })))); return; }
+  const text = e.clipboardData.getData("text/plain");
+  try { const d = JSON.parse(text); if (d && d.lcdStudio === 1) { pasteElements(d.elements); return; } } catch {}
+  if (text.trim()) { addElement("text", S.side, { text: cps(text.trim().split("\n")[0], MAX_TEXT) }); return; }
+  if (S.clipboard) pasteElements([S.clipboard]);
+});
+
+// right-click menu on the screens
+function closeMenu() { $("#ctxMenu")?.remove(); }
+function openMenu(ev, side, at) {
+  closeMenu();
+  const el = getEl(S.sel), other = side === "left" ? "right" : "left";
+  const item = (label, keys, fn, disabled = false) => h("button", { disabled, onclick: () => { closeMenu(); fn(); } }, h("span", {}, label), h("span", { class: "k" }, keys));
+  const m = h("div", { id: "ctxMenu", class: "ctx", oncontextmenu: (e) => e.preventDefault() },
+    el ? [
+      item("Cut", "Ctrl+X", () => copySel(true)),
+      item("Copy", "Ctrl+C", () => copySel()),
+    ] : null,
+    item("Paste here", "Ctrl+V", () => pasteElements([S.clipboard], side, at), !S.clipboard),
+    el ? [
+      h("hr"),
+      item("Duplicate", "Ctrl+D", () => duplicateSel()),
+      item(`Copy to ${other} screen`, "", () => duplicateSel(other)),
+      item("Draw on top", "]", () => moveOrder(1)),
+      item("Draw behind", "[", () => moveOrder(-1)),
+      h("hr"),
+      item("Delete", "Del", deleteSel),
+    ] : null);
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(ev.clientX, innerWidth - r.width - 8) + "px";
+  m.style.top = Math.min(ev.clientY, innerHeight - r.height - 8) + "px";
+}
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#ctxMenu")) closeMenu(); });
+window.addEventListener("blur", closeMenu);
+
+// =====================================================================================================================
 // keyboard shortcuts
 document.addEventListener("keydown", (e) => {
-  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== "checkbox" && e.target.type !== "range";
+  const typing = isTyping(e.target);
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key === "Enter") { e.preventDefault(); doBuild(); return; }
   if (typing || $("dialog[open]")) return;
   if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicateSel(); return; }
-  if (mod && e.key.toLowerCase() === "c") { const el = getEl(S.sel); if (el) { S.clipboard = clone(el); status("Copied", "ok"); } return; }
-  if (mod && e.key.toLowerCase() === "v") {
-    if (!S.clipboard) return;
-    const el = { ...clone(S.clipboard), id: uid() }; clampEl(el);
-    S.doc.screens[S.side].elements.push(el); commit(); select({ side: S.side, id: el.id }); return;
-  }
-  if (e.key === "Escape") { select(null); return; }
+  if (e.key === "Escape") { closeMenu(); select(null); return; }
   if (!S.sel) return;
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSel(); return; }
   if (e.key === "[") { moveOrder(-1); return; }

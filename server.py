@@ -14,7 +14,9 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
+import tempfile
+from contextlib import contextmanager
+import fcntl
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,7 +47,26 @@ MAX_BODY = 64 * 1024 * 1024
 MAX_FRAMES = 200
 BACKLIGHT_LEVELS = 10  # keyboards/mechboards/lily58/r2g/keyboard.json
 
-build_lock = threading.Lock()
+LOCK_FILE = Path(tempfile.gettempdir()) / "lcdstudio-qmk-build.lock"
+
+
+class BuildBusy(RuntimeError):
+    pass
+
+
+@contextmanager
+def qmk_lock(wait: bool = True):
+    """Exclusive across processes (server, tests, a second server): two `qmk compile` runs sharing
+    ~/vial-qmk/.build delete each other's objects and fail at link time."""
+    with open(LOCK_FILE, "w") as fd:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise BuildBusy("Another build is already running; try again when it finishes.") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
 log = logging.getLogger("studio")
 
 ID_IMAGE = re.compile(r"^[0-9a-f]{40}$")
@@ -74,7 +95,14 @@ def reset_to_stock() -> None:
 
 
 def compile_firmware() -> subprocess.CompletedProcess:
+    """Callers must hold qmk_lock()."""
     return subprocess.run(["qmk", "compile", "-kb", KEYBOARD, "-km", KEYMAP], cwd=QMK_HOME, capture_output=True, text=True)
+
+
+def restore_stock(wait: bool = True) -> subprocess.CompletedProcess:
+    with qmk_lock(wait):
+        reset_to_stock()
+        return compile_firmware()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -242,7 +270,12 @@ def flatten_image(iid: str, w: int, h: int, bg: str, out_stem: Path) -> Path:
 # ---------------------------------------------------------------------------------------------------------------------
 # build
 
-def build(layout: dict) -> dict:
+def build(layout: dict, wait: bool = True) -> dict:
+    with qmk_lock(wait):
+        return _build(layout)
+
+
+def _build(layout: dict) -> dict:
     fonts = load_fonts()
     images = load_images()
     norm = codegen.normalize(layout, fonts, images)
@@ -481,17 +514,10 @@ class Handler(BaseHTTPRequestHandler):
                 _font_cache.pop(m[1], None)
                 return self._json(200, {"ok": True})
             if method == "POST" and p == "/api/build":
-                if not build_lock.acquire(blocking=False):
-                    return self._json(409, {"ok": False, "log": "A build is already running."})
-                try:
-                    result = build(body)
-                finally:
-                    build_lock.release()
+                result = build(body, wait=False)
                 return self._json(200 if result["ok"] else 500, result)
             if method == "POST" and p == "/api/reset":
-                with build_lock:
-                    reset_to_stock()
-                    proc = compile_firmware()
+                proc = restore_stock(wait=False)
                 ok = proc.returncode == 0
                 return self._json(200 if ok else 500, {"ok": ok, "message": "Stock Mechboards display restored and rebuilt."
                                                        if ok else "Restore failed", "log": proc.stdout[-2000:] + proc.stderr[-2000:]})
@@ -501,6 +527,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and p == "/api/import":
                 return self._json(200, import_bundle(body))
             self._json(404, {"error": "not found"})
+        except BuildBusy as exc:
+            self._json(409, {"ok": False, "log": str(exc), "error": str(exc)})
         except codegen.LayoutError as exc:
             self._json(400, {"ok": False, "log": str(exc), "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 -- report to the UI

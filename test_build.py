@@ -64,6 +64,8 @@ KITCHEN = {
             E(type="layer", font="px18", x=0, y=60, count=6, cellW=20, step=22, style="box", labels=["A", "B"]),
             E(type="layer", font="px18", x=0, y=82, count=4, cellW=30, step=33, style="underline"),
             E(type="layer", font="px18", x=0, y=106, count=4, style="color"),
+            *[E(type="layer", mode="current", font="px18", x=100, y=60 + 22 * i, cellW=30, style=s, labels=["B", "NAVIGATE"])
+              for i, s in enumerate(("box", "glyph", "underline", "color"))],
             E(type="layername", names=["BASE", "NAV", "SYM"], font=font_id, x=67, y=128, color="accent"),
             E(type="lock", lock="scroll", label="SCR", labelOff="scr", font="px18", x=20, y=150),
             E(type="image", asset=anim["id"], scale=2, x=80, y=150, layers=[0, 1]),
@@ -104,7 +106,8 @@ for layout in [p["layout"] for p in PRESETS.values()] + [KITCHEN, HOSTILE]:
             if "w" in el:
                 assert 0 <= el["x"] and el["x"] + el["w"] <= 135 and 0 <= el["y"] and el["y"] + el["h"] <= 240, el
             if el["type"] == "layer":
-                assert el["x"] + (el["count"] - 1) * el["step"] + el["cellW"] <= 135, el
+                extent = el["cellW"] if el["mode"] == "current" else (el["count"] - 1) * el["step"] + el["cellW"]
+                assert el["x"] + extent <= 135, el
             if "font" in el and el["type"] != "layer":
                 lh = fonts[el["font"]]["data"]["lineHeight"]
                 extra = (el["lines"] - 1) * el["gap"] if el["type"] == "rgbmode" else 0
@@ -114,7 +117,13 @@ try:
     raise AssertionError("oversized image accepted")
 except codegen.LayoutError:
     pass
-print("OK  unit + bounds checks")
+with server.qmk_lock():  # a second build must not run while one holds the lock (other processes too)
+    try:
+        server.build(PRESETS["blank"]["layout"], wait=False)
+        raise AssertionError("concurrent build was allowed")
+    except server.BuildBusy:
+        pass
+print("OK  unit + bounds checks + build lock")
 
 # ---- export -> wipe -> import round trip keeps images and fonts working -----------------------------------------
 server.LAYOUT_FILE.write_text(json.dumps(KITCHEN))
@@ -134,10 +143,11 @@ cases.update({"kitchen sink (every element, custom AA font, anims, masks)": KITC
 try:
     for name, layout in cases.items():
         r = server.build(layout)
-        assert r["ok"], f"{name} failed:\n{r['log'][-4000:]}"
+        if not r["ok"]:
+            Path(tempfile.gettempdir(), "lcdstudio-failed-build.log").write_text(r["log"])
+        assert r["ok"], f"{name} failed (full log: {tempfile.gettempdir()}/lcdstudio-failed-build.log):\n{r['log'][-4000:]}"
         print(f"OK  {name}  uf2={r['uf2Bytes']}  assets={sum(a['bytes'] for a in r['assets'])}B")
 finally:
-    server.reset_to_stock()
-    assert server.compile_firmware().returncode == 0, "stock rebuild failed"
+    assert server.restore_stock().returncode == 0, "stock rebuild failed"
     shutil.rmtree(tmp, ignore_errors=True)
     print("OK  stock restored + rebuilt")

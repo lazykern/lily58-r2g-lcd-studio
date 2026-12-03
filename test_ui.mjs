@@ -58,7 +58,11 @@ try {
   // add every element type through the palette buttons
   const before = await ev("return S.doc.screens.left.elements.length");
   await ev(`for (const b of document.querySelectorAll('#palette button')) if (!b.textContent.includes('Image')) b.click(); return 1`);
-  ok(await ev("return S.doc.screens.left.elements.length") === before + 10, "added all 10 non-image element types");
+  ok(await ev("return S.doc.screens.left.elements.length") === before + 11, "added all 10 non-image element types + layer badge");
+  const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
+    const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
+    S.sim.layer = 0; renderScreens(); return {w: b.w, accent: d[1] > 200 && d[2] > 200}`);
+  ok(badge.w === 40 && badge.accent, `layer badge draws one 40px accent box (${JSON.stringify(badge)})`);
   ok(await ev("return S.doc.screens.left.elements.every(e => { const c = JSON.parse(JSON.stringify(e)); clampEl(c); return JSON.stringify(c) === JSON.stringify(e); })"), "every element is already clamped (valid)");
 
   // image upload via the real addImages path (animated? use a canvas PNG)
@@ -90,6 +94,34 @@ try {
   await key("Delete", "Delete");
   ok(await ev("return S.doc.screens.left.elements.length") === 7, "Delete removes the selected element");
   await shot("02-edited.png");
+
+  // clipboard: copy -> paste on the other screen, cut removes, pasting plain text makes a Text element
+  const clip = await ev(`
+    const fire = (type, dt) => document.dispatchEvent(new ClipboardEvent(type, { clipboardData: dt, bubbles: true, cancelable: true }));
+    const src = S.doc.screens.left.elements.find(e => e.type === 'os'); select({side: 'left', id: src.id});
+    const dt = new DataTransfer(); fire('copy', dt); const json = dt.getData('text/plain');
+    S.side = 'right'; const before = S.doc.screens.right.elements.length;
+    const p = new DataTransfer(); p.setData('text/plain', json); fire('paste', p);
+    const pasted = S.doc.screens.right.elements.at(-1);
+    select({side: 'left', id: src.id}); const nLeft = S.doc.screens.left.elements.length; fire('cut', new DataTransfer());
+    const afterCut = S.doc.screens.left.elements.length;
+    const t = new DataTransfer(); t.setData('text/plain', 'hi there\\nsecond line'); fire('paste', t);
+    const txt = S.doc.screens[S.side].elements.at(-1);
+    return { marker: JSON.parse(json).lcdStudio, added: S.doc.screens.right.elements.length - before, pastedType: pasted.type, newId: pasted.id !== src.id,
+             cut: nLeft - afterCut, txt: txt.type + ':' + txt.text }`);
+  ok(clip.marker === 1 && clip.pastedType === "os" && clip.newId, "copy → paste puts a new copy on the other screen");
+  ok(clip.cut === 1, "cut removes the element");
+  ok(clip.txt === "text:hi there", "pasting plain text adds a Text element");
+
+  // right-click on a screen opens the menu; "Paste here" centers the clipboard element on the click
+  const rr = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left, y: r.top}`);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: rr.x + 67 * z, y: rr.y + 150 * z, button: "right", buttons: 2, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rr.x + 67 * z, y: rr.y + 150 * z, button: "right", buttons: 0, clickCount: 1 });
+  const menu = await ev(`const m = document.querySelector('#ctxMenu'); return m ? [...m.querySelectorAll('button')].map(b => b.textContent) : null`);
+  ok(menu && menu.some((t) => t.startsWith("Paste here")), `right-click opens the menu (${menu && menu.length} items)`);
+  const here = await ev(`[...document.querySelectorAll('#ctxMenu button')].find(b => b.textContent.startsWith('Paste here')).click();
+    const e = S.doc.screens.left.elements.at(-1); const b = S.bboxes.left.find(x => x.id === e.id).box; return {type: e.type, cy: b.y + b.h / 2, menu: !!document.querySelector('#ctxMenu')}`);
+  ok(here.type === "os" && Math.abs(here.cy - 150) <= 1 && !here.menu, `Paste here centers it on the click (center y=${here.cy})`);
 
   // inspector edits text live + layer masks hide elements in preview
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);
