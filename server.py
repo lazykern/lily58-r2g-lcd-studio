@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from contextlib import contextmanager
 import fcntl
 import time
@@ -35,6 +36,9 @@ DATA_DIR = STUDIO_DIR / "data"
 FONTS_DIR = DATA_DIR / "fonts"
 IMAGES_DIR = DATA_DIR / "images"
 LAYOUT_FILE = DATA_DIR / "layout.json"
+LAYOUTS_DIR = DATA_DIR / "layouts"  # saved, named layouts with thumbnails
+BUILDS_DIR = DATA_DIR / "builds"    # every successful build: .uf2 + the layout it came from
+MAX_BUILDS = 30
 
 QMK_HOME = Path(os.environ.get("QMK_HOME_DIR", Path.home() / "vial-qmk"))
 KEYBOARD, KEYMAP = "mechboards/lily58/r2g", "vial"
@@ -352,13 +356,86 @@ def _build(layout: dict) -> dict:
     proc = compile_firmware()
     out = (proc.stdout + "\n" + proc.stderr).strip()
     size_line = next((ln.strip() for ln in out.splitlines() if "firmware size" in ln.lower()), "")
-    return {
+    result = {
         "ok": proc.returncode == 0,
         "log": out if proc.returncode else out[-3000:],
         "assets": sizes,
         "sizeLine": re.sub(r"\x1b\[[0-9;]*m", "", size_line),
         "uf2Bytes": UF2_PATH.stat().st_size if proc.returncode == 0 and UF2_PATH.exists() else 0,
     }
+    if result["ok"]:
+        result["buildId"] = record_build(layout, result)
+    return result
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# build history + saved layouts (small JSON files under data/)
+
+ID_BUILD = re.compile(r"^b\d{17}-[0-9a-f]{8}$")
+ID_LAYOUT = re.compile(r"^l[0-9a-f]{10}$")
+
+
+def record_build(layout: dict, result: dict) -> str:
+    """Keep every successful .uf2 with the layout it was built from so any build can be flashed or restored later."""
+    data = UF2_PATH.read_bytes()
+    now = time.time()
+    bid = "b" + time.strftime("%Y%m%d%H%M%S", time.localtime(now)) + f"{int(now * 1000) % 1000:03d}" + "-" + hashlib.sha1(data).hexdigest()[:8]
+    BUILDS_DIR.mkdir(parents=True, exist_ok=True)
+    (BUILDS_DIR / f"{bid}.uf2").write_bytes(data)
+    (BUILDS_DIR / f"{bid}.json").write_text(json.dumps({
+        "id": bid, "time": time.time(), "bytes": len(data), "assets": result["assets"], "sizeLine": result["sizeLine"], "layout": layout}))
+    for old in sorted(BUILDS_DIR.glob("b*.json"))[:-MAX_BUILDS]:
+        old.unlink(missing_ok=True)
+        old.with_suffix(".uf2").unlink(missing_ok=True)
+    return bid
+
+
+def list_builds() -> list:
+    out = []
+    for f in sorted(BUILDS_DIR.glob("b*.json"), reverse=True) if BUILDS_DIR.exists() else []:
+        try:
+            meta = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if ID_BUILD.match(meta.get("id", "")) and (BUILDS_DIR / f"{meta['id']}.uf2").exists():
+            meta.pop("layout", None)
+            out.append(meta)
+    return out
+
+
+def delete_build(bid: str) -> None:
+    if ID_BUILD.match(bid):
+        (BUILDS_DIR / f"{bid}.json").unlink(missing_ok=True)
+        (BUILDS_DIR / f"{bid}.uf2").unlink(missing_ok=True)
+
+
+def list_layouts() -> list:
+    out = []
+    for f in LAYOUTS_DIR.glob("l*.json") if LAYOUTS_DIR.exists() else []:
+        try:
+            meta = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if ID_LAYOUT.match(meta.get("id", "")):
+            out.append({k: meta.get(k) for k in ("id", "name", "updated", "thumb")})
+    return sorted(out, key=lambda m: -(m["updated"] or 0))  # most recently saved first
+
+
+def save_layout(req: dict) -> dict:
+    name = " ".join(str(req.get("name", "")).split())[:60]
+    if not name:
+        raise ValueError("give the layout a name")
+    layout, thumb = req.get("layout"), str(req.get("thumb") or "")
+    if not isinstance(layout, dict) or not isinstance(layout.get("screens"), dict):
+        raise ValueError("not a layout")
+    if thumb and not (thumb.startswith("data:image/png;base64,") and len(thumb) < 400_000):
+        thumb = ""
+    lid = next((m["id"] for m in list_layouts() if m["name"].lower() == name.lower()), None)  # same name = overwrite
+    lid = lid or "l" + hashlib.sha1(f"{name}{time.time()}".encode()).hexdigest()[:10]
+    LAYOUTS_DIR.mkdir(parents=True, exist_ok=True)
+    meta = {"id": lid, "name": name, "updated": time.time(), "thumb": thumb, "layout": layout}
+    (LAYOUTS_DIR / f"{lid}.json").write_text(json.dumps(meta))
+    return {k: meta[k] for k in ("id", "name", "updated", "thumb")}
 
 
 def _c_array_len(path: Path) -> int:
@@ -385,18 +462,53 @@ def find_rp2_drive(timeout: float = 60) -> Path | None:
     return None
 
 
-def flash_uf2() -> tuple[bool, str]:
-    if not UF2_PATH.exists():
-        return False, "No .uf2 built yet."
-    drive = find_rp2_drive()
-    if not drive:
-        return False, "RPI-RP2 drive not found. Hold BOOT (or double-tap reset) on one half, then try again."
+FLASH_TIMEOUT = float(os.environ.get("LCDSTUDIO_FLASH_TIMEOUT", "120"))
+flash_state = {"state": "idle", "step": 0, "steps": 0, "message": ""}
+flash_lock = threading.Lock()
+
+
+def _fs(**kw) -> None:
+    flash_state.update(kw)
+
+
+def _flash_job(uf2: Path, halves: int) -> None:
+    """Copy `uf2` to each half in turn. After a copy the RP2040 reboots and its drive vanishes; only then do we wait
+    for the next half, so the first half's still-mounted drive can't be mistaken for the second."""
     try:
-        shutil.copyfile(UF2_PATH, drive / UF2_PATH.name)
-    except OSError:
-        if drive.exists():  # the RP2040 reboots as soon as it has the file, which can yank the mount mid-close
-            raise
-    return True, f"Flashed to {drive}. Now do the other half."
+        for i in range(1, halves + 1):
+            _fs(state="waiting", step=i, steps=halves,
+                message=f"Half {i} of {halves}: hold BOOT (or double-tap reset) on {'the first half' if i == 1 and halves > 1 else 'the other half' if i > 1 else 'a half'}...")
+            drive = find_rp2_drive(FLASH_TIMEOUT)
+            if not drive:
+                raise RuntimeError(f"RPI-RP2 drive not found after {int(FLASH_TIMEOUT)} s. Hold BOOT (or double-tap reset) and try again.")
+            _fs(state="copying", message=f"Half {i} of {halves}: copying {uf2.name}...")
+            try:
+                shutil.copyfile(uf2, drive / "lily58-lcd-studio.uf2")
+            except OSError:
+                if drive.exists():  # the RP2040 reboots as soon as it has the whole file, yanking the mount mid-close
+                    raise
+            deadline = time.monotonic() + 30
+            while drive.exists() and time.monotonic() < deadline:
+                time.sleep(0.3)
+        _fs(state="done", message=f"Flashed {halves} half{'ves' if halves > 1 else ''}. Done.")
+    except Exception as exc:  # noqa: BLE001 -- shown in the UI
+        _fs(state="error", message=str(exc))
+    finally:
+        flash_lock.release()
+
+
+def start_flash(build_id: str | None = None, halves: int = 2) -> None:
+    uf2 = UF2_PATH
+    if build_id:
+        if not ID_BUILD.match(build_id) or not (BUILDS_DIR / f"{build_id}.uf2").exists():
+            raise ValueError("unknown build")
+        uf2 = BUILDS_DIR / f"{build_id}.uf2"
+    if not uf2.exists():
+        raise ValueError("No .uf2 built yet.")
+    if not flash_lock.acquire(blocking=False):
+        raise BuildBusy("A flash is already in progress.")
+    _fs(state="waiting", step=1, steps=halves, message="Starting...")
+    threading.Thread(target=_flash_job, args=(uf2, 2 if halves == 2 else 1), daemon=True).start()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -502,6 +614,21 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/export":
                 return self._bytes(json.dumps(export_bundle()).encode(), "application/json",
                                    {"Content-Disposition": 'attachment; filename="lily58-lcd-layout.json"'})
+            if p == "/api/builds":
+                return self._json(200, list_builds())
+            m = re.fullmatch(r"/api/builds/(b\d{17}-[0-9a-f]{8})/(download|layout)", p)
+            if m and (BUILDS_DIR / f"{m[1]}.uf2").exists():
+                if m[2] == "layout":
+                    return self._json(200, json.loads((BUILDS_DIR / f"{m[1]}.json").read_text()).get("layout"))
+                return self._bytes((BUILDS_DIR / f"{m[1]}.uf2").read_bytes(), "application/octet-stream",
+                                   {"Content-Disposition": f'attachment; filename="lily58-lcd-{m[1]}.uf2"'})
+            if p == "/api/layouts":
+                return self._json(200, list_layouts())
+            m = re.fullmatch(r"/api/layouts/(l[0-9a-f]{10})", p)
+            if m and (LAYOUTS_DIR / f"{m[1]}.json").exists():
+                return self._json(200, json.loads((LAYOUTS_DIR / f"{m[1]}.json").read_text()))
+            if p == "/api/flash/status":
+                return self._json(200, flash_state)
             if p == "/api/download":
                 if not UF2_PATH.exists():
                     return self._json(404, {"error": "not built"})
@@ -557,14 +684,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200 if ok else 500, {"ok": ok, "message": "Stock Mechboards display restored and rebuilt."
                                                        if ok else "Restore failed", "log": proc.stdout[-2000:] + proc.stderr[-2000:]})
             if method == "POST" and p == "/api/flash":
-                ok, msg = flash_uf2()
-                return self._json(200 if ok else 500, {"ok": ok, "message": msg})
+                start_flash((body or {}).get("build"), 1 if (body or {}).get("halves") == 1 else 2)
+                return self._json(200, {"ok": True})
+            if method == "POST" and p == "/api/layouts":
+                return self._json(200, save_layout(body))
+            m = re.fullmatch(r"/api/layouts/(l[0-9a-f]{10})", p)
+            if method == "DELETE" and m:
+                (LAYOUTS_DIR / f"{m[1]}.json").unlink(missing_ok=True)
+                return self._json(200, {"ok": True})
+            m = re.fullmatch(r"/api/builds/(b\d{17}-[0-9a-f]{8})", p)
+            if method == "DELETE" and m:
+                delete_build(m[1])
+                return self._json(200, {"ok": True})
             if method == "POST" and p == "/api/import":
                 return self._json(200, import_bundle(body))
             self._json(404, {"error": "not found"})
         except BuildBusy as exc:
             self._json(409, {"ok": False, "log": str(exc), "error": str(exc)})
-        except codegen.LayoutError as exc:
+        except (codegen.LayoutError, ValueError) as exc:  # bad request data: oversize image, unnamed layout, unknown build...
             self._json(400, {"ok": False, "log": str(exc), "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 -- report to the UI
             self._json(500, {"ok": False, "log": f"{type(exc).__name__}: {exc}", "error": str(exc)})

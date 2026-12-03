@@ -105,6 +105,12 @@
   .fontrow canvas { image-rendering: pixelated; background: #000; border-radius: 3px; }
   .fontrow .nm { flex: 1; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; max-height: 55vh; overflow: auto; }
+  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .card img { width: 100%; image-rendering: pixelated; background: #000; border-radius: 4px; aspect-ratio: 9/8; object-fit: contain; }
+  .card .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .flashbox { display: flex; gap: 10px; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #0e1119; }
+  .flashbox.ok { border-color: #1f6b3a; } .flashbox.err { border-color: #7f1d1d; color: #fecaca; }
   .ctx { position: fixed; z-index: 50; min-width: 200px; background: var(--panel2); border: 1px solid #333b4e; border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px #000a; display: flex; flex-direction: column; }
   .ctx button { display: flex; justify-content: space-between; gap: 16px; border: none; background: none; text-align: left; padding: 6px 10px; border-radius: 5px; }
   .ctx button:hover:not(:disabled) { background: #26324a; }
@@ -124,18 +130,15 @@
   <button class="icon" id="redoBtn" title="Redo (Ctrl+Shift+Z)">↷</button>
   <div class="sep"></div>
   <button id="fontsBtn" title="Add fonts from your system or a TTF/OTF file">Fonts</button>
-  <button id="importBtn" title="Load a layout file (.json exported from the studio)">Import</button>
-  <button id="exportBtn" title="Save layout + images + fonts to one file">Export</button>
+  <button id="fileBtn" title="Saved layouts, firmware history, import / export, PNG">File ▾</button>
   <select id="zoomSel" title="Zoom">
     <option value="auto" selected>Auto</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option>
   </select>
   <label title="Show a grid and snap to it (Alt while dragging skips snapping)"><input type="checkbox" id="gridOn" /> Grid</label>
   <select id="gridSize" title="Grid size in screen pixels"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
-  <button id="pngBtn" title="Save a picture of both screens (for sharing or a README)">PNG</button>
   <div class="sep"></div>
   <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
-  <button id="flashBtn" title="Put one half in bootloader (BOOT or double-tap reset), then click">Flash</button>
-  <button id="downloadBtn" title="Download the .uf2">.uf2</button>
+  <button id="flashBtn" title="Flash the last build to the keyboard: guided, one half at a time">Flash…</button>
   <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
   <div id="status">Loading…</div>
 </header>
@@ -200,6 +203,36 @@
   <h2 id="logTitle">Build log</h2>
   <pre id="logText"></pre>
   <div class="row" style="justify-content:flex-end"><button id="logClose">Close</button></div>
+</dialog>
+
+<dialog id="layoutsDlg">
+  <h2>Saved layouts</h2>
+  <div class="row" style="margin-bottom:12px">
+    <input type="text" id="layoutName" placeholder="Name for the current layout" maxlength="60" style="flex:1" />
+    <button id="layoutSave" class="primary" title="Saving under an existing name replaces it">Save current</button>
+  </div>
+  <div id="layoutGrid" class="cards"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="layoutsClose">Close</button></div>
+</dialog>
+
+<dialog id="buildsDlg">
+  <h2>Firmware history</h2>
+  <div class="muted" style="margin-bottom:10px">Every successful build is kept (last 30) with the layout it came from. Flash an old one to roll back.</div>
+  <div id="buildList" style="display:flex;flex-direction:column;gap:6px;max-height:55vh;overflow:auto"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="buildsClose">Close</button></div>
+</dialog>
+
+<dialog id="flashDlg">
+  <h2 id="flashTitle">Flash firmware</h2>
+  <div id="flashBody" class="muted" style="margin-bottom:12px"></div>
+  <div id="flashProgress" class="flashbox" hidden>
+    <div class="spin" id="flashSpin"></div><div id="flashMsg"></div>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px">
+    <button id="flashOne">One half only</button>
+    <button id="flashBoth" class="primary">Flash both halves</button>
+    <button id="flashClose">Close</button>
+  </div>
 </dialog>
 
 <dialog id="confirmDlg">
@@ -1770,17 +1803,105 @@ async function doBuild() {
   try {
     const r = await api("POST", "/api/build", S.doc).catch((e) => e.data || { ok: false, log: e.message });
     S.lastBuild = { ...r, t: Date.now() };
-    if (r.ok) status(`Built ✓ ${(r.uf2Bytes / 1024).toFixed(0)} KB — hold BOOT on a half, then Flash`, "ok");
+    if (r.ok) status(`Built ✓ ${(r.uf2Bytes / 1024).toFixed(0)} KB — click Flash… to install`, "ok");
     else if (/already running/.test(r.log || "")) status(r.log, "err");
     else { status("Build failed — see log", "err"); showLog("Build failed", r.log); }
   } finally { S.building = false; $("#buildBtn").disabled = false; renderBuildPanel(); }
 }
-async function doFlash() {
-  $("#flashBtn").disabled = true; status("Waiting for RPI-RP2 (60s): hold BOOT or double-tap reset on one half…", "busy");
-  try { const r = await api("POST", "/api/flash"); status(r.message, "ok"); }
-  catch (e) { status(e.message, "err"); }
-  finally { $("#flashBtn").disabled = false; }
+// ---- File menu, saved layouts, firmware history, guided flashing ----------------------------------------------------------------
+function fileMenu() {
+  closeMenu();
+  const item = (label, fn, keys = "") => h("button", { onclick: () => { closeMenu(); fn(); } }, h("span", {}, label), h("span", { class: "k" }, keys));
+  const m = h("div", { id: "ctxMenu", class: "ctx" },
+    item("Saved layouts…", openLayouts), item("Firmware history…", openBuilds), h("hr"),
+    item("Import layout file…", () => $("#importFile").click()), item("Export layout file", async () => { await saveNow(); location.href = "/api/export"; }),
+    item("Save PNG mockup", exportPng), item("Download last .uf2", () => { location.href = "/api/download"; }));
+  document.body.append(m);
+  const r = $("#fileBtn").getBoundingClientRect();
+  m.style.left = r.left + "px"; m.style.top = r.bottom + 4 + "px";
 }
+const ago = (t) => { const d = (Date.now() / 1000 - t); return d < 90 ? "just now" : d < 5400 ? `${Math.round(d / 60)} min ago` : d < 129600 ? `${Math.round(d / 3600)} h ago` : new Date(t * 1000).toLocaleDateString(); };
+
+function thumbnail() { // both screens at 1x side by side
+  const c = h("canvas", { width: W * 2 + 8, height: H }), ctx = c.getContext("2d");
+  ctx.fillStyle = "#05060a"; ctx.fillRect(0, 0, c.width, c.height);
+  SIDES.forEach((side, i) => ctx.drawImage($(`.stage[data-side="${side}"] .lcd`), i * (W + 8), 0));
+  return c.toDataURL("image/png");
+}
+async function openLayouts() {
+  $("#layoutsDlg").showModal();
+  const grid = $("#layoutGrid"); grid.innerHTML = "";
+  const list = await api("GET", "/api/layouts").catch(() => []);
+  if (!list.length) grid.append(h("div", { class: "empty" }, "Nothing saved yet. Type a name above and press Save current."));
+  for (const m of list) {
+    grid.append(h("div", { class: "card" }, m.thumb ? h("img", { src: m.thumb, alt: m.name }) : null,
+      h("div", { class: "nm", title: m.name }, m.name), h("div", { class: "muted" }, `saved ${ago(m.updated)}`),
+      h("div", { class: "row" },
+        h("button", { class: "primary", onclick: async () => {
+          const full = await api("GET", `/api/layouts/${m.id}`); setDoc(full.layout); commit(); $("#layoutsDlg").close(); status(`Loaded "${m.name}" (Ctrl+Z to undo)`, "ok");
+        } }, "Load"),
+        h("button", { onclick: () => { $("#layoutName").value = m.name; $("#layoutName").focus(); }, title: "Use this name to overwrite it with the current layout" }, "Rename/overwrite"),
+        h("button", { class: "danger", onclick: async () => { await api("DELETE", `/api/layouts/${m.id}`); openLayouts(); } }, "Delete"))));
+  }
+}
+async function saveLayoutAs() {
+  const name = $("#layoutName").value.trim();
+  if (!name) { $("#layoutName").focus(); return; }
+  try {
+    await api("POST", "/api/layouts", { name, layout: S.doc, thumb: thumbnail() });
+    $("#layoutName").value = ""; status(`Saved layout "${name}"`, "ok"); openLayouts();
+  } catch (e) { status(e.message, "err"); }
+}
+
+async function openBuilds() {
+  $("#buildsDlg").showModal();
+  const box = $("#buildList"); box.innerHTML = "";
+  const list = await api("GET", "/api/builds").catch(() => []);
+  if (!list.length) box.append(h("div", { class: "empty" }, "No builds yet. Press Build."));
+  list.forEach((b, i) => box.append(h("div", { class: "fontrow" },
+    h("span", { class: "nm" }, `${new Date(b.time * 1000).toLocaleString()}${i === 0 ? "  · latest" : ""}`,
+      h("span", { class: "muted" }, ` · ${(b.bytes / 1024).toFixed(0)} KB${(b.assets || []).length ? ` · ${(b.assets || []).length} assets` : ""} · ${ago(b.time)}`)),
+    h("button", { class: "primary", onclick: () => { $("#buildsDlg").close(); openFlash(b.id, b); } }, "Flash…"),
+    h("button", { title: "Replace the editor contents with the layout this build came from", onclick: async () => {
+      setDoc(await api("GET", `/api/builds/${b.id}/layout`)); commit(); $("#buildsDlg").close(); status("Loaded the layout of that build (Ctrl+Z to undo)", "ok");
+    } }, "Load layout"),
+    h("button", { onclick: () => { location.href = `/api/builds/${b.id}/download`; } }, ".uf2"),
+    h("button", { class: "danger", onclick: async () => { await api("DELETE", `/api/builds/${b.id}`); openBuilds(); } }, "✕"))));
+}
+
+let flashPoll = null;
+async function openFlash(buildId = null, meta = null) {
+  S.flashBuild = buildId;
+  $("#flashTitle").textContent = buildId ? "Flash an older build" : "Flash firmware";
+  $("#flashBody").innerHTML = "";
+  $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "The most recent build. ",
+    h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in (or double-tap reset) until the RPI-RP2 drive appears. The studio does the copying and moves on to the next half by itself.");
+  $("#flashProgress").hidden = true; $("#flashProgress").className = "flashbox";
+  $("#flashDlg").showModal();
+  const st = await api("GET", "/api/flash/status").catch(() => null);
+  if (st && (st.state === "waiting" || st.state === "copying")) trackFlash(); // a flash is already running
+}
+async function startFlash(halves) {
+  try {
+    await api("POST", "/api/flash", { build: S.flashBuild || undefined, halves });
+    trackFlash();
+  } catch (e) { $("#flashProgress").hidden = false; $("#flashProgress").className = "flashbox err"; $("#flashMsg").textContent = e.message; }
+}
+function trackFlash() {
+  clearInterval(flashPoll);
+  const box = $("#flashProgress"); box.hidden = false;
+  const busy = (b) => { $("#flashBoth").disabled = $("#flashOne").disabled = b; $("#flashSpin").style.display = b ? "" : "none"; };
+  const tick = async () => {
+    const st = await api("GET", "/api/flash/status").catch(() => null); if (!st) return;
+    $("#flashMsg").textContent = st.message;
+    box.className = "flashbox" + (st.state === "done" ? " ok" : st.state === "error" ? " err" : "");
+    const running = st.state === "waiting" || st.state === "copying";
+    busy(running);
+    if (!running) { clearInterval(flashPoll); status(st.state === "done" ? st.message : "Flash failed: " + st.message, st.state === "done" ? "ok" : "err"); }
+  };
+  tick(); flashPoll = setInterval(tick, 400);
+}
+async function doFlash() { openFlash(null); }
 async function doStock() {
   if (!await confirmDlg("Restore stock display?", "Removes the custom display code from the keymap and rebuilds the factory Mechboards firmware. Your layout here is kept.")) return;
   status("Restoring stock firmware…", "busy");
@@ -1867,7 +1988,7 @@ function openMenu(ev, side, at) {
   m.style.left = Math.min(ev.clientX, innerWidth - r.width - 8) + "px";
   m.style.top = Math.min(ev.clientY, innerHeight - r.height - 8) + "px";
 }
-document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#ctxMenu")) closeMenu(); });
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#ctxMenu, #fileBtn")) closeMenu(); });
 window.addEventListener("blur", closeMenu);
 
 // =====================================================================================================================
@@ -1920,9 +2041,12 @@ function wire() {
   $("#undoBtn").onclick = undo; $("#redoBtn").onclick = redo;
   $("#gridOn").onchange = (e) => { S.grid.on = e.target.checked; saveGrid(); SIDES.forEach(drawOverlay); };
   $("#gridSize").onchange = (e) => { S.grid.size = +e.target.value; saveGrid(); SIDES.forEach(drawOverlay); };
-  $("#pngBtn").onclick = exportPng;
   $("#buildBtn").onclick = doBuild; $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
-  $("#downloadBtn").onclick = () => { location.href = "/api/download"; };
+  $("#fileBtn").onclick = (e) => { e.stopPropagation(); $("#ctxMenu") ? closeMenu() : fileMenu(); };
+  $("#layoutsClose").onclick = () => $("#layoutsDlg").close(); $("#layoutSave").onclick = saveLayoutAs;
+  $("#layoutName").onkeydown = (e) => { if (e.key === "Enter") saveLayoutAs(); };
+  $("#buildsClose").onclick = () => $("#buildsDlg").close();
+  $("#flashClose").onclick = () => $("#flashDlg").close(); $("#flashBoth").onclick = () => startFlash(2); $("#flashOne").onclick = () => startFlash(1);
   $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
   $("#logClose").onclick = () => $("#logDlg").close();
   $("#helpLink").onclick = (e) => { e.preventDefault(); $("#helpDlg").showModal(); }; $("#helpClose").onclick = () => $("#helpDlg").close();
@@ -1952,8 +2076,6 @@ function wire() {
     }
     addImages(files);
   };
-  $("#exportBtn").onclick = async () => { await saveNow(); location.href = "/api/export"; };
-  $("#importBtn").onclick = () => $("#importFile").click();
   $("#importFile").onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     try {

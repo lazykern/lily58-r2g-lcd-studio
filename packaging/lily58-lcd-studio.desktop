@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Lily58 LCD Studio
+Comment=Design the keyboard screens and build the firmware
+Exec=@ROOT@/packaging/launch.sh
+Icon=input-keyboard
+Terminal=false
+Categories=Development;Utility;

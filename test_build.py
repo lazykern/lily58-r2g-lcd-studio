@@ -17,6 +17,7 @@ import qff
 
 tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-test-"))
 server.DATA_DIR, server.FONTS_DIR, server.IMAGES_DIR = tmp, tmp / "fonts", tmp / "images"
+server.LAYOUTS_DIR, server.BUILDS_DIR = tmp / "layouts", tmp / "builds"  # never touch the real history
 server.LAYOUT_FILE = tmp / "layout.json"
 PRESETS = json.loads((Path(__file__).parent / "presets.json").read_text())
 

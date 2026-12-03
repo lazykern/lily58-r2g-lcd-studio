@@ -245,6 +245,35 @@ try {
   const mv = await ev("const g = (id) => getEl({ side: 'left', id }); return { dx: g('a').x - 10, dy: g('a').y - 20, bdx: g('b').x - 50, bdy: g('b').y - 60 }");
   ok(mv.dx === mv.bdx && mv.dy === mv.bdy && mv.dx >= 29, `dragging one selected element moves the whole selection (${JSON.stringify(mv)})`);
 
+  // File menu, saved layouts (save -> change -> load -> delete), firmware history dialog, guided flash dialog
+  const fm = await ev(`
+    document.querySelector('#fileBtn').click(); const items = [...document.querySelectorAll('#ctxMenu button')].map((b) => b.textContent);
+    closeMenu(); return items`);
+  ok(fm.some((t) => t.startsWith("Saved layouts")) && fm.some((t) => t.startsWith("Firmware history")) && fm.some((t) => t.startsWith("Save PNG")), `File menu lists layouts, history and export items (${fm.length})`);
+  const lib = await ev(`
+    setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit();
+    const marker = 'ui-test-' + Date.now();
+    await openLayouts(); document.querySelector('#layoutName').value = marker; await saveLayoutAs(); await new Promise((r) => setTimeout(r, 400));
+    const card = () => [...document.querySelectorAll('#layoutGrid .card')].find((c) => c.querySelector('.nm').textContent === marker);
+    const saved = !!card(), thumb = card()?.querySelector('img')?.src.startsWith('data:image/png');
+    setDoc(JSON.parse(JSON.stringify(S.presets.blank.layout))); commit(); const blankCount = S.doc.screens.left.elements.length;
+    [...card().querySelectorAll('button')].find((b) => b.textContent === 'Load').click(); await new Promise((r) => setTimeout(r, 500));
+    const loaded = S.doc.screens.left.elements.length;
+    await openLayouts(); [...card().querySelectorAll('button')].find((b) => b.textContent === 'Delete').click(); await new Promise((r) => setTimeout(r, 500));
+    const gone = !card(); document.querySelector('#layoutsDlg').close();
+    return { saved, thumb, blankCount, loaded, gone }`);
+  ok(lib.saved && lib.thumb && lib.blankCount === 0 && lib.loaded === 8 && lib.gone, `saved layout round trip with thumbnail (${JSON.stringify(lib)})`);
+  const fl = await ev(`
+    await openBuilds(); const buildsOk = document.querySelector('#buildsDlg').open; document.querySelector('#buildsDlg').close();
+    await openFlash(null); const two = [...document.querySelectorAll('#flashDlg button')].map((b) => b.textContent);
+    document.querySelector('#flashBoth').click(); await new Promise((r) => setTimeout(r, 900));
+    const first = document.querySelector('#flashMsg').textContent; const shown = !document.querySelector('#flashProgress').hidden;
+    let last = first; for (let i = 0; i < 40 && !/not found/.test(last); i++) { await new Promise((r) => setTimeout(r, 300)); last = document.querySelector('#flashMsg').textContent; }
+    const cls = document.querySelector('#flashProgress').className, enabled = !document.querySelector('#flashBoth').disabled;
+    document.querySelector('#flashDlg').close(); return { buildsOk, two, first, shown, last, cls, enabled }`);
+  ok(fl.buildsOk && fl.two.includes("Flash both halves") && fl.two.includes("One half only"), "builds and flash dialogs open");
+  ok(fl.shown && /Half 1 of 2/.test(fl.first) && /not found/.test(fl.last) && /err/.test(fl.cls) && fl.enabled, `guided flash reports progress, then a clear error without a board ("${fl.first.slice(0, 40)}…" → "${fl.last.slice(0, 40)}…")`);
+
   // inspector edits text live + layer masks hide elements in preview
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);
   ok(await ev("return document.querySelector('#inspector textarea').value") === "BASE\nLOWER\nRAISE\nADJUST", "inspector shows layer names");
