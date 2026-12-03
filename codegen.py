@@ -30,7 +30,15 @@ SOURCES = {
     "ram": ("st.ram", "100"),
     "keys": ("st.keys", None),
     "peakwpm": ("peak_wpm", None),
+    "temp": ("st.temp", "100"),
+    "vol": ("st.vol", "100"),
+    "mediapos": ("st.media_pos", "100"),
+    "netdown": ("st.net_down", None),  # KB/s
+    "netup": ("st.net_up", None),
+    "uptime": ("(timer_read32() / 60000UL)", None),  # minutes since power-on
 }
+MAXED = ("wpm", "peakwpm", "keys", "netdown", "netup", "uptime")  # sources with a configurable 100% point
+N_SLOTS = 4  # companion text slots
 # indicator kinds -> C condition
 LOCKS = {
     "caps": "host_keyboard_led_state().caps_lock",
@@ -41,14 +49,18 @@ LOCKS = {
     "ctrl": "(st.mods & MOD_MASK_CTRL)",
     "alt": "(st.mods & MOD_MASK_ALT)",
     "gui": "(st.mods & MOD_MASK_GUI)",
+    "micmute": "st.mic_mute",
+    "playing": "(st.media == 1)",
+    "paused": "(st.media == 2)",
 }
-LOCK_LABEL = {"caps": "CAP", "num": "NUM", "scroll": "SCR", "capsword": "WORD", "shift": "SFT", "ctrl": "CTL", "alt": "ALT", "gui": "GUI"}
+LOCK_LABEL = {"caps": "CAP", "num": "NUM", "scroll": "SCR", "capsword": "WORD", "shift": "SFT", "ctrl": "CTL", "alt": "ALT", "gui": "GUI",
+              "micmute": "MUTE", "playing": "PLAY", "paused": "PAUSE"}
 MOD_MASKS = {"shift": "MOD_MASK_SHIFT", "ctrl": "MOD_MASK_CTRL", "alt": "MOD_MASK_ALT", "gui": "MOD_MASK_GUI"}
 OS_KEYS = ("macos", "ios", "windows", "linux", "unsure")
 OS_DEFAULT = {"macos": "MacOS", "ios": "Apple", "windows": "Windows", "linux": "Linux", "unsure": "Unsure"}
 ALIGN = {"left": 0, "center": 1, "right": 2}
-TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock")
-TEXTLIKE = ("text", "value", "layername", "lock", "os", "rgbmode", "clock")
+TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock", "ptext", "ring", "aclock", "encoder")
+TEXTLIKE = ("text", "value", "layername", "lock", "os", "rgbmode", "clock", "ptext", "encoder")
 
 # clock format tokens (longest first, same regex in index.html); [literal] escapes letters
 CLOCK_TOKEN = re.compile(r"YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]")
@@ -147,6 +159,12 @@ def _conditions(el: dict) -> str:
         v = _choice(w.get(key), ("any", "on", "off"), "any")
         if v != "any":
             c.append(f"({'' if v == 'on' else '!'}{expr})")
+    if w.get("blink"):
+        ms = _int(w.get("blinkMs"), 100, 10000, 500)
+        c.append(f"(((timer_read32() / {ms}UL) & 1) == 0)")
+    if w.get("cycleN") and _int(w.get("cycleN"), 0, 8, 0) >= 2:
+        n = _int(w.get("cycleN"), 2, 8, 2)
+        c.append(f"((timer_read32() / ({_int(w.get('cycleSecs'), 1, 3600, 10)}000UL) % {n}) == {_int(w.get('cycleIdx'), 0, n - 1, 0)})")
     mods = [m for m in MOD_MASKS if isinstance(w.get("mods"), list) and m in w["mods"]]
     if mods:
         c.append(f"(st.mods & ({' | '.join(MOD_MASKS[m] for m in mods)}))")
@@ -170,6 +188,116 @@ def clock_parts(fmt: str, font: dict) -> tuple[str, list, str]:
     lit = qff.sanitize(font, fmt[pos:])
     out.append(lit.replace("%", "%%")); ph.append(lit)
     return "".join(out), args, "".join(ph)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# geometry shared with the preview (index.html mirrors every function here; tests compare them)
+
+def ring_pixels(d: int, t: int, start: float, sweep: float) -> list[tuple[int, int]]:
+    """Pixels of an annulus (outer diameter d, thickness t) ordered by clockwise angle from 12 o'clock, restricted
+    to [start, start+sweep) degrees. All decisions use integers (angles quantised to micro-degrees) so Python, JS and
+    the firmware agree exactly."""
+    inner2 = (d - 2 * t) ** 2 if 2 * t < d else -1
+    start_u = math.floor(start * 1e6 + 0.5)
+    sweep_u = math.floor(sweep * 1e6 + 0.5)
+    out = []
+    for y in range(d):
+        for x in range(d):
+            cx, cy = 2 * x + 1 - d, 2 * y + 1 - d  # doubled coordinates: centre at 0
+            d2 = cx * cx + cy * cy
+            if d2 > d * d or d2 < inner2:
+                continue
+            ang = math.floor(math.degrees(math.atan2(cx, -cy)) * 1e6 + 0.5)
+            rel = (ang - start_u) % 360_000_000
+            if rel < sweep_u or sweep_u >= 360_000_000:
+                out.append((rel, d2, y, x))
+    out.sort()
+    return [(x, y) for _, _, y, x in out]
+
+
+SHAPES = {"full": (0, 360), "gauge": (-135, 270), "half": (-90, 180)}
+
+
+def _div_round(num: int, den: int) -> int:  # round half away from zero (same helper in C and JS)
+    return (num + den // 2) // den if num >= 0 else -((-num + den // 2) // den)
+
+
+SIN_TABLE = [math.floor(1000 * math.sin(math.radians(a)) + 0.5) for a in range(360)]  # sin(a deg) * 1000
+
+
+def polar(cx: int, cy: int, length: int, deg: int) -> tuple[int, int]:
+    """Point `length` px from (cx, cy) at `deg` degrees clockwise from 12 o'clock (integer table maths)."""
+    deg %= 360
+    return (cx + _div_round(length * SIN_TABLE[deg], 1000), cy - _div_round(length * SIN_TABLE[(deg + 90) % 360], 1000))
+
+
+def line_pixels(x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int]]:
+    """Integer Bresenham: identical to line_px() in the generated C and in the preview."""
+    dx, sx = abs(x1 - x0), 1 if x0 < x1 else -1
+    dy, sy = -abs(y1 - y0), 1 if y0 < y1 else -1
+    err, out = dx + dy, []
+    while True:
+        out.append((x0, y0))
+        if x0 == x1 and y0 == y1:
+            return out
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy; x0 += sx
+        if e2 <= dx:
+            err += dx; y0 += sy
+
+
+def aclock_geometry(x: int, y: int, d: int) -> dict:
+    """Face pixels, tick segments and hand lengths of an analog clock (d is odd, centre = middle pixel)."""
+    r = (d - 1) // 2
+    cx, cy = x + r, y + r
+    ticks = []
+    for k in range(12):
+        ln = max(1, 4 if k % 3 == 0 else 2)
+        a, b = polar(cx, cy, r - 1, k * 30), polar(cx, cy, max(0, r - 1 - ln), k * 30)
+        ticks.append((*a, *b))
+    return {"cx": cx, "cy": cy, "face": [(x + px, y + py) for px, py in ring_pixels(d, 1, 0, 360)], "ticks": ticks,
+            "hour": max(1, r * 5 // 10), "min": max(1, r * 75 // 100), "sec": max(1, r * 85 // 100)}
+
+
+# window of `s` (scrolled by `step` characters, looping with a 3-space gap) that fits `maxw` pixels -- C twin of
+# marquee() in index.html
+MARQUEE_C = r"""
+static void marquee_window(char *out, size_t outsz, const char *s, int16_t maxw, painter_font_handle_t f, uint32_t step) {
+    size_t n = strlen(s);
+    if (n == 0 || qp_textwidth(f, s) <= maxw) {
+        snprintf(out, outsz, "%s", s);
+        return;
+    }
+    size_t cyc = n + 3, off = step % cyc, k = 0;
+    out[0] = 0;
+    while (k + 1 < outsz) {
+        size_t i = (off + k) % cyc;
+        out[k]     = i < n ? s[i] : ' ';
+        out[k + 1] = 0;
+        if (qp_textwidth(f, out) > maxw) {
+            out[k] = 0;
+            break;
+        }
+        k++;
+    }
+}
+""".strip().splitlines()
+
+
+def marquee_window(font: dict, s: str, maxw: int, step: int) -> str:
+    """Python reference of marquee_window() (the test compiles the C and compares)."""
+    if not s or qff.text_width(font, s) <= maxw:
+        return s
+    cyc = len(s) + 3
+    out = ""
+    for k in range(47):  # the C buffer holds 47 chars
+        i = (step % cyc + k) % cyc
+        nxt = out + (s[i] if i < len(s) else " ")
+        if qff.text_width(font, nxt) > maxw:
+            break
+        out = nxt
+    return out
 
 
 def _layers_mask(v) -> int:
@@ -196,6 +324,7 @@ def normalize(layout: dict, fonts: dict, images: dict) -> dict:
     out = {
         "format": _choice(layout.get("format"), ("pal256", "pal16", "rgb565"), "pal256"),
         "splash": bool(layout.get("splash", True)),
+        "sleepMins": _int((layout.get("sleep") or {}).get("mins") if isinstance(layout.get("sleep"), dict) else 0, 0, 600, 0),
         "screens": {},
     }
     screens = layout.get("screens") or {}
@@ -236,8 +365,27 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["x"] = _int(el.get("x"), 0, LCD_W, 67)  # anchor: left edge / center / right edge
         n["color"] = _color(el.get("color"), "#ffffff")
 
+    if t in ("text", "ptext"):
+        # marquee: scroll strings wider than `width` px inside a left-aligned window instead of dropping them
+        n["marquee"] = bool(el.get("marquee"))
+        if n["marquee"]:
+            n["x"] = min(n["x"], LCD_W - 8)
+            n["width"] = min(_int(el.get("width"), 8, LCD_W, LCD_W), LCD_W - n["x"])
+            n["speed"] = _int(el.get("speed"), 1, 20, 4)
+
     if t == "text":
         n["text"] = qff.sanitize(font, str(el.get("text", ""))[:MAX_TEXT])
+        n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
+    elif t == "ptext":
+        n["slot"] = _int(el.get("slot"), 0, N_SLOTS - 1, 0)
+        n["placeholder"] = qff.sanitize(font, str(el.get("placeholder", "--"))[:MAX_TEXT])
+        n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
+    elif t == "encoder":
+        n["cw"] = qff.sanitize(font, str(el.get("cw", "+"))[:MAX_TEXT])
+        n["ccw"] = qff.sanitize(font, str(el.get("ccw", "-"))[:MAX_TEXT])
+        n["idle"] = qff.sanitize(font, str(el.get("idle", ""))[:MAX_TEXT])
+        n["idleColor"] = _color(el.get("idleColor"), "#505050")
+        n["hold"] = _int(el.get("hold"), 100, 10000, 800)
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "value":
         n["source"] = _choice(el.get("source"), SOURCES, "wpm")
@@ -247,10 +395,11 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
             pre, post = tpl, ""
         n["pre"], n["post"] = qff.sanitize(font, pre), qff.sanitize(font, post)
         n["percent"] = bool(el.get("percent"))
-        n["max"] = _int(el.get("max"), 1, 1000, 150)
+        n["max"] = _int(el.get("max"), 1, 100000, 150)
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "clock":
         n["format"] = str(el.get("format", "HH:mm"))[:MAX_TEXT]
+        n["clockSrc"] = _choice(el.get("clockSrc"), ("time", "uptime"), "time")  # uptime: HH/mm/ss/D since power-on
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "layername":
         names = el.get("names") if isinstance(el.get("names"), list) else []
@@ -295,6 +444,31 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         h = lh + (2 if n["style"] == "underline" else 0)
         n["x"] = _int(el.get("x"), 0, LCD_W - total_w, 0)
         n["y"] = _int(el.get("y"), 0, LCD_H - h, 0)
+    elif t in ("ring", "aclock"):
+        n["w"] = _int(el.get("w"), 8, LCD_W, 60)
+        n["h"] = _int(el.get("h"), 8, LCD_W, n["w"])
+        d = min(n["w"], n["h"])
+        if t == "aclock":
+            d = min(LCD_W, max(15, d | 1))  # odd: the centre is a real pixel
+        n["w"] = n["h"] = n["d"] = d
+        n["x"] = _int(el.get("x"), 0, LCD_W - d, 0)
+        n["y"] = _int(el.get("y"), 0, LCD_H - d, 0)
+        n["color"] = _color(el.get("color"), "accent")
+        if t == "ring":
+            n["source"] = _choice(el.get("source"), SOURCES, "wpm")
+            n["max"] = _int(el.get("max"), 1, 100000, 150)
+            n["thickness"] = _int(el.get("thickness"), 1, max(1, d // 2), min(6, max(1, d // 2)))
+            n["shape"] = _choice(el.get("shape"), SHAPES, "gauge")
+            n["track"] = _color(el.get("track"), "#232a38")
+            start, sweep = SHAPES[n["shape"]]
+            n["pixels"] = [(n["x"] + px, n["y"] + py) for px, py in ring_pixels(d, n["thickness"], start, sweep)]
+            if len(n["pixels"]) > 6000:
+                raise LayoutError("ring is too big (more than 6000 pixels); lower its size or thickness")
+        else:
+            n["secColor"] = _color(el.get("secColor"), "#ff4040")
+            n["tickColor"] = _color(el.get("tickColor"), "#6b7280")
+            n["seconds"] = bool(el.get("seconds", True))
+            n["geo"] = aclock_geometry(n["x"], n["y"], d)
     elif t in ("bar", "graph", "rect"):
         n["w"] = _int(el.get("w"), 1, LCD_W, 60)
         n["h"] = _int(el.get("h"), 1, LCD_H, 12)
@@ -303,12 +477,12 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["color"] = _color(el.get("color"), "accent")
         if t == "bar":
             n["source"] = _choice(el.get("source"), SOURCES, "wpm")
-            n["max"] = _int(el.get("max"), 1, 1000, 150)
+            n["max"] = _int(el.get("max"), 1, 100000, 150)
             n["outline"] = bool(el.get("outline", True))
             n["direction"] = _choice(el.get("direction"), ("right", "up"), "right")
         elif t == "graph":
             n["source"] = _choice(el.get("source"), SOURCES, "wpm")
-            n["max"] = _int(el.get("max"), 1, 1000, 150)
+            n["max"] = _int(el.get("max"), 1, 100000, 150)
             n["every"] = _int(el.get("every"), 1, 50, 1)
         else:
             n["filled"] = bool(el.get("filled", True))
@@ -335,12 +509,19 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["y"] = _int(el.get("y"), 1 - n["h"], LCD_H - 1, 0)
         n["crop"] = (max(0, n["x"]), max(0, n["y"]), min(LCD_W, n["x"] + n["w"]), min(LCD_H, n["y"] + n["h"]))
         n["frames"] = info["frames"]
+        # slideshow: further images shown in the same box (stretched to its size), switching every slideSecs
+        extra = [a for a in (el.get("slides") if isinstance(el.get("slides"), list) else []) if a in images and a != asset]
+        n["slides"] = [asset] + list(dict.fromkeys(extra))[:7]
+        n["slideSecs"] = _int(el.get("slideSecs"), 1, 3600, 10)
+        n["shuffle"] = bool(el.get("shuffle"))
+        n["slide_frames"] = [images[a]["frames"] for a in n["slides"]]
+        n["anim"] = any(f > 1 for f in n["slide_frames"])
     return n
 
 
-def image_key(el: dict) -> tuple:
-    """Everything that changes the converted pixels of an image element."""
-    return (el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"])
+def image_key(el: dict, asset: str | None = None) -> tuple:
+    """Everything that changes the converted pixels of an image element (`asset` picks a slide)."""
+    return (asset or el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"])
 
 
 def resource_counts(norm: dict) -> dict:
@@ -350,8 +531,8 @@ def resource_counts(norm: dict) -> dict:
         a = 0
         for el in norm["screens"][side]["elements"]:
             if el["type"] == "image":
-                images.add(image_key(el))
-                a += el["frames"] > 1
+                images.update(image_key(el, asset) for asset in el["slides"])
+                a += el["anim"]
             if "font" in el and not el["font"].startswith("px"):
                 fonts.add(el["font"])
         anims_per_side.append(a)
@@ -360,6 +541,31 @@ def resource_counts(norm: dict) -> dict:
 
 # ---------------------------------------------------------------------------------------------------------------------
 # C generation
+
+LINE_PX_C = r"""
+// integer Bresenham with a bounds check (the surface itself doesn't clip)
+__attribute__((unused)) static void line_px(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t h, uint8_t s, uint8_t v) {
+    int16_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    int16_t dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    int16_t err = dx + dy;
+    for (;;) {
+        if ((uint16_t)x0 < LCD_W && (uint16_t)y0 < LCD_H) qp_setpixel(surface, x0, y0, h, s, v);
+        if (x0 == x1 && y0 == y1) break;
+        int16_t e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+""".strip().splitlines()
+
+POLAR_C = r"""
+static int16_t div_round(int32_t n, int32_t d) { return n >= 0 ? (n + d / 2) / d : -((-n + d / 2) / d); }
+__attribute__((unused)) static void polar(int16_t cx, int16_t cy, int16_t len, int16_t deg, int16_t *x, int16_t *y) {
+    deg = ((deg % 360) + 360) % 360;
+    *x  = cx + div_round((int32_t)len * sin1000[deg], 1000);
+    *y  = cy - div_round((int32_t)len * sin1000[(deg + 90) % 360], 1000);
+}
+""".strip().splitlines()
 
 HID_ID = 0x5C  # raw HID command id for companion packets (VIA uses 0x01-0x13, Vial 0xFE)
 
@@ -371,41 +577,86 @@ STATE_C = f"""
 
 typedef struct __attribute__((packed)) {{
     uint32_t keys;
-    uint16_t year;
+    uint16_t year, net_down, net_up;
     uint8_t  mods, caps_word, host_ok, cpu, ram, month, day, wday, hour, min, sec;
+    uint8_t  temp, vol, mic_mute, media, media_pos, enc_seq, enc_dir;
 }} studio_state_t;
+typedef struct __attribute__((packed)) {{
+    uint8_t slot, len;
+    char    text[28];
+}} studio_text_t;
 static studio_state_t st;
-static uint32_t       host_rx, host_sod;  // master: when the last companion packet arrived, its seconds-of-day
+static char           slot_text[{N_SLOTS}][29];  // companion text slots (ASCII), NUL-terminated
+static uint8_t        slot_dirty;                 // master: slots not yet copied to the other half
+static uint32_t       host_rx, host_sod;          // master: when the last companion packet arrived, its seconds-of-day
 static bool           host_seen;
 
-// companion packet: [0x{HID_ID:02X}, 1, flags, year lo, year hi, month, day, wday, hour, min, sec, cpu%, ram%]
+// companion packets (32 bytes), data[0] = 0x{HID_ID:02X}:
+//   type 1: [id, 1, flags, year lo, year hi, month, day, wday, hour, min, sec, cpu%, ram%, temp C, vol%, mic muted,
+//            media (0 none, 1 playing, 2 paused), media pos %, net down KB/s lo, hi, net up KB/s lo, hi]
+//   type 2: [id, 2, slot, len, up to 28 ASCII bytes]
 void raw_hid_receive_kb(uint8_t *data, uint8_t length) {{
-    if (length < 13 || data[0] != 0x{HID_ID:02X} || data[1] != 1) {{
+    if (length < 22 || data[0] != 0x{HID_ID:02X}) {{
         data[0] = id_unhandled;
         return;
     }}
-    st.year  = data[3] | (data[4] << 8);
-    st.month = data[5];
-    st.day   = data[6];
-    st.wday  = data[7];
-    host_sod = data[8] * 3600UL + data[9] * 60UL + data[10];
-    st.cpu   = data[11];
-    st.ram   = data[12];
-    host_rx  = timer_read32();
-    host_seen = true;
-    data[1]  = 0xAC;  // ack: this firmware understands the companion
+    if (data[1] == 1) {{
+        st.year     = data[3] | (data[4] << 8);
+        st.month    = data[5];
+        st.day      = data[6];
+        st.wday     = data[7];
+        host_sod    = data[8] * 3600UL + data[9] * 60UL + data[10];
+        st.cpu      = data[11];
+        st.ram      = data[12];
+        st.temp     = data[13];
+        st.vol      = data[14];
+        st.mic_mute = data[15] != 0;
+        st.media    = data[16];
+        st.media_pos = data[17];
+        st.net_down = data[18] | (data[19] << 8);
+        st.net_up   = data[20] | (data[21] << 8);
+        host_rx     = timer_read32();
+        host_seen   = true;
+    }} else if (data[1] == 2 && data[2] < {N_SLOTS} && data[3] <= 28) {{
+        for (uint8_t i = 0; i < data[3]; i++) {{  // printable ASCII only: a missing glyph would abort the whole string
+            char c = data[4 + i];
+            slot_text[data[2]][i] = (c >= 0x20 && c < 0x7F) ? c : '?';
+        }}
+        slot_text[data[2]][data[3]] = 0;
+        slot_dirty |= 1 << data[2];
+    }} else {{
+        data[0] = id_unhandled;
+        return;
+    }}
+    data[1] = 0xAC;  // ack: this firmware understands the companion
 }}
 
 static void studio_sync_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {{
     if (in_len == sizeof(st)) memcpy(&st, in, sizeof(st));
 }}
 
+static void studio_text_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {{
+    const studio_text_t *t = in;
+    if (in_len == sizeof(*t) && t->slot < {N_SLOTS} && t->len <= 28) {{
+        memcpy(slot_text[t->slot], t->text, t->len);
+        slot_text[t->slot][t->len] = 0;
+    }}
+}}
+
 void keyboard_post_init_user(void) {{
     transaction_register_rpc(STUDIO_SYNC, studio_sync_slave);
+    transaction_register_rpc(STUDIO_TEXT, studio_text_slave);
 }}
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {{
-    if (record->event.pressed) st.keys++;
+    if (record->event.pressed) {{
+        if (IS_ENCODEREVENT(record->event)) {{
+            st.enc_seq++;
+            st.enc_dir = record->event.type == ENCODER_CW_EVENT ? 1 : 2;
+        }} else {{
+            st.keys++;
+        }}
+    }}
     return true;
 }}
 
@@ -429,12 +680,21 @@ void housekeeping_task_user(void) {{
     }}
     static studio_state_t sent;
     static uint32_t       last_try, last_ok;
-    if (timer_elapsed32(last_try) < 30) return;
-    if (memcmp(&sent, &st, sizeof(st)) == 0 && timer_elapsed32(last_ok) < 1000) return;
+    if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms, state first, then pending text slots
     last_try = timer_read32();
-    if (transaction_rpc_send(STUDIO_SYNC, sizeof(st), &st)) {{
-        sent    = st;
-        last_ok = last_try;
+    if (memcmp(&sent, &st, sizeof(st)) != 0 || timer_elapsed32(last_ok) >= 1000) {{
+        if (transaction_rpc_send(STUDIO_SYNC, sizeof(st), &st)) {{
+            sent    = st;
+            last_ok = last_try;
+        }}
+        return;
+    }}
+    for (uint8_t i = 0; i < {N_SLOTS}; i++) {{
+        if (!(slot_dirty & (1 << i))) continue;
+        studio_text_t t = {{.slot = i, .len = strlen(slot_text[i])}};
+        memcpy(t.text, slot_text[i], t.len);
+        if (transaction_rpc_send(STUDIO_TEXT, sizeof(t), &t)) slot_dirty &= ~(1 << i);
+        break;
     }}
 }}
 """.splitlines()
@@ -460,7 +720,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
 
     uses_mode = any(el["type"] == "rgbmode" for s in SIDES for el in norm["screens"][s]["elements"])
     n_images = len(image_syms)
-    n_anim_slots = sum(1 for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "image" and el["frames"] > 1)
+    n_anim_slots = sum(1 for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "image" and el["anim"])
 
     L = [
         "// Auto-generated by Lily58 LCD Studio. Rebuild from the studio -- edits here get overwritten.",
@@ -585,6 +845,12 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         L.append("static const char *const months[] = {" + ", ".join(c_str(m) for m in MONTHS) + "};")
     if "wdays[" in code:
         L.append("static const char *const wdays[] = {" + ", ".join(c_str(d) for d in WDAYS) + "};")
+    if "marquee_window(" in code:
+        L += MARQUEE_C
+    if "line_px(" in code:
+        L += LINE_PX_C
+    if "polar(" in code:
+        L += ["static const int16_t sin1000[360] = {" + ",".join(map(str, SIN_TABLE)) + "};"] + POLAR_C
     if uses_peak:
         L.append("static uint8_t peak_wpm;")
     if uses_state:
@@ -602,6 +868,25 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     if norm["splash"]:
         L.append("    // keep the stock splash (drawn by display_init_kb on the USB half) up for its 7s")
         L.append("    if (!ready && is_keyboard_master() && timer_read32() < 7000) return false;")
+    if norm["sleepMins"]:
+        L += [
+            "    // screen sleep: panel off + backlight off after a while without key activity on either half",
+            "    static bool    asleep;",
+            "    static uint8_t saved_bl;",
+            f"    bool           want_sleep = ready && last_input_activity_elapsed() > {norm['sleepMins'] * 60000}UL;",
+            "    if (want_sleep != asleep) {",
+            "        asleep = want_sleep;",
+            "        if (asleep) {",
+            "            saved_bl = get_backlight_level();",
+            "            backlight_level_noeeprom(0);",
+            "            qp_power(lcd, false);",
+            "        } else {",
+            "            qp_power(lcd, true);",
+            "            backlight_level_noeeprom(saved_bl);",
+            "        }",
+            "    }",
+            "    if (asleep) return false;",
+        ]
     L += [
         "    uint8_t layer = get_highest_layer(layer_state);",
         "    if (layer >= 16) layer = 15;",
@@ -649,7 +934,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define QUANTUM_PAINTER_CONCURRENT_ANIMATIONS {max(4, res['anims'])}",
     ]
     if uses_state:
-        cfg.append("#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC")
+        cfg.append("#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT")
     return "\n".join(L), "\n".join(cfg) + "\n"
 
 
@@ -660,16 +945,144 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
         ax, y, al, font = el["x"], el["y"], ALIGN[el["align"]], F(el["font"])
         fg = qmk_hsv(el["color"])
 
+    def marquee_text(src_expr):  # shared by text and ptext
+        if el["marquee"]:
+            return [
+                "{",
+                "    static span_t sp;",
+                "    static char   last[48];",
+                "    char          b[48];",
+                f"    marquee_window(b, sizeof(b), {src_expr}, {el['width']}, {font}, timer_read32() / {1000 // el['speed']}UL);",
+                "    if (force) sp.w = 0;",
+                "    if (force || strcmp(b, last)) {",
+                "        snprintf(last, sizeof(last), \"%s\", b);",
+                f"        text_at(&sp, {ax}, {y}, 0, {font}, b, {fg}, {bg});",
+                "    }",
+                "}",
+            ]
+        return None
+
     if t == "text":
-        B.append(f"if (force) text_at(NULL, {ax}, {y}, {al}, {font}, {c_str(el['text'])}, {fg}, {bg});")
+        B += marquee_text(c_str(el["text"])) if el["marquee"] else [
+            f"if (force) text_at(NULL, {ax}, {y}, {al}, {font}, {c_str(el['text'])}, {fg}, {bg});"]
+    elif t == "ptext":
+        src = f"(st.host_ok && slot_text[{el['slot']}][0] ? slot_text[{el['slot']}] : {c_str(el['placeholder'])})"
+        B += marquee_text(src) if el["marquee"] else [
+            "{",
+            "    static span_t sp;",
+            "    static char   last[48];",
+            "    char          b[48];",
+            f"    snprintf(b, sizeof(b), \"%s\", {src});",
+            "    if (force) sp.w = 0;",
+            "    if (force || strcmp(b, last)) {",
+            "        snprintf(last, sizeof(last), \"%s\", b);",
+            f"        text_at(&sp, {ax}, {y}, {al}, {font}, b, {fg}, {bg});",
+            "    }",
+            "}",
+        ]
+    elif t == "encoder":
+        off = qmk_hsv(el["idleColor"])
+        B += [
+            "{",
+            "    static span_t   sp;",
+            "    static uint8_t  last_seq, shown = 255;",
+            "    static uint32_t t;",
+            "    static bool     init, seen;",
+            "    if (!init) {",
+            "        init     = true;",
+            "        last_seq = st.enc_seq;",
+            "    }",
+            "    if (st.enc_seq != last_seq) {",
+            "        last_seq = st.enc_seq;",
+            "        t        = timer_read32();",
+            "        seen     = true;",
+            "    }",
+            f"    uint8_t want = (seen && timer_elapsed32(t) < {el['hold']}UL) ? st.enc_dir : 0;",
+            "    if (force) {",
+            "        sp.w  = 0;",
+            "        shown = 255;",
+            "    }",
+            "    if (want != shown) {",
+            "        shown = want;",
+            f"        const char *label = want == 1 ? {c_str(el['cw'])} : want == 2 ? {c_str(el['ccw'])} : {c_str(el['idle'])};",
+            f"        if (want) text_at(&sp, {ax}, {y}, {al}, {font}, label, {fg}, {bg});",
+            f"        else text_at(&sp, {ax}, {y}, {al}, {font}, label, {off}, {bg});",
+            "    }",
+            "}",
+        ]
+    elif t == "ring":
+        expr, mx = SOURCES[el["source"]]
+        mx = mx or str(el["max"])
+        col, track = qmk_hsv(el["color"]), qmk_hsv(el["track"])
+        px = ",".join(f"{{{x},{y}}}" for x, y in el["pixels"])
+        n = len(el["pixels"])
+        B += [
+            "{",
+            f"    static const uint8_t px[{n}][2] = {{{px}}};  // ring pixels ordered by angle",
+            "    static uint16_t drawn;",
+            f"    int32_t v = (int32_t){expr};",
+            f"    if (v > ({mx})) v = ({mx});",
+            "    if (v < 0) v = 0;",
+            f"    uint16_t want = (uint32_t){n} * (uint32_t)v / (uint32_t)({mx});",
+            "    if (force) {",
+            f"        for (uint16_t i = 0; i < {n}; i++) qp_setpixel(surface, px[i][0], px[i][1], {track});",
+            "        drawn = 0;",
+            "    }",
+            f"    while (drawn < want) {{ qp_setpixel(surface, px[drawn][0], px[drawn][1], {col}); drawn++; }}",
+            f"    while (drawn > want) {{ drawn--; qp_setpixel(surface, px[drawn][0], px[drawn][1], {track}); }}",
+            "}",
+        ]
+    elif t == "aclock":
+        g = el["geo"]
+        face = ",".join(f"{{{x},{y}}}" for x, y in g["face"])
+        ticks = ",".join("{" + ",".join(map(str, tk)) + "}" for tk in g["ticks"])
+        col, sec, tick = qmk_hsv(el["color"]), qmk_hsv(el["secColor"]), qmk_hsv(el["tickColor"])
+        B += [
+            "{",
+            f"    static const uint8_t face[{len(g['face'])}][2] = {{{face}}};",
+            f"    static const uint8_t ticks[12][4] = {{{ticks}}};",
+            "    static int16_t hand[3][2];  // where each hand was drawn last time",
+            "    static bool    drawn;",
+            "    static uint8_t last_h = 255, last_m, last_s;",
+            f"    uint8_t h = st.host_ok ? st.hour : 255, m = st.min, s = {'st.sec' if el['seconds'] else '0'};",
+            "    if (force) {",
+            f"        fill({el['x']}, {el['y']}, {el['d']}, {el['d']}, {bg});",
+            f"        for (uint16_t i = 0; i < {len(g['face'])}; i++) qp_setpixel(surface, face[i][0], face[i][1], {tick});",
+            "        drawn  = false;",
+            "        last_h = 254;",
+            "    }",
+            "    if (h != last_h || m != last_m || s != last_s) {",
+            "        last_h = h; last_m = m; last_s = s;",
+            "        if (drawn) for (uint8_t i = 0; i < 3; i++) line_px(" + f"{g['cx']}, {g['cy']}, hand[i][0], hand[i][1], {bg});",
+            f"        for (uint8_t i = 0; i < 12; i++) line_px(ticks[i][0], ticks[i][1], ticks[i][2], ticks[i][3], {tick});",
+            "        drawn = st.host_ok;",
+            "        if (drawn) {",
+            "            int16_t ah = (h % 12) * 30 + m / 2, am = m * 6 + s / 10, as = s * 6;",
+            f"            polar({g['cx']}, {g['cy']}, {g['hour']}, ah, &hand[0][0], &hand[0][1]);",
+            f"            polar({g['cx']}, {g['cy']}, {g['min']}, am, &hand[1][0], &hand[1][1]);",
+            f"            polar({g['cx']}, {g['cy']}, {g['sec']}, as, &hand[2][0], &hand[2][1]);",
+            f"            line_px({g['cx']}, {g['cy']}, hand[0][0], hand[0][1], {col});",
+            f"            line_px({g['cx']}, {g['cy']}, hand[1][0], hand[1][1], {col});",
+            *([f"            line_px({g['cx']}, {g['cy']}, hand[2][0], hand[2][1], {sec});"] if el["seconds"] else
+              [f"            hand[2][0] = {g['cx']}; hand[2][1] = {g['cy']};"]),
+            "        }",
+            "    }",
+            "}",
+        ]
     elif t == "clock":
         fmt, args, placeholder = clock_parts(el["format"], fonts[el["font"]]["data"])
+        uptime = el["clockSrc"] == "uptime"
+        if uptime:
+            args = [a.replace("st.", "u.") for a in args]
         B += [
             "{",
             "    static span_t sp;",
             "    static char   last[96];",
             "    char          b[96];",
-            "    if (st.host_ok) {",
+            *(["    studio_state_t u = st;",
+               "    uint32_t       up = timer_read32() / 1000;",
+               "    u.hour = up / 3600 % 100; u.min = up / 60 % 60; u.sec = up % 60; u.day = up / 86400 % 100;"] if uptime else []),
+            "    if (" + ("true" if uptime else "st.host_ok") + ") {",
             f"        snprintf(b, sizeof(b), {c_str(fmt)}{''.join(', ' + a for a in args)});",
             "    } else {",
             f"        snprintf(b, sizeof(b), \"%s\", {c_str(placeholder)});  // PC companion not connected",
@@ -883,14 +1296,34 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
         else:
             B.append(f"if (force) qp_rect(surface, {x}, {y}, {x + w - 1}, {y + h - 1}, {col}, false);")
     elif t == "image":
-        info = image_syms[image_key(el)]
-        k = info["index"]
         cx, cy = el["crop"][0], el["crop"][1]  # the asset holds only the visible part
-        B += ["if (force) {", f"    if (!images[{k}]) images[{k}] = qp_load_image_mem({info['symbol']});", f"    if (images[{k}]) {{"]
-        if el["frames"] > 1:
-            B.append(f"        anims[{anim_slot}] = qp_animate(surface, {cx}, {cy}, images[{k}]);")
-            anim_slot += 1
-        else:
-            B.append(f"        qp_drawimage(surface, {cx}, {cy}, images[{k}]);")
-        B += ["    }", "}"]
+        infos = [image_syms[image_key(el, a)] for a in el["slides"]]
+        frames = el["slide_frames"]
+        if len(infos) == 1:
+            k = infos[0]["index"]
+            B += ["if (force) {", f"    if (!images[{k}]) images[{k}] = qp_load_image_mem({infos[0]['symbol']});", f"    if (images[{k}]) {{"]
+            if frames[0] > 1:
+                B.append(f"        anims[{anim_slot}] = qp_animate(surface, {cx}, {cy}, images[{k}]);")
+                anim_slot += 1
+            else:
+                B.append(f"        qp_drawimage(surface, {cx}, {cy}, images[{k}]);")
+            B += ["    }", "}"]
+        else:  # slideshow: every slideSecs show the next (or a pseudo-random) slide in the same box
+            n = len(infos)
+            period = f"(timer_read32() / {el['slideSecs'] * 1000}UL)"
+            pick = f"((uint32_t)({period} * 2654435761UL) >> 12) % {n}" if el["shuffle"] else f"{period} % {n}"
+            slot = anim_slot
+            if el["anim"]:
+                anim_slot += 1
+            B += ["{", "    static uint8_t cur = 255;", f"    uint8_t want = {pick};", "    if (force) cur = 255;", "    if (want != cur) {", "        cur = want;"]
+            if el["anim"]:
+                B += [f"        if (anims[{slot}] != INVALID_DEFERRED_TOKEN) qp_stop_animation(anims[{slot}]);", f"        anims[{slot}] = INVALID_DEFERRED_TOKEN;"]
+            B.append("        switch (want) {")
+            for i, info in enumerate(infos):
+                k = info["index"]
+                B += [f"            case {i}:", f"                if (!images[{k}]) images[{k}] = qp_load_image_mem({info['symbol']});", f"                if (images[{k}]) {{"]
+                B.append(f"                    anims[{slot}] = qp_animate(surface, {cx}, {cy}, images[{k}]);" if frames[i] > 1
+                         else f"                    qp_drawimage(surface, {cx}, {cy}, images[{k}]);")
+                B += ["                }", "                break;"]
+            B += ["            default: break;", "        }", "    }", "}"]
     return B, anim_slot

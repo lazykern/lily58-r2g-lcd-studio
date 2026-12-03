@@ -9,30 +9,229 @@
         "left": {
           "bg": "#000000",
           "elements": [
-            {"id": "s1", "type": "text", "name": "LAYER title", "text": "LAYER", "font": "px24", "align": "center", "x": 67, "y": 10, "color": "#ffffff"},
-            {"id": "s2", "type": "layer", "font": "px24", "x": 0, "y": 45, "count": 4, "cellW": 32, "step": 33, "style": "glyph", "color": "accent", "textColor": "#ffffff", "activeTextColor": "#ffffff"},
-            {"id": "s3", "type": "value", "name": "WPM", "source": "wpm", "template": "WPM:{}", "font": "px24", "align": "center", "x": 67, "y": 80, "color": "#ffffff"},
-            {"id": "s4", "type": "graph", "name": "WPM graph", "source": "wpm", "max": 255, "x": 0, "y": 109, "w": 135, "h": 71, "color": "accent", "every": 1},
-            {"id": "s5", "type": "text", "name": "OS title", "text": "OS", "font": "px24", "align": "center", "x": 67, "y": 190, "color": "#ffffff"},
-            {"id": "s6", "type": "lock", "lock": "caps", "label": "CAP", "font": "px18", "align": "center", "x": 19, "y": 193, "color": "accent", "offColor": "#505050"},
-            {"id": "s7", "type": "lock", "lock": "num", "label": "NUM", "font": "px18", "align": "center", "x": 116, "y": 193, "color": "accent", "offColor": "#505050"},
-            {"id": "s8", "type": "os", "font": "px18", "align": "center", "x": 67, "y": 220, "color": "accent"}
+            {
+              "id": "s1",
+              "type": "text",
+              "name": "LAYER title",
+              "text": "LAYER",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 10,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s2",
+              "type": "layer",
+              "font": "px24",
+              "x": 0,
+              "y": 45,
+              "count": 4,
+              "cellW": 32,
+              "step": 33,
+              "style": "glyph",
+              "color": "accent",
+              "textColor": "#ffffff",
+              "activeTextColor": "#ffffff"
+            },
+            {
+              "id": "s3",
+              "type": "value",
+              "name": "WPM",
+              "source": "wpm",
+              "template": "WPM:{}",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 80,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s4",
+              "type": "graph",
+              "name": "WPM graph",
+              "source": "wpm",
+              "max": 255,
+              "x": 0,
+              "y": 109,
+              "w": 135,
+              "h": 71,
+              "color": "accent",
+              "every": 1
+            },
+            {
+              "id": "s5",
+              "type": "text",
+              "name": "OS title",
+              "text": "OS",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 190,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s6",
+              "type": "lock",
+              "lock": "caps",
+              "label": "CAP",
+              "font": "px18",
+              "align": "center",
+              "x": 19,
+              "y": 193,
+              "color": "accent",
+              "offColor": "#505050"
+            },
+            {
+              "id": "s7",
+              "type": "lock",
+              "lock": "num",
+              "label": "NUM",
+              "font": "px18",
+              "align": "center",
+              "x": 116,
+              "y": 193,
+              "color": "accent",
+              "offColor": "#505050"
+            },
+            {
+              "id": "s8",
+              "type": "os",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 220,
+              "color": "accent"
+            }
           ]
         },
         "right": {
           "bg": "#000000",
           "elements": [
-            {"id": "s9", "type": "text", "name": "RGB title", "text": "RGB", "font": "px24", "align": "center", "x": 67, "y": 10, "color": "#ffffff"},
-            {"id": "s10", "type": "rgbmode", "font": "px18", "align": "center", "x": 67, "y": 40, "lines": 3, "gap": 20, "color": "accent"},
-            {"id": "s11", "type": "text", "text": "Hue:", "font": "px18", "align": "left", "x": 0, "y": 110, "color": "#ffffff"},
-            {"id": "s12", "type": "value", "name": "Hue", "source": "hue", "template": "{}", "font": "px18", "align": "right", "x": 135, "y": 110, "color": "accent"},
-            {"id": "s13", "type": "text", "text": "Sat:", "font": "px18", "align": "left", "x": 0, "y": 130, "color": "#ffffff"},
-            {"id": "s14", "type": "bar", "name": "Sat bar", "source": "sat", "x": 45, "y": 130, "w": 90, "h": 19, "color": "accent", "outline": true, "direction": "right"},
-            {"id": "s15", "type": "text", "text": "Val:", "font": "px18", "align": "left", "x": 0, "y": 150, "color": "#ffffff"},
-            {"id": "s16", "type": "bar", "name": "Val bar", "source": "val", "x": 45, "y": 150, "w": 90, "h": 19, "color": "accent", "outline": true, "direction": "right"},
-            {"id": "s17", "type": "text", "name": "LCD title", "text": "LCD", "font": "px24", "align": "center", "x": 67, "y": 190, "color": "#ffffff"},
-            {"id": "s18", "type": "text", "text": "Bri:", "font": "px18", "align": "left", "x": 0, "y": 220, "color": "#ffffff"},
-            {"id": "s19", "type": "bar", "name": "Brightness bar", "source": "backlight", "x": 45, "y": 220, "w": 90, "h": 19, "color": "accent", "outline": true, "direction": "right"}
+            {
+              "id": "s9",
+              "type": "text",
+              "name": "RGB title",
+              "text": "RGB",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 10,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s10",
+              "type": "rgbmode",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 40,
+              "lines": 3,
+              "gap": 20,
+              "color": "accent"
+            },
+            {
+              "id": "s11",
+              "type": "text",
+              "text": "Hue:",
+              "font": "px18",
+              "align": "left",
+              "x": 0,
+              "y": 110,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s12",
+              "type": "value",
+              "name": "Hue",
+              "source": "hue",
+              "template": "{}",
+              "font": "px18",
+              "align": "right",
+              "x": 135,
+              "y": 110,
+              "color": "accent"
+            },
+            {
+              "id": "s13",
+              "type": "text",
+              "text": "Sat:",
+              "font": "px18",
+              "align": "left",
+              "x": 0,
+              "y": 130,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s14",
+              "type": "bar",
+              "name": "Sat bar",
+              "source": "sat",
+              "x": 45,
+              "y": 130,
+              "w": 90,
+              "h": 19,
+              "color": "accent",
+              "outline": true,
+              "direction": "right"
+            },
+            {
+              "id": "s15",
+              "type": "text",
+              "text": "Val:",
+              "font": "px18",
+              "align": "left",
+              "x": 0,
+              "y": 150,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s16",
+              "type": "bar",
+              "name": "Val bar",
+              "source": "val",
+              "x": 45,
+              "y": 150,
+              "w": 90,
+              "h": 19,
+              "color": "accent",
+              "outline": true,
+              "direction": "right"
+            },
+            {
+              "id": "s17",
+              "type": "text",
+              "name": "LCD title",
+              "text": "LCD",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 190,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s18",
+              "type": "text",
+              "text": "Bri:",
+              "font": "px18",
+              "align": "left",
+              "x": 0,
+              "y": 220,
+              "color": "#ffffff"
+            },
+            {
+              "id": "s19",
+              "type": "bar",
+              "name": "Brightness bar",
+              "source": "backlight",
+              "x": 45,
+              "y": 220,
+              "w": 90,
+              "h": 19,
+              "color": "accent",
+              "outline": true,
+              "direction": "right"
+            }
           ]
         }
       }
@@ -48,23 +247,155 @@
         "left": {
           "bg": "#0b0f1a",
           "elements": [
-            {"id": "d1", "type": "layername", "names": ["BASE", "LOWER", "RAISE", "ADJUST"], "font": "px24", "align": "center", "x": 67, "y": 12, "color": "accent"},
-            {"id": "d2", "type": "layer", "font": "px18", "x": 4, "y": 42, "count": 4, "cellW": 30, "step": 33, "style": "underline", "color": "accent", "textColor": "#6b7280", "activeTextColor": "#ffffff"},
-            {"id": "d3", "type": "rect", "name": "divider", "x": 10, "y": 70, "w": 115, "h": 1, "color": "#1f2937", "filled": true},
-            {"id": "d4", "type": "text", "name": "stage hint", "text": "drop a GIF here", "font": "px18", "align": "center", "x": 67, "y": 130, "color": "#374151"},
-            {"id": "d5", "type": "lock", "lock": "caps", "label": "CAPS", "font": "px18", "align": "center", "x": 34, "y": 214, "color": "accent", "offColor": "#374151"},
-            {"id": "d6", "type": "lock", "lock": "num", "label": "NUM", "font": "px18", "align": "center", "x": 101, "y": 214, "color": "accent", "offColor": "#374151"}
+            {
+              "id": "d1",
+              "type": "layername",
+              "names": [
+                "BASE",
+                "LOWER",
+                "RAISE",
+                "ADJUST"
+              ],
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 12,
+              "color": "accent"
+            },
+            {
+              "id": "d2",
+              "type": "layer",
+              "font": "px18",
+              "x": 4,
+              "y": 42,
+              "count": 4,
+              "cellW": 30,
+              "step": 33,
+              "style": "underline",
+              "color": "accent",
+              "textColor": "#6b7280",
+              "activeTextColor": "#ffffff"
+            },
+            {
+              "id": "d3",
+              "type": "rect",
+              "name": "divider",
+              "x": 10,
+              "y": 70,
+              "w": 115,
+              "h": 1,
+              "color": "#1f2937",
+              "filled": true
+            },
+            {
+              "id": "d4",
+              "type": "text",
+              "name": "stage hint",
+              "text": "drop a GIF here",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 130,
+              "color": "#374151"
+            },
+            {
+              "id": "d5",
+              "type": "lock",
+              "lock": "caps",
+              "label": "CAPS",
+              "font": "px18",
+              "align": "center",
+              "x": 34,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "d6",
+              "type": "lock",
+              "lock": "num",
+              "label": "NUM",
+              "font": "px18",
+              "align": "center",
+              "x": 101,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            }
           ]
         },
         "right": {
           "bg": "#0b0f1a",
           "elements": [
-            {"id": "d7", "type": "value", "name": "WPM", "source": "wpm", "template": "{}", "font": "px24", "align": "center", "x": 67, "y": 20, "color": "#ffffff"},
-            {"id": "d8", "type": "text", "text": "WPM", "font": "px18", "align": "center", "x": 67, "y": 46, "color": "#6b7280"},
-            {"id": "d9", "type": "bar", "name": "WPM bar", "source": "wpm", "max": 120, "x": 10, "y": 70, "w": 115, "h": 8, "color": "accent", "outline": false, "direction": "right"},
-            {"id": "d10", "type": "graph", "name": "WPM history", "source": "wpm", "max": 120, "x": 10, "y": 90, "w": 115, "h": 60, "color": "accent", "every": 3},
-            {"id": "d11", "type": "rgbmode", "font": "px18", "align": "center", "x": 67, "y": 168, "lines": 2, "gap": 19, "color": "accent"},
-            {"id": "d12", "type": "os", "font": "px18", "align": "center", "x": 67, "y": 218, "color": "#6b7280"}
+            {
+              "id": "d7",
+              "type": "value",
+              "name": "WPM",
+              "source": "wpm",
+              "template": "{}",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 20,
+              "color": "#ffffff"
+            },
+            {
+              "id": "d8",
+              "type": "text",
+              "text": "WPM",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 46,
+              "color": "#6b7280"
+            },
+            {
+              "id": "d9",
+              "type": "bar",
+              "name": "WPM bar",
+              "source": "wpm",
+              "max": 120,
+              "x": 10,
+              "y": 70,
+              "w": 115,
+              "h": 8,
+              "color": "accent",
+              "outline": false,
+              "direction": "right"
+            },
+            {
+              "id": "d10",
+              "type": "graph",
+              "name": "WPM history",
+              "source": "wpm",
+              "max": 120,
+              "x": 10,
+              "y": 90,
+              "w": 115,
+              "h": 60,
+              "color": "accent",
+              "every": 3
+            },
+            {
+              "id": "d11",
+              "type": "rgbmode",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 168,
+              "lines": 2,
+              "gap": 19,
+              "color": "accent"
+            },
+            {
+              "id": "d12",
+              "type": "os",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 218,
+              "color": "#6b7280"
+            }
           ]
         }
       }
@@ -80,31 +411,255 @@
         "left": {
           "bg": "#05070d",
           "elements": [
-            {"id": "c1", "type": "clock", "format": "HH:mm", "font": "px24", "align": "center", "x": 67, "y": 14, "color": "#ffffff"},
-            {"id": "c2", "type": "clock", "format": "ddd D MMM", "font": "px18", "align": "center", "x": 67, "y": 42, "color": "accent"},
-            {"id": "c3", "type": "rect", "name": "divider", "x": 12, "y": 68, "w": 111, "h": 1, "color": "#1f2937", "filled": true},
-            {"id": "c4", "type": "layer", "mode": "current", "name": "Layer badge", "font": "px24", "x": 47, "y": 84, "cellW": 40, "step": 41, "count": 4, "style": "box", "color": "accent", "textColor": "#ffffff", "activeTextColor": "#000000", "labels": []},
-            {"id": "c5", "type": "text", "name": "nap", "text": "zzz", "font": "px24", "align": "center", "x": 67, "y": 130, "color": "#374151", "when": {"activity": "idle", "activitySecs": 30}},
-            {"id": "c6", "type": "value", "name": "WPM while typing", "source": "wpm", "template": "{} wpm", "font": "px18", "align": "center", "x": 67, "y": 134, "color": "#ffffff", "when": {"activity": "active", "activitySecs": 30}},
-            {"id": "c7", "type": "lock", "lock": "capsword", "label": "CAPS WORD", "font": "px18", "align": "center", "x": 67, "y": 170, "color": "accent", "offColor": "#05070d"},
-            {"id": "c8", "type": "lock", "lock": "shift", "label": "SFT", "font": "px18", "align": "center", "x": 17, "y": 214, "color": "accent", "offColor": "#374151"},
-            {"id": "c9", "type": "lock", "lock": "ctrl", "label": "CTL", "font": "px18", "align": "center", "x": 50, "y": 214, "color": "accent", "offColor": "#374151"},
-            {"id": "c10", "type": "lock", "lock": "alt", "label": "ALT", "font": "px18", "align": "center", "x": 84, "y": 214, "color": "accent", "offColor": "#374151"},
-            {"id": "c11", "type": "lock", "lock": "gui", "label": "GUI", "font": "px18", "align": "center", "x": 117, "y": 214, "color": "accent", "offColor": "#374151"}
+            {
+              "id": "c1",
+              "type": "clock",
+              "format": "HH:mm",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 14,
+              "color": "#ffffff"
+            },
+            {
+              "id": "c2",
+              "type": "clock",
+              "format": "ddd D MMM",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 42,
+              "color": "accent"
+            },
+            {
+              "id": "c3",
+              "type": "rect",
+              "name": "divider",
+              "x": 12,
+              "y": 68,
+              "w": 111,
+              "h": 1,
+              "color": "#1f2937",
+              "filled": true
+            },
+            {
+              "id": "c4",
+              "type": "layer",
+              "mode": "current",
+              "name": "Layer badge",
+              "font": "px24",
+              "x": 47,
+              "y": 84,
+              "cellW": 40,
+              "step": 41,
+              "count": 4,
+              "style": "box",
+              "color": "accent",
+              "textColor": "#ffffff",
+              "activeTextColor": "#000000",
+              "labels": []
+            },
+            {
+              "id": "c5",
+              "type": "text",
+              "name": "nap",
+              "text": "zzz",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 130,
+              "color": "#374151",
+              "when": {
+                "activity": "idle",
+                "activitySecs": 30
+              }
+            },
+            {
+              "id": "c6",
+              "type": "value",
+              "name": "WPM while typing",
+              "source": "wpm",
+              "template": "{} wpm",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 134,
+              "color": "#ffffff",
+              "when": {
+                "activity": "active",
+                "activitySecs": 30
+              }
+            },
+            {
+              "id": "c7",
+              "type": "lock",
+              "lock": "capsword",
+              "label": "CAPS WORD",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 170,
+              "color": "accent",
+              "offColor": "#05070d"
+            },
+            {
+              "id": "c8",
+              "type": "lock",
+              "lock": "shift",
+              "label": "SFT",
+              "font": "px18",
+              "align": "center",
+              "x": 17,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "c9",
+              "type": "lock",
+              "lock": "ctrl",
+              "label": "CTL",
+              "font": "px18",
+              "align": "center",
+              "x": 50,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "c10",
+              "type": "lock",
+              "lock": "alt",
+              "label": "ALT",
+              "font": "px18",
+              "align": "center",
+              "x": 84,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "c11",
+              "type": "lock",
+              "lock": "gui",
+              "label": "GUI",
+              "font": "px18",
+              "align": "center",
+              "x": 117,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            }
           ]
         },
         "right": {
           "bg": "#05070d",
           "elements": [
-            {"id": "c12", "type": "text", "text": "CPU", "font": "px18", "align": "left", "x": 6, "y": 14, "color": "#6b7280"},
-            {"id": "c13", "type": "value", "source": "cpu", "template": "{}%", "font": "px18", "align": "right", "x": 129, "y": 14, "color": "#ffffff"},
-            {"id": "c14", "type": "graph", "name": "CPU history", "source": "cpu", "x": 6, "y": 36, "w": 123, "h": 44, "color": "accent", "every": 10},
-            {"id": "c15", "type": "text", "text": "RAM", "font": "px18", "align": "left", "x": 6, "y": 96, "color": "#6b7280"},
-            {"id": "c16", "type": "value", "source": "ram", "template": "{}%", "font": "px18", "align": "right", "x": 129, "y": 96, "color": "#ffffff"},
-            {"id": "c17", "type": "bar", "name": "RAM bar", "source": "ram", "x": 6, "y": 118, "w": 123, "h": 10, "color": "accent", "outline": false, "direction": "right"},
-            {"id": "c18", "type": "text", "name": "companion hint", "text": "run companion", "font": "px18", "align": "center", "x": 67, "y": 150, "color": "#f87171", "when": {"host": "off"}},
-            {"id": "c19", "type": "value", "name": "keys", "source": "keys", "template": "{} keys", "font": "px18", "align": "center", "x": 67, "y": 186, "color": "#6b7280"},
-            {"id": "c20", "type": "value", "name": "peak", "source": "peakwpm", "template": "peak {} wpm", "font": "px18", "align": "center", "x": 67, "y": 212, "color": "#6b7280"}
+            {
+              "id": "c12",
+              "type": "text",
+              "text": "CPU",
+              "font": "px18",
+              "align": "left",
+              "x": 6,
+              "y": 14,
+              "color": "#6b7280"
+            },
+            {
+              "id": "c13",
+              "type": "value",
+              "source": "cpu",
+              "template": "{}%",
+              "font": "px18",
+              "align": "right",
+              "x": 129,
+              "y": 14,
+              "color": "#ffffff"
+            },
+            {
+              "id": "c14",
+              "type": "graph",
+              "name": "CPU history",
+              "source": "cpu",
+              "x": 6,
+              "y": 36,
+              "w": 123,
+              "h": 44,
+              "color": "accent",
+              "every": 10
+            },
+            {
+              "id": "c15",
+              "type": "text",
+              "text": "RAM",
+              "font": "px18",
+              "align": "left",
+              "x": 6,
+              "y": 96,
+              "color": "#6b7280"
+            },
+            {
+              "id": "c16",
+              "type": "value",
+              "source": "ram",
+              "template": "{}%",
+              "font": "px18",
+              "align": "right",
+              "x": 129,
+              "y": 96,
+              "color": "#ffffff"
+            },
+            {
+              "id": "c17",
+              "type": "bar",
+              "name": "RAM bar",
+              "source": "ram",
+              "x": 6,
+              "y": 118,
+              "w": 123,
+              "h": 10,
+              "color": "accent",
+              "outline": false,
+              "direction": "right"
+            },
+            {
+              "id": "c18",
+              "type": "text",
+              "name": "companion hint",
+              "text": "run companion",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 150,
+              "color": "#f87171",
+              "when": {
+                "host": "off"
+              }
+            },
+            {
+              "id": "c19",
+              "type": "value",
+              "name": "keys",
+              "source": "keys",
+              "template": "{} keys",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 186,
+              "color": "#6b7280"
+            },
+            {
+              "id": "c20",
+              "type": "value",
+              "name": "peak",
+              "source": "peakwpm",
+              "template": "peak {} wpm",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 212,
+              "color": "#6b7280"
+            }
           ]
         }
       }
@@ -113,6 +668,225 @@
   "blank": {
     "name": "Blank",
     "description": "Empty black screens",
-    "layout": {"format": "pal256", "splash": true, "screens": {"left": {"bg": "#000000", "elements": []}, "right": {"bg": "#000000", "elements": []}}}
+    "layout": {
+      "format": "pal256",
+      "splash": true,
+      "screens": {
+        "left": {
+          "bg": "#000000",
+          "elements": []
+        },
+        "right": {
+          "bg": "#000000",
+          "elements": []
+        }
+      }
+    }
+  },
+  "watch": {
+    "name": "Watch face",
+    "description": "Analog clock, date, CPU/RAM rings, now playing with scrolling title, volume ring, mic-mute and knob feedback (needs the companion)",
+    "layout": {
+      "format": "pal256",
+      "splash": true,
+      "sleep": {
+        "mins": 10
+      },
+      "screens": {
+        "left": {
+          "bg": "#05070d",
+          "elements": [
+            {
+              "id": "w1",
+              "type": "aclock",
+              "x": 17,
+              "y": 12,
+              "w": 101,
+              "h": 101,
+              "color": "#ffffff",
+              "secColor": "#ff4040",
+              "tickColor": "#6b7280",
+              "seconds": true
+            },
+            {
+              "id": "w2",
+              "type": "clock",
+              "format": "ddd D MMM",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 124,
+              "color": "accent"
+            },
+            {
+              "id": "w3",
+              "type": "ring",
+              "name": "CPU ring",
+              "source": "cpu",
+              "x": 8,
+              "y": 160,
+              "w": 56,
+              "h": 56,
+              "thickness": 6,
+              "shape": "gauge",
+              "color": "accent",
+              "track": "#1b2230"
+            },
+            {
+              "id": "w4",
+              "type": "value",
+              "source": "cpu",
+              "template": "{}",
+              "font": "px18",
+              "align": "center",
+              "x": 36,
+              "y": 178,
+              "color": "#ffffff"
+            },
+            {
+              "id": "w5",
+              "type": "ring",
+              "name": "RAM ring",
+              "source": "ram",
+              "x": 71,
+              "y": 160,
+              "w": 56,
+              "h": 56,
+              "thickness": 6,
+              "shape": "gauge",
+              "color": "#a78bfa",
+              "track": "#1b2230"
+            },
+            {
+              "id": "w6",
+              "type": "value",
+              "source": "ram",
+              "template": "{}",
+              "font": "px18",
+              "align": "center",
+              "x": 99,
+              "y": 178,
+              "color": "#ffffff"
+            },
+            {
+              "id": "w7",
+              "type": "text",
+              "text": "CPU      RAM",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 218,
+              "color": "#6b7280"
+            }
+          ]
+        },
+        "right": {
+          "bg": "#05070d",
+          "elements": [
+            {
+              "id": "w8",
+              "type": "text",
+              "text": "NOW PLAYING",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 8,
+              "color": "#6b7280"
+            },
+            {
+              "id": "w9",
+              "type": "ptext",
+              "slot": 0,
+              "placeholder": "nothing playing",
+              "font": "px18",
+              "marquee": true,
+              "x": 5,
+              "width": 125,
+              "y": 30,
+              "speed": 5,
+              "color": "#ffffff"
+            },
+            {
+              "id": "w10",
+              "type": "bar",
+              "name": "song progress",
+              "source": "mediapos",
+              "x": 5,
+              "y": 56,
+              "w": 125,
+              "h": 6,
+              "color": "accent",
+              "outline": false,
+              "direction": "right"
+            },
+            {
+              "id": "w11",
+              "type": "lock",
+              "lock": "playing",
+              "label": "PLAY",
+              "labelOff": "",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 192,
+              "color": "accent",
+              "offColor": "#05070d"
+            },
+            {
+              "id": "w12",
+              "type": "ring",
+              "name": "volume ring",
+              "source": "vol",
+              "x": 22,
+              "y": 72,
+              "w": 91,
+              "h": 91,
+              "thickness": 9,
+              "shape": "gauge",
+              "color": "accent",
+              "track": "#1b2230"
+            },
+            {
+              "id": "w13",
+              "type": "value",
+              "source": "vol",
+              "template": "{}%",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 106,
+              "color": "#ffffff"
+            },
+            {
+              "id": "w14",
+              "type": "encoder",
+              "cw": "VOL +",
+              "ccw": "VOL -",
+              "idle": "",
+              "hold": 900,
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 170,
+              "color": "accent",
+              "idleColor": "#05070d"
+            },
+            {
+              "id": "w15",
+              "type": "lock",
+              "lock": "micmute",
+              "label": "MIC MUTED",
+              "labelOff": "mic live",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 214,
+              "color": "#f87171",
+              "offColor": "#374151"
+            }
+          ]
+        }
+      }
+    }
   }
 }

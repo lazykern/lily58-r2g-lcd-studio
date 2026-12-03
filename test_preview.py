@@ -46,6 +46,14 @@ texts = ["LAYER", "WPM:72", "Hello ☃ world", "~`!@#$%^&*()", "éè"]
 clocks = ["HH:mm", "HH:mm:ss", "h:mm A", "hh A", "ddd D MMM", "DD/MM/YYYY", "YY-M-D", "[Today:] H.mm ☃ 5%", "[MMM]MMM"]
 
 
+RINGS = [(40, 5, "gauge"), (60, 6, "full"), (31, 15, "half"), (8, 1, "gauge"), (135, 30, "gauge"), (51, 25, "full"), (21, 1, "full")]
+POLAR = [(random.randint(0, 134), random.randint(0, 239), random.randint(0, 67), random.randint(-400, 800)) for _ in range(300)]
+LINES = [(random.randint(0, 134), random.randint(0, 239), random.randint(0, 134), random.randint(0, 239)) for _ in range(120)] + [(5, 5, 5, 5), (0, 0, 134, 0), (3, 9, 3, 2)]
+ACLOCKS = [(0, 0, 15), (10, 20, 51), (32, 100, 71), (0, 0, 135), (60, 150, 51)]
+MARQ = [(t, w, st) for t in ("", "short", "Daft Punk - Harder, Better, Faster, Stronger", "x" * 60, "Meme ?") for w in (30, 70, 135) for st in (0, 1, 7, 19, 44, 120)]
+SLIDES = [(random.randint(0, 2**31), 3) for _ in range(50)]
+
+
 def ref_clock(fmt, t):  # reference for what the generated C prints (printf semantics of codegen.CLOCK_C)
     y, mo, d, wd, hr, mi, se = t
     h12 = hr % 12 or 12
@@ -76,6 +84,12 @@ const out = {
   hsv: input.colors.map(hexToHsv),
   els: input.els.map((e) => clampEl(JSON.parse(JSON.stringify(e)))),
   widths: input.texts.map((t) => { const f = S.fonts.px18; const s = sanitize(f, t); return [s, textWidth(f, s)]; }),
+  rings: input.rings.map(([d, t, shape]) => ringPixels(d, t, ...SHAPES[shape])),
+  polar: input.polar.map(([cx, cy, len, deg]) => polar(cx, cy, len, deg)),
+  lines: input.lines.map(([a, b, c, e]) => linePixels(a, b, c, e)),
+  aclocks: input.aclocks.map(([x, y, d]) => aclockGeometry(x, y, d)),
+  marquee: input.marquee.map(([text, maxw, step]) => marqueeWindow(S.fonts.px18, text, maxw, step)),
+  slides: input.slides.map(([period]) => (Math.imul(period, 2654435761) >>> 0) >>> 12),
   clocks: input.clocks.map((f) => [clockText(f, S.fonts.px18, null), clockText(f, S.fonts.px18, new Date(2026, 0, 5, 9, 7, 3)),
                                    clockText(f, S.fonts.px18, new Date(2026, 11, 27, 23, 59, 59))]),
 };
@@ -84,7 +98,8 @@ console.log(JSON.stringify(out));
 hsv_rows = [list(map(int, ln.split())) for ln in subprocess.run([colortest], capture_output=True, text=True).stdout.splitlines()]
 with tempfile.TemporaryDirectory() as td:
     (Path(td) / "h.js").write_text(harness)
-    (Path(td) / "in.json").write_text(json.dumps({"fonts": font_list, "images": images, "els": els, "colors": colors, "texts": texts, "hsv": [r[:3] for r in hsv_rows], "clocks": clocks}))
+    (Path(td) / "in.json").write_text(json.dumps({"fonts": font_list, "images": images, "els": els, "colors": colors, "texts": texts, "hsv": [r[:3] for r in hsv_rows], "clocks": clocks,
+                                       "rings": RINGS, "polar": POLAR, "lines": LINES, "aclocks": ACLOCKS, "marquee": MARQ, "slides": SLIDES}))
     res = subprocess.run(["node", str(Path(td) / "h.js"), str(Path(td) / "in.json")], capture_output=True, text=True)
     if res.returncode:
         sys.exit(res.stderr)
@@ -102,6 +117,25 @@ for f, (ph, t1, t2) in zip(clocks, out["clocks"]):
     assert ph == codegen.clock_parts(f, f18)[2], (f, ph, codegen.clock_parts(f, f18)[2])
     assert t1 == ref_clock(f, (2026, 1, 5, 0, 9, 7, 3)), (f, t1)      # Mon 5 Jan 2026 09:07:03
     assert t2 == ref_clock(f, (2026, 12, 27, 6, 23, 59, 59)), (f, t2)  # Sun 27 Dec 2026 23:59:59
+
+# geometry (ring/analog clock/marquee/slideshow): JS must equal the python reference exactly
+for (d, t, shape), js in zip(RINGS, out["rings"]):
+    ref = codegen.ring_pixels(d, t, *codegen.SHAPES[shape])
+    assert [tuple(px) for px in js] == ref, (d, t, shape, len(js), len(ref))
+    assert len(set(ref)) == len(ref) and all(0 <= x < d and 0 <= y < d for x, y in ref)
+for args, js in zip(POLAR, out["polar"]):
+    assert tuple(js) == codegen.polar(*args), (args, js, codegen.polar(*args))
+for args, js in zip(LINES, out["lines"]):
+    assert [tuple(px) for px in js] == codegen.line_pixels(*args), args
+for (x, y, d), js in zip(ACLOCKS, out["aclocks"]):
+    ref = codegen.aclock_geometry(x, y, d)
+    assert js["cx"] == ref["cx"] and js["cy"] == ref["cy"] and [tuple(px) for px in js["face"]] == ref["face"], (x, y, d)
+    assert [tuple(t) for t in js["ticks"]] == [tuple(t) for t in ref["ticks"]]
+    assert (js["hour"], js["min"], js["sec"]) == (ref["hour"], ref["min"], ref["sec"])
+for (text, w, st), js in zip(MARQ, out["marquee"]):
+    assert js == codegen.marquee_window(f18, qff.sanitize(f18, text), w, st), (text, w, st, js)
+for (period, _), js in zip(SLIDES, out["slides"]):
+    assert js == ((period * 2654435761) & 0xFFFFFFFF) >> 12, (period, js)
 
 # ...and the generated C itself, compiled natively, prints the same
 csrc = ["#include <stdio.h>", "#include <stdint.h>",
@@ -146,4 +180,5 @@ for raw, js in zip(els, out["els"]):
             assert js.get(k) == py2[k], (raw["type"], k, js.get(k), py2[k], raw)
     checked += 1
 print(f"OK  preview matches firmware: {len(hsv_rows)} colors vs color.c, {len(colors)} hex->hsv, {len(texts)} text widths, {checked} fuzzed elements, "
-      f"{len(clocks)} clock formats (JS + compiled C)")
+      f"{len(clocks)} clock formats (JS + compiled C), {len(RINGS)} rings, {len(ACLOCKS)} analog clocks, {len(MARQ)} marquee windows, "
+      f"{len(POLAR)} polar points, {len(LINES)} lines (JS == python)")

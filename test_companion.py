@@ -1,0 +1,94 @@
+"""Companion checks: parsers on real command output formats, and the packets it builds fed to the *compiled* firmware
+receive code (raw_hid_receive_kb pulled out of codegen.STATE_C), so both ends are proven to agree on every offset.
+
+    python3 test_companion.py        (needs gcc)
+"""
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent / "companion"))
+import lily58_lcd_companion as comp  # noqa: E402
+
+import codegen  # noqa: E402
+
+# ---- parsers ---------------------------------------------------------------------------------------------------------
+assert comp.parse_wpctl("Volume: 0.45") == (45, False)
+assert comp.parse_wpctl("Volume: 1.00 [MUTED]") == (100, True)
+assert comp.parse_wpctl("garbage") is None
+assert comp.parse_meminfo("MemTotal: 1000 kB\nMemAvailable: 250 kB\n") == 75
+NET = """Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 999 1 0 0 0 0 0 0 999 1 0 0 0 0 0 0
+  wlan0: 1000 5 0 0 0 0 0 0 2000 6 0 0 0 0 0 0
+ docker0: 500 5 0 0 0 0 0 0 500 6 0 0 0 0 0 0
+  eth0: 10 5 0 0 0 0 0 0 20 6 0 0 0 0 0 0
+"""
+assert comp.parse_net_dev(NET) == (1010, 2020)
+assert comp.ascii_text("  café\n  ☃ song  by   me  ") == b"caf? ? song by me"
+assert len(comp.ascii_text("x" * 100)) == 28
+slots = comp.load_slots(Path("/nonexistent.toml"))
+assert slots == comp.DEFAULT_SLOTS
+with tempfile.TemporaryDirectory() as td:
+    cfg = Path(td) / "c.toml"
+    cfg.write_text('[[slot]]\nid = 2\ncmd = "~/x"\nevery = 5\n[[slot]]\nid = 9\ncmd = "bad slot"\n[[slot]]\nid = 1\n')
+    got = comp.load_slots(cfg)
+    assert [s["id"] for s in got] == [2] and got[0]["cmd"].endswith("/x") and not got[0]["cmd"].startswith("~"), got
+
+# ---- packets -> compiled firmware receiver ---------------------------------------------------------------------------
+src = "\n".join(codegen.STATE_C)
+src = src[src.index("typedef struct __attribute__((packed)) {"):src.index("static void studio_sync_slave")]
+harness = r"""
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+enum { id_unhandled = 0xFF };
+static uint32_t now_ms;
+static uint32_t timer_read32(void) { return now_ms; }
+""" + src + r"""
+static void hex_in(uint8_t *buf, const char *h) { for (int i = 0; i < 32; i++) { unsigned v; sscanf(h + 2 * i, "%2x", &v); buf[i] = v; } }
+int main(int argc, char **argv) {
+    now_ms = 1234;
+    for (int i = 1; i < argc; i++) {
+        uint8_t buf[32];
+        hex_in(buf, argv[i]);
+        raw_hid_receive_kb(buf, 32);
+        printf("reply %02x %02x\n", buf[0], buf[1]);
+    }
+    printf("year %u month %u day %u wday %u cpu %u ram %u temp %u vol %u mic %u media %u pos %u down %u up %u sod %lu rx %lu seen %d\n",
+           st.year, st.month, st.day, st.wday, st.cpu, st.ram, st.temp, st.vol, st.mic_mute, st.media, st.media_pos, st.net_down,
+           st.net_up, (unsigned long)host_sod, (unsigned long)host_rx, host_seen);
+    for (int i = 0; i < 4; i++) printf("slot%d '%s'\n", i, slot_text[i]);
+    printf("dirty %u\n", slot_dirty);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory() as td:
+    (Path(td) / "fw.c").write_text(harness)
+    subprocess.run(["gcc", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable", "-o", f"{td}/fw", f"{td}/fw.c"], check=True)
+
+    stats = comp.Stats.__new__(comp.Stats)  # no threads / no real system reads
+    stats.cpu, stats.ram, stats.temp, stats.vol, stats.mic_muted = 37, 81, 62, 55, True
+    stats.media, stats.media_pos, stats.net_down, stats.net_up = 1, 42, 70000, 321  # net_down above 0xFFFF must clamp
+    t = time.struct_time((2026, 12, 4, 13, 45, 59, 4, 338, -1))
+    pkts = [comp.stats_packet(t, stats).hex(), comp.text_packet(2, "Hello ☃ world").hex(), comp.text_packet(0, "").hex()]
+    out = subprocess.run([f"{td}/fw", *pkts, "00" * 32], capture_output=True, text=True, check=True).stdout.splitlines()
+    assert out[:3] == ["reply 5c ac"] * 3, out        # the three companion packets are acked
+    assert out[3] == "reply ff 00", out                # anything else is "unhandled"
+    # tm_wday is 0 = Monday in python, the same convention as codegen.WDAYS
+    assert out[4] == ("year 2026 month 12 day 4 wday 4 cpu 37 ram 81 temp 62 vol 55 mic 1 media 1 pos 42 down 65535 up 321 "
+                      "sod 49559 rx 1234 seen 1"), out[4]
+    assert out[5:] == ["slot0 ''", "slot1 ''", "slot2 'Hello ? world'", "slot3 ''", "dirty 5"], out[5:]
+
+    # malformed packets must not touch state: bad slot, over-long text, wrong version
+    bad = bytearray(32); bad[0], bad[1], bad[2], bad[3] = comp.HID_ID, 2, 7, 3
+    long_ = bytearray(32); long_[0], long_[1], long_[2], long_[3] = comp.HID_ID, 2, 1, 29
+    wrongtype = bytearray(32); wrongtype[0], wrongtype[1] = comp.HID_ID, 9
+    out = subprocess.run([f"{td}/fw", bad.hex(), long_.hex(), wrongtype.hex()], capture_output=True, text=True, check=True).stdout.splitlines()
+    assert out[:3] == ["reply ff 02", "reply ff 02", "reply ff 09"] or all(l.startswith("reply ff") for l in out[:3]), out
+    assert "seen 0" in out[3] and "dirty 0" in out[-1], out
+print("OK  companion: parsers, config, and packets accepted by the compiled firmware receiver")

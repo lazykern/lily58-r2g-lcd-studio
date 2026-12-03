@@ -62,7 +62,7 @@ assert font["bpp"] == 2 and "" in font["glyphs"]
 
 E = lambda **kw: kw  # noqa: E731
 KITCHEN = {
-    "format": "rgb565", "splash": False,
+    "format": "rgb565", "splash": False, "sleep": {"mins": 10},
     "screens": {
         "left": {"bg": "#101820", "elements": [
             E(type="text", text="Hi  there", font=font_id, align="left", x=2, y=0, color="#ffcc00"),
@@ -87,6 +87,20 @@ KITCHEN = {
             *[E(type="value", source=s, template="{}", font="px18", x=120, y=40 + 18 * i, when={"activity": "idle", "activitySecs": 60})
               for i, s in enumerate(("cpu", "ram", "keys", "peakwpm"))],
             E(type="bar", source="cpu", x=0, y=230, w=60, h=4),
+            # companion text slots (marquee + plain), encoder, rings, analog clock, slideshow, uptime, blink and page cycling
+            E(type="ptext", slot=0, font="px18", x=2, y=2, marquee=True, width=100, speed=6, placeholder="no music"),
+            E(type="ptext", slot=3, font="px18", x=130, y=222, align="right"),
+            E(type="text", text="a very long scrolling headline that never fits", font="px18", x=0, y=200, marquee=True, width=120),
+            E(type="encoder", font="px24", x=67, y=100, cw="VOL+", ccw="VOL-", idle="", hold=500),
+            E(type="clock", clockSrc="uptime", format="HH:mm:ss", font="px18", x=67, y=60, when={"blink": True, "blinkMs": 400}),
+            E(type="image", asset=anim["id"], w=30, h=30, x=100, y=100, slides=[still["id"]], slideSecs=3,
+              when={"cycleN": 2, "cycleSecs": 5, "cycleIdx": 1}),
+            E(type="image", asset=still["id"], w=30, h=30, x=100, y=140, slides=[anim["id"], still["id"]], shuffle=True, slideSecs=2),
+            *[E(type="ring", shape=shape, source=src, x=2 + 45 * i, y=100, w=40, thickness=5, color="accent", track="#303030")
+              for i, (shape, src) in enumerate((("gauge", "cpu"), ("full", "wpm"), ("half", "temp")))],
+            E(type="aclock", x=40, y=150, w=51, seconds=True),
+            *[E(type="value", source=src, template="{}", font="px18", x=20, y=20 + 10 * i) for i, src in enumerate(("temp", "vol", "mediapos", "netdown", "netup", "uptime"))],
+            *[E(type="lock", lock=k, font="px18", x=10, y=170 + 10 * i) for i, k in enumerate(("micmute", "playing", "paused"))],
         ]},
         "right": {"bg": "#000000", "elements": [
             E(type="os", font="px24", x=67, y=0, names={"linux": "Tux"}),
@@ -178,6 +192,7 @@ try:
         r = server.build(layout)
         if not r["ok"]:
             Path(tempfile.gettempdir(), "lcdstudio-failed-build.log").write_text(r["log"])
+            shutil.copy(server.KEYMAP_DIR / "custom_display.c", Path(tempfile.gettempdir(), "lcdstudio-failed-custom_display.c"))
         assert r["ok"], f"{name} failed (full log: {tempfile.gettempdir()}/lcdstudio-failed-build.log):\n{r['log'][-4000:]}"
         print(f"OK  {name}  uf2={r['uf2Bytes']}  assets={sum(a['bytes'] for a in r['assets'])}B")
 finally:

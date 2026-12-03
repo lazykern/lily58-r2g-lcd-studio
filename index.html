@@ -312,7 +312,9 @@ const S = {
   side: "left", sel: null, zoom: 3, clipboard: null,
   undo: [], redo: [], lastCommit: { key: null, t: 0 },
   sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
-    capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true },
+    capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true,
+    temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0,
+    slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""] },
   graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
   building: false, lastBuild: null,
 };
@@ -323,19 +325,89 @@ const fontOf = (id) => S.fonts[id] || S.fonts.px18;
 
 // =====================================================================================================================
 // element types: defaults, inspector fields, clamping (mirrors codegen._normalize_element)
-const SOURCES = { wpm: "WPM", peakwpm: "Peak WPM", keys: "Keys pressed", hue: "RGB hue", sat: "RGB saturation", val: "RGB brightness", speed: "RGB speed",
-  backlight: "LCD backlight", layer: "Layer number", cpu: "PC CPU % (companion)", ram: "PC RAM % (companion)" };
-const MAXED = new Set(["wpm", "peakwpm", "keys"]); // sources whose 100% point is configurable
-const srcMax = (el) => (MAXED.has(el.source) ? el.max || 150 : { hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS, cpu: 100, ram: 100 }[el.source]);
-const srcVal = (src) => ({ wpm: S.sim.wpm, peakwpm: S.sim.peakwpm, keys: S.sim.keys, hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val, speed: S.sim.speed, backlight: S.sim.bl,
-  layer: S.sim.layer + 1, cpu: S.sim.cpu, ram: S.sim.ram }[src]);
+const SOURCES = { wpm: "WPM", peakwpm: "Peak WPM", keys: "Keys pressed", uptime: "Uptime (minutes)", hue: "RGB hue", sat: "RGB saturation", val: "RGB brightness",
+  speed: "RGB speed", backlight: "LCD backlight", layer: "Layer number", cpu: "PC CPU % (companion)", ram: "PC RAM % (companion)", temp: "PC CPU temperature °C (companion)",
+  vol: "PC volume % (companion)", mediapos: "Song progress % (companion)", netdown: "Network down KB/s (companion)", netup: "Network up KB/s (companion)" };
+const MAXED = new Set(["wpm", "peakwpm", "keys", "netdown", "netup", "uptime"]); // sources whose 100% point is configurable
+const srcMax = (el) => (MAXED.has(el.source) ? el.max || 150 : { hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS, cpu: 100, ram: 100, temp: 100, vol: 100, mediapos: 100 }[el.source]);
+const srcVal = (src) => ({ wpm: S.sim.wpm, peakwpm: S.sim.peakwpm, keys: S.sim.keys, uptime: Math.floor(simNow() / 60000), hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val,
+  speed: S.sim.speed, backlight: S.sim.bl, layer: S.sim.layer + 1, cpu: S.sim.cpu, ram: S.sim.ram, temp: S.sim.temp, vol: S.sim.vol, mediapos: S.sim.mediapos,
+  netdown: S.sim.netdown, netup: S.sim.netup }[src]);
+// ms since the (simulated) keyboard booted: drives marquee, blink, page cycling, slideshows and the uptime clock
+const T0 = performance.now();
+const simNow = () => performance.now() - T0 + (S.sim.uptimeOffset || 0);
 // indicators (mirror codegen.LOCKS); modifiers / Caps Word come from the USB half, synced to the other
-const LOCKS = { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock", capsword: "Caps Word", shift: "Shift held", ctrl: "Ctrl held", alt: "Alt held", gui: "GUI/Super held" };
-const LOCK_LABEL = { caps: "CAP", num: "NUM", scroll: "SCR", capsword: "WORD", shift: "SFT", ctrl: "CTL", alt: "ALT", gui: "GUI" };
+const LOCKS = { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock", capsword: "Caps Word", shift: "Shift held", ctrl: "Ctrl held", alt: "Alt held", gui: "GUI/Super held",
+  micmute: "Mic muted (companion)", playing: "Music playing (companion)", paused: "Music paused (companion)" };
+const LOCK_LABEL = { caps: "CAP", num: "NUM", scroll: "SCR", capsword: "WORD", shift: "SFT", ctrl: "CTL", alt: "ALT", gui: "GUI", micmute: "MUTE", playing: "PLAY", paused: "PAUSE" };
 // clock (mirror codegen.CLOCK_TOKEN / CLOCK_C)
 const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// ---- geometry shared with codegen.py (integer maths; test_preview.py compares every function) -------------------------
+const SHAPES = { full: [0, 360], gauge: [-135, 270], half: [-90, 180] };
+const ringCache = new Map();
+function ringPixels(d, t, start, sweep) {
+  const key = [d, t, start, sweep].join();
+  if (ringCache.has(key)) return ringCache.get(key);
+  const inner2 = 2 * t < d ? (d - 2 * t) ** 2 : -1, startU = Math.floor(start * 1e6 + 0.5), sweepU = Math.floor(sweep * 1e6 + 0.5), M = 360000000, out = [];
+  for (let y = 0; y < d; y++) for (let x = 0; x < d; x++) {
+    const cx = 2 * x + 1 - d, cy = 2 * y + 1 - d, d2 = cx * cx + cy * cy;
+    if (d2 > d * d || d2 < inner2) continue;
+    const ang = Math.floor(Math.atan2(cx, -cy) * (180 / Math.PI) * 1e6 + 0.5), rel = (((ang - startU) % M) + M) % M;
+    if (rel < sweepU || sweepU >= M) out.push([rel, d2, y, x]);
+  }
+  out.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]);
+  const px = out.map((o) => [o[3], o[2]]);
+  if (ringCache.size > 50) ringCache.clear();
+  ringCache.set(key, px);
+  return px;
+}
+const SIN_TABLE = Array.from({ length: 360 }, (_, a) => Math.floor(1000 * Math.sin(a * (Math.PI / 180)) + 0.5));
+const divRound = (n, den) => (n >= 0 ? Math.floor((n + (den >> 1)) / den) : -Math.floor((-n + (den >> 1)) / den));
+function polar(cx, cy, len, deg) {
+  deg = ((deg % 360) + 360) % 360;
+  return [cx + divRound(len * SIN_TABLE[deg], 1000), cy - divRound(len * SIN_TABLE[(deg + 90) % 360], 1000)];
+}
+function linePixels(x0, y0, x1, y1) { // integer Bresenham, same as line_px() in the generated C
+  const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1, out = [];
+  let err = dx + dy;
+  for (;;) {
+    out.push([x0, y0]);
+    if (x0 === x1 && y0 === y1) return out;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+function aclockGeometry(x, y, d) {
+  const r = (d - 1) >> 1, cx = x + r, cy = y + r, ticks = [];
+  for (let k = 0; k < 12; k++) {
+    const ln = Math.max(1, k % 3 === 0 ? 4 : 2);
+    ticks.push([...polar(cx, cy, r - 1, k * 30), ...polar(cx, cy, Math.max(0, r - 1 - ln), k * 30)]);
+  }
+  return { cx, cy, face: ringPixels(d, 1, 0, 360).map(([px, py]) => [x + px, y + py]), ticks,
+    hour: Math.max(1, Math.floor((r * 5) / 10)), min: Math.max(1, Math.floor((r * 75) / 100)), sec: Math.max(1, Math.floor((r * 85) / 100)) };
+}
+// window of `s` (scrolled by `step` chars, looping with a 3-space gap) that fits `maxw` px: marquee_window() in the generated C
+function marqueeWindow(font, s, maxw, step) {
+  const chars = [...s];
+  if (!chars.length || textWidth(font, s) <= maxw) return s;
+  const cyc = chars.length + 3, off = step % cyc;
+  let out = "";
+  for (let k = 0; k < 47; k++) {
+    const i = (off + k) % cyc, nxt = out + (i < chars.length ? chars[i] : " ");
+    if (textWidth(font, nxt) > maxw) break;
+    out = nxt;
+  }
+  return out;
+}
+const marqueeStep = (speed) => Math.floor(simNow() / Math.floor(1000 / speed));
+const slideIndex = (el) => { // slideshow: sequential, or a hash of the period when shuffling (same maths as the C)
+  const n = el.slides.length, period = Math.floor(simNow() / (clampI(el.slideSecs, 1, 3600, 10) * 1000));
+  return el.shuffle ? ((Math.imul(period, 2654435761) >>> 0) >>> 12) % n : period % n;
+};
+
 function clockText(fmt, font, d) { // d = Date, or null for the "companion not connected" placeholder
   const p2 = (n) => String(n).padStart(2, "0"), hr = d && d.getHours(), h12 = d && (hr % 12 || 12);
   const val = d && { YYYY: String(d.getFullYear()).padStart(4, "0"), YY: p2(d.getFullYear() % 100), MMM: MONTHS[d.getMonth()], MM: p2(d.getMonth() + 1), M: String(d.getMonth() + 1),
@@ -351,8 +423,8 @@ function clockText(fmt, font, d) { // d = Date, or null for the "companion not c
 }
 const ALIGNS = { left: 0, center: 1, right: 2 };
 const OS_DEFAULT = { macos: "MacOS", ios: "Apple", windows: "Windows", linux: "Linux", unsure: "Unsure" };
-const TEXTLIKE = new Set(["text", "value", "layername", "lock", "os", "rgbmode", "clock"]);
-const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph", "clock"]);
+const TEXTLIKE = new Set(["text", "value", "layername", "lock", "os", "rgbmode", "clock", "ptext", "encoder"]);
+const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph", "clock", "ptext", "encoder", "ring", "aclock"]);
 
 const TYPES = {
   text: { label: "Text", ic: "T", make: () => ({ text: "Hello", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
@@ -360,6 +432,10 @@ const TYPES = {
   layer: { label: "Layer boxes", ic: "▦", make: () => ({ mode: "all", font: "px18", x: 2, y: 100, count: 4, cellW: 30, step: 33, style: "box", color: "accent", textColor: "#ffffff", activeTextColor: "#000000", labels: [] }) },
   layername: { label: "Layer name", ic: "L", make: () => ({ names: ["BASE", "LOWER", "RAISE", "ADJUST"], font: "px24", align: "center", x: 67, y: 100, color: "accent" }) },
   lock: { label: "Lock / modifier", ic: "⇪", make: () => ({ lock: "caps", label: "CAPS", labelOff: "", font: "px18", align: "center", x: 67, y: 100, color: "accent", offColor: "#505050" }) },
+  ptext: { label: "Companion text", ic: "✎", make: () => ({ slot: 0, placeholder: "--", font: "px18", align: "center", x: 67, y: 100, color: "#ffffff", marquee: true, width: 125, speed: 4 }) },
+  ring: { label: "Ring gauge", ic: "◯", make: () => ({ source: "wpm", max: 150, w: 60, h: 60, x: 37, y: 100, thickness: 6, shape: "gauge", color: "accent", track: "#232a38" }) },
+  aclock: { label: "Analog clock", ic: "⌚", make: () => ({ w: 71, h: 71, x: 32, y: 100, color: "#ffffff", secColor: "#ff4040", tickColor: "#6b7280", seconds: true }) },
+  encoder: { label: "Knob feedback", ic: "↻", make: () => ({ cw: "VOL+", ccw: "VOL-", idle: "", hold: 800, font: "px24", align: "center", x: 67, y: 100, color: "accent", idleColor: "#505050" }) },
   clock: { label: "Clock / date", ic: "◷", make: () => ({ format: "HH:mm", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   os: { label: "Host OS", ic: "⌘", make: () => ({ font: "px18", align: "center", x: 67, y: 100, color: "accent", names: {} }) },
   rgbmode: { label: "RGB effect", ic: "✦", make: () => ({ font: "px18", align: "center", x: 67, y: 100, lines: 2, gap: 20, color: "accent" }) },
@@ -402,9 +478,25 @@ function clampEl(el) {
   if (f && !S.fonts[el.font]) el.font = "px18";
   const lh = f ? f.lineHeight : 0;
   if (TEXTLIKE.has(el.type)) { el.x = clampI(el.x, 0, W, 67); }
+  if ((el.type === "text" || el.type === "ptext") && el.marquee) {
+    el.x = Math.min(el.x, W - 8); el.width = Math.min(clampI(el.width, 8, W, W), W - el.x); el.speed = clampI(el.speed, 1, 20, 4);
+  }
   switch (el.type) {
-    case "text": case "value": case "layername": case "lock": case "os": case "clock":
+    case "text": case "value": case "layername": case "lock": case "os": case "clock": case "ptext":
       el.y = clampI(el.y, 0, H - lh, 0); break;
+    case "encoder":
+      el.hold = clampI(el.hold, 100, 10000, 800); el.y = clampI(el.y, 0, H - lh, 0); break;
+    case "ring": case "aclock": {
+      const w0 = clampI(el.w, 8, W, 60), h0 = clampI(el.h, 8, W, w0);
+      let d = Math.min(w0, h0);
+      if (el.type === "aclock") d = Math.min(W, Math.max(15, d | 1)); // odd: the centre is a real pixel
+      el.w = el.h = d; el.x = clampI(el.x, 0, W - d, 0); el.y = clampI(el.y, 0, H - d, 0);
+      if (el.type === "ring") {
+        el.thickness = clampI(el.thickness, 1, Math.max(1, Math.floor(d / 2)), Math.min(6, Math.max(1, Math.floor(d / 2))));
+        el.max = clampI(el.max, 1, 100000, 150);
+      }
+      break;
+    }
     case "rgbmode":
       el.lines = clampI(el.lines, 1, 3, 1);
       el.gap = clampI(el.gap, Math.floor(lh / 2), 80, lh + 2);
@@ -424,7 +516,7 @@ function clampEl(el) {
     case "bar": case "graph": case "rect":
       el.w = clampI(el.w, 1, W, 60); el.h = clampI(el.h, 1, H, 12);
       el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0);
-      if (el.max !== undefined) el.max = clampI(el.max, 1, 1000, 150);
+      if (el.max !== undefined) el.max = clampI(el.max, 1, 100000, 150);
       if (el.every !== undefined) el.every = clampI(el.every, 1, 50, 1);
       break;
     case "image": { // mirrors codegen: may hang off-screen (≥1px visible); only the visible crop is built
@@ -454,6 +546,8 @@ class Raster {
       for (let i = Math.max(0, x); i < Math.min(W, x + w); i++) { const o = (j * W + i) * 4; this.px[o] = rgb[0]; this.px[o + 1] = rgb[1]; this.px[o + 2] = rgb[2]; this.px[o + 3] = 255; }
   }
   fill(x, y, w, hh, hsv) { if (w > 0 && hh > 0) this.fillRgb(x, y, w, hh, hsvToRgb(hsv)); }
+  pixels(list, hsv) { const c = hsvToRgb(hsv); for (const [x, y] of list) this.fillRgb(x, y, 1, 1, c); }
+  line(x0, y0, x1, y1, hsv) { this.pixels(linePixels(x0, y0, x1, y1), hsv); }
   outline(x, y, w, hh, hsv) { const c = hsvToRgb(hsv); this.fillRgb(x, y, w, 1, c); this.fillRgb(x, y + hh - 1, w, 1, c); this.fillRgb(x, y, 1, hh, c); this.fillRgb(x + w - 1, y, 1, hh, c); }
   // text_at() from the generated C; returns the drawn box or null
   text(ax, y, align, font, s, fg, bg) {
@@ -538,10 +632,13 @@ function visible(el) {
     if (w[k] === "off" && v) return false;
   }
   if (Array.isArray(w.mods) && w.mods.length && !w.mods.some((m) => sim[m])) return false;
+  if (w.blink && Math.floor(simNow() / clampI(w.blinkMs, 100, 10000, 500)) % 2 !== 0) return false;
+  const cn = clampI(w.cycleN, 0, 8, 0);
+  if (cn >= 2 && Math.floor(simNow() / (clampI(w.cycleSecs, 1, 3600, 10) * 1000)) % cn !== clampI(w.cycleIdx, 0, cn - 1, 0)) return false;
   return true;
 }
 const hasWhen = (el) => { const w = el.when || {}; return (w.activity && w.activity !== "any") || w.wpmMin > 0 || (w.wpmMax != null && w.wpmMax < 255) ||
-  ["caps", "capsWord", "host"].some((k) => w[k] && w[k] !== "any") || (Array.isArray(w.mods) && w.mods.length > 0); };
+  ["caps", "capsWord", "host"].some((k) => w[k] && w[k] !== "any") || (Array.isArray(w.mods) && w.mods.length > 0) || !!w.blink || clampI(w.cycleN, 0, 8, 0) >= 2; };
 
 // draws one element; returns {box: selection box, drawn: true if pixels drawn, notes:[...]}
 function drawEl(R, el, scr) {
@@ -556,8 +653,45 @@ function drawEl(R, el, scr) {
     if (!b && s && textWidth(font, s) > W) notes.push("text is wider than the screen and won't be drawn");
     return b;
   };
+  const asciiOnly = (t) => [...String(t).split(/\s+/).filter(Boolean).join(" ")].map((c) => (c >= " " && c <= "~" ? c : "?")).join("");
+  const marqueeEl = (text) => { // left-aligned scrolling window; the box is the whole window
+    const win = marqueeWindow(font, text, el.width, marqueeStep(el.speed));
+    const b = R.text(el.x, el.y, 0, font, win, hsvOf(el.color), bg);
+    return { box: { x: el.x, y: el.y, w: el.width, h: font.lineHeight }, notes };
+  };
   switch (el.type) {
-    case "text": { const b = textEl(san(el.text), el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes }; }
+    case "text": {
+      if (el.marquee) return marqueeEl(san(el.text));
+      const b = textEl(san(el.text), el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "ptext": {
+      const raw = S.sim.host && S.sim.slots[el.slot] ? asciiOnly(S.sim.slots[el.slot]).slice(0, 28) : san(el.placeholder ?? "--");
+      if (el.marquee) return marqueeEl(raw);
+      const b = textEl(raw, el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "encoder": {
+      const d = S.sim.encDir, label = san(d === 1 ? el.cw ?? "+" : d === 2 ? el.ccw ?? "-" : el.idle ?? "");
+      const b = textEl(label, d ? el.color : el.idleColor || "#505050"); return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "ring": {
+      const [start, sweep] = SHAPES[el.shape] || SHAPES.gauge, px = ringPixels(el.w, el.thickness, start, sweep).map(([x, y]) => [el.x + x, el.y + y]);
+      const mx = srcMax(el), v = Math.max(0, Math.min(srcVal(el.source), mx)), want = Math.trunc((px.length * v) / mx);
+      R.pixels(px, hsvOf(el.track)); R.pixels(px.slice(0, want), hsvOf(el.color));
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
+    }
+    case "aclock": {
+      const g = aclockGeometry(el.x, el.y, el.w), tick = hsvOf(el.tickColor);
+      R.pixels(g.face, tick);
+      for (const t of g.ticks) R.line(t[0], t[1], t[2], t[3], tick);
+      if (S.sim.host) {
+        const now = new Date(), h = now.getHours(), m = now.getMinutes(), sec = el.seconds ? now.getSeconds() : 0;
+        const ah = (h % 12) * 30 + Math.trunc(m / 2), am = m * 6 + Math.trunc(sec / 10), as = sec * 6;
+        let e = polar(g.cx, g.cy, g.hour, ah); R.line(g.cx, g.cy, e[0], e[1], hsvOf(el.color));
+        e = polar(g.cx, g.cy, g.min, am); R.line(g.cx, g.cy, e[0], e[1], hsvOf(el.color));
+        if (el.seconds) { e = polar(g.cx, g.cy, g.sec, as); R.line(g.cx, g.cy, e[0], e[1], hsvOf(el.secColor)); }
+      }
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
+    }
     case "value": {
       const tpl = cps(el.template ?? "{}", MAX_TEXT); const i = tpl.indexOf("{}");
       const pre = san(i < 0 ? tpl : tpl.slice(0, i)), post = san(i < 0 ? "" : tpl.slice(i + 2));
@@ -578,7 +712,13 @@ function drawEl(R, el, scr) {
       return { box: b || anchorBox(el.y, font.lineHeight), notes };
     }
     case "clock": {
-      const b = textEl(clockText(cps(el.format ?? "HH:mm", MAX_TEXT), font, S.sim.host ? new Date() : null), el.color);
+      let when = S.sim.host ? new Date() : null;
+      if (el.clockSrc === "uptime") { // HH/mm/ss/D count up from power-on (see the C: hour = up/3600 % 100 ...)
+        const up = Math.floor(simNow() / 1000); when = new Date();
+        when.getHours = () => Math.floor(up / 3600) % 100; when.getMinutes = () => Math.floor(up / 60) % 60;
+        when.getSeconds = () => up % 60; when.getDate = () => Math.floor(up / 86400) % 100;
+      }
+      const b = textEl(clockText(cps(el.format ?? "HH:mm", MAX_TEXT), font, when), el.color);
       return { box: b || anchorBox(el.y, font.lineHeight), notes };
     }
     case "os": {
@@ -653,9 +793,11 @@ function drawEl(R, el, scr) {
     case "image": {
       const info = S.images[el.asset];
       if (!info) { notes.push("image file missing"); return { box: { x: el.x, y: el.y, w: el.w || 20, h: el.h || 20 }, notes }; }
-      const px = framePixels(el, scr.bg);
+      const slides = [el.asset, ...(Array.isArray(el.slides) ? el.slides.filter((a) => a !== el.asset && S.images[a]) : [])].slice(0, 8);
+      const cur = slides.length > 1 ? { ...el, asset: slides[slideIndex({ ...el, slides })] } : el;
+      const px = framePixels(cur, scr.bg);
       if (px) R.blit(el.x, el.y, px, el.w, el.h);
-      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes, anim: info.frames > 1 };
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes, anim: S.images[cur.asset].frames > 1, animEl: cur };
     }
   }
   return { box: { x: 0, y: 0, w: 1, h: 1 }, notes };
@@ -701,7 +843,7 @@ function applyZoom() {
   renderScreens();
 }
 
-const RESIZABLE = new Set(["image", "rect", "bar", "graph"]);
+const RESIZABLE = new Set(["image", "rect", "bar", "graph", "ring", "aclock"]);
 const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
 const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 // handle centers in overlay css px, pinned inside the overlay so huge images stay resizable
@@ -725,7 +867,7 @@ function renderScreens() {
       if (!visible(el)) continue;
       const r = drawEl(R, el, scr);
       boxes.push({ id: el.id, ...r });
-      if (r.anim) anims.push(el);
+      if (r.anim) anims.push(r.animEl || el);
     }
     S.bboxes[side] = boxes;
     const stage = $(`.stage[data-side="${side}"]`);
@@ -1058,16 +1200,29 @@ function renderList() {
 
 // ---- inspector fields
 const FIELDS = {
-  text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color"]],
+  text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color"],
+    ["marquee", "Scroll", "bool", { hint: "long text scrolls in a window instead of being dropped" }],
+    ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }],],
+  ptext: [["slot", "Slot", "select", { options: { 0: "Slot 0 (now playing)", 1: "Slot 1", 2: "Slot 2", 3: "Slot 3" } }],
+    ["placeholder", "Placeholder", "text", { hint: "shown without the companion" }], ["font"], ["align"], ["color", "Color"],
+    ["marquee", "Scroll", "bool", { hint: "long text scrolls in a window instead of being dropped" }],
+    ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }],],
+  encoder: [["cw", "Clockwise", "text", { primary: true }], ["ccw", "Counter-cw", "text"], ["idle", "Idle", "text", { hint: "shown when not turning" }],
+    ["hold", "Hold (ms)", "num", { min: 100, max: 10000 }], ["font"], ["align"], ["color", "Turning", "color"], ["idleColor", "Idle", "color"]],
+  ring: [["source", "Shows", "source"], ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }],
+    ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
+    ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color"], ["track", "Track", "color"]],
+  aclock: [["diam"], ["seconds", "Second hand", "bool"], ["color", "Hands", "color"], ["secColor", "Seconds", "color"], ["tickColor", "Face", "color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
-    ["max", "Max (100%)", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color"]],
+    ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
     ["count", "Layers", "num", { min: 1, max: 9, when: (el) => el.mode !== "current" }], ["style", "Style", "select", { options: { box: "Filled box", glyph: "Stock (glyph)", underline: "Underline", color: "Color only" } }],
     ["labels", "Labels", "list", { hint: "one per line, top = layer 1 (default 1,2,3…)", max: MAX_LAYERS }], ["font"], ["cellW", "Cell width", "num", { min: 4, max: W }],
     ["step", "Spacing", "num", { min: 4, max: W, when: (el) => el.mode !== "current" }],
     ["color", "Highlight", "color"], ["textColor", "Text", "color", { when: (el) => el.mode !== "current" }], ["activeTextColor", "Active text", "color", { when: (el) => el.style === "box" || el.style === "glyph" }]],
   layername: [["names", "Names", "list", { hint: "one per layer, top = layer 1", max: MAX_LAYERS, primary: true }], ["font"], ["align"], ["color", "Color"]],
-  clock: [["format", "Format", "clockfmt", { primary: true }], ["font"], ["align"], ["color", "Color"]],
+  clock: [["clockSrc", "Time from", "select", { options: { time: "PC clock (companion)", uptime: "Uptime since power-on" } }],
+    ["format", "Format", "clockfmt", { primary: true }], ["font"], ["align"], ["color", "Color"]],
   lock: [["lock", "Shows", "select", { options: LOCKS }], ["label", "Label (on)", "text", { primary: true, hint: "default: CAP, NUM, SFT…" }],
     ["labelOff", "Label (off)", "text", { hint: "blank = same as on" }], ["font"], ["align"], ["color", "On color"], ["offColor", "Off color", "color", { noAccent: false }]],
   os: [["font"], ["align"], ["color", "Color"], ["names", "Names", "osnames"]],
@@ -1125,6 +1280,11 @@ function renderInspector() {
       for (const a of ["left", "center", "right"]) g.append(h("button", { class: `icon${el.align === a ? " on" : ""}`, title: `Anchor = ${a} edge of the text`, onclick: () => { set("align", a); renderInspector(); } }, { left: "⟸", center: "⟺", right: "⟹" }[a]));
       box.append(field("Text align", g)); continue;
     }
+    if (k === "diam") {
+      box.append(field("Diameter", h("input", { type: "number", min: 8, max: W, value: el.w, onchange: (e) => { el.w = el.h = +e.target.value; clampEl(el); commit(); renderAll(); } }),
+        h("span", { class: "muted" }, el.type === "aclock" ? "odd sizes only" : "")));
+      continue;
+    }
     if (k === "size") {
       box.append(field("Size", h("div", { class: "xy" },
         "w", h("input", { type: "number", min: 1, max: W, value: el.w, oninput: (e) => set("w", e.target.value, "size") }),
@@ -1175,6 +1335,19 @@ function renderInspector() {
         box.append(h("div", { class: "muted" }, `source ${info.w}×${info.h}${info.original ? ` (downscaled from ${info.original.join("×")}; 540×960 is the largest usable size)` : ""} · ${info.frames} frame${info.frames > 1 ? "s" : ""} · on screen ${v.w}×${v.h}${cropped ? " (rest is cropped)" : ""} · ≈${est} KB flash before compression`));
       }
       box.append(h("button", { onclick: () => { S.replaceTarget = { ...S.sel }; $("#imgFile").click(); } }, "Replace image…"));
+      // slideshow: more images shown in the same box (stretched to its size), switching every N seconds
+      const slides = Array.isArray(el.slides) ? el.slides.filter((a) => S.images[a]) : [];
+      box.append(h("h3", { style: "margin-top:8px" }, `Slideshow${slides.length ? ` · ${slides.length + 1} images` : ""}`));
+      for (const a of slides) {
+        box.append(h("div", { class: "row" }, h("img", { src: `/api/images/${a}`, style: "height:28px;image-rendering:pixelated;border-radius:3px" }),
+          h("span", { class: "muted" }, `${S.images[a].w}×${S.images[a].h}${S.images[a].frames > 1 ? ` · ${S.images[a].frames}f` : ""}`),
+          h("button", { class: "icon", title: "Remove from slideshow", onclick: () => { el.slides = slides.filter((x) => x !== a); commit(); renderAll(); } }, "✕")));
+      }
+      box.append(h("button", { onclick: () => { S.slideTarget = { ...S.sel }; $("#imgFile").click(); } }, "Add image to slideshow…"));
+      if (slides.length) {
+        box.append(field("Switch every", h("input", { type: "number", min: 1, max: 3600, value: el.slideSecs ?? 10, onchange: (e) => { el.slideSecs = clampI(e.target.value, 1, 3600, 10); commit(); renderAll(); } }), "s"),
+          field("Order", h("label", {}, h("input", { type: "checkbox", checked: !!el.shuffle, onchange: (e) => { el.shuffle = e.target.checked; commit(); renderAll(); } }), " shuffle")));
+      }
       continue;
     }
     if (kind === "text") {
@@ -1235,6 +1408,16 @@ function renderInspector() {
     mods.append(h("button", { class: on ? "on" : "", onclick: () => { const s = new Set(w.mods || []); on ? s.delete(m) : s.add(m); setW("mods", [...s]); } }, m[0].toUpperCase() + m.slice(1)));
   }
   box.append(field("Held mods", mods));
+  box.append(field("Blink", h("label", { title: "Visible half of every period; redraws the screen on each toggle (restarts GIFs)" },
+    h("input", { type: "checkbox", checked: !!w.blink, onchange: (e) => setW("blink", e.target.checked) }), " blink"),
+    w.blink ? h("span", { class: "row" }, h("input", { type: "number", min: 100, max: 10000, step: 100, value: w.blinkMs ?? 500, onchange: (e) => setW("blinkMs", clampI(e.target.value, 100, 10000, 500)) }), "ms") : null));
+  const cn = clampI(w.cycleN, 0, 8, 0);
+  box.append(field("Pages", h("select", { title: "Rotate automatically between pages of elements", onchange: (e) => setW("cycleN", +e.target.value) },
+    h("option", { value: 0, selected: cn < 2 }, "Always shown"), ...[2, 3, 4, 5, 6].map((n) => h("option", { value: n, selected: cn === n }, `Cycles through ${n} pages`)))));
+  if (cn >= 2) {
+    box.append(field("This is page", h("select", { onchange: (e) => setW("cycleIdx", +e.target.value) }, ...Array.from({ length: cn }, (_, i) => h("option", { value: i, selected: clampI(w.cycleIdx, 0, cn - 1, 0) === i }, String(i + 1))))),
+      field("Switch every", h("input", { type: "number", min: 1, max: 3600, value: w.cycleSecs ?? 10, onchange: (e) => setW("cycleSecs", clampI(e.target.value, 1, 3600, 10)) }), "s"));
+  }
   if (!visible(el) && !el.hidden) box.append(h("div", { class: "muted" }, "Hidden in the current simulator state. ",
     Array.isArray(el.layers) && el.layers.length && !el.layers.includes(S.sim.layer)
       ? h("a", { href: "#", style: "color:var(--accent)", onclick: (e) => { e.preventDefault(); S.sim.layer = el.layers[0]; renderSim(); renderAll(); } }, "Jump to its layer") : null));
@@ -1278,7 +1461,16 @@ function renderSim() {
   p.append(slider("idle", "Idle (s)", 60, (v) => (v ? `${v}s` : "typing")));
   p.append(h("div", { class: "row" }, check("host", "PC companion connected"),
     h("label", {}, "keys ", h("input", { type: "number", min: 0, value: S.sim.keys, style: "width:72px", oninput: (e) => { S.sim.keys = Math.max(0, +e.target.value || 0); renderScreens(); } }))));
-  p.append(slider("cpu", "PC CPU", 100, (v) => `${v}%`), slider("ram", "PC RAM", 100, (v) => `${v}%`), slider("peakwpm", "Peak WPM", 255));
+  p.append(slider("cpu", "PC CPU", 100, (v) => `${v}%`), slider("ram", "PC RAM", 100, (v) => `${v}%`), slider("peakwpm", "Peak WPM", 255),
+    slider("temp", "CPU temp", 110, (v) => `${v}°`), slider("vol", "Volume", 100, (v) => `${v}%`), slider("mediapos", "Song pos", 100, (v) => `${v}%`),
+    slider("netdown", "Net down", 5000, (v) => `${v}K`), slider("netup", "Net up", 5000, (v) => `${v}K`));
+  p.append(h("div", { class: "row" }, check("micmute", "Mic muted"), check("playing", "Playing"), check("paused", "Paused")));
+  p.append(h("div", { class: "field" }, h("span", {}, "Knob"), h("select", { title: "What the encoder just did (the Knob element shows it for its hold time)", onchange: (e) => { S.sim.encDir = +e.target.value; renderScreens(); } },
+    ...[[0, "Idle"], [1, "Turning clockwise"], [2, "Turning counter-cw"]].map(([v, t]) => h("option", { value: v, selected: S.sim.encDir === v }, t))), h("span")));
+  for (let i = 0; i < 4; i++) {
+    p.append(h("div", { class: "field" }, h("span", {}, `Text slot ${i}`), h("input", { type: "text", value: S.sim.slots[i], maxlength: 28, placeholder: "what the companion sends",
+      oninput: (e) => { S.sim.slots[i] = e.target.value; renderScreens(); } }), h("span")));
+  }
   p.append(h("div", { class: "field" }, h("span", {}, "Accent ", h("span", { class: "swatch", id: "accSw", style: `background:${acc}` })), h("input", { type: "range", min: 0, max: 255, value: S.sim.hue, oninput: (e) => { S.sim.hue = +e.target.value; $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); renderScreens(); } }), h("output", {}, "hue")));
   p.append(slider("sat", "Sat", 255), slider("val", "Bright", 255), slider("speed", "Speed", 255), slider("bl", "Backlight", S.meta.backlightLevels));
   p.append(h("div", { class: "field" }, h("span", {}, "OS"), h("select", { onchange: (e) => { S.sim.os = e.target.value; renderScreens(); } }, ...Object.entries(OS_DEFAULT).map(([k, v]) => h("option", { value: k, selected: S.sim.os === k }, v))), h("span")));
@@ -1345,6 +1537,9 @@ function renderBuildPanel() {
   p.append(field("Image format", h("select", { onchange: (e) => { S.doc.format = e.target.value; commit(); renderAll(); } },
     ...[["pal256", "256 colors (pixel art)"], ["pal16", "16 colors (smallest)"], ["rgb565", "full color (biggest)"]].map(([v, t]) => h("option", { value: v, selected: S.doc.format === v }, t)))));
   p.append(field("Splash", h("label", { title: "Show the Mechboards build-info splash for 7s on the USB half at boot" }, h("input", { type: "checkbox", checked: S.doc.splash !== false, onchange: (e) => { S.doc.splash = e.target.checked; commit(); } }), " stock boot splash")));
+  p.append(field("Screen sleep", h("select", { title: "Turn the panels and backlight off after this long without a keypress on either half", onchange: (e) => { S.doc.sleep = { mins: +e.target.value }; commit(); } },
+    ...[[0, "Never"], [1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"]].map(([v, t]) =>
+      h("option", { value: v, selected: (S.doc.sleep?.mins || 0) === v }, t)))));
   const b = S.lastBuild;
   if (b) {
     const r = h("div", { class: "report" });
@@ -1565,6 +1760,15 @@ function wire() {
   for (const b of $$(".sideTab")) b.onclick = () => { S.side = b.dataset.side; renderAll(); renderPalette(); };
   $("#imgFile").onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = "";
+    if (S.slideTarget && files[0]) {
+      const ref = S.slideTarget; S.slideTarget = null;
+      try {
+        const dataUrl = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(files[0]); });
+        const info = await api("POST", "/api/images", { dataUrl }); S.images[info.id] = info;
+        const el = getEl(ref); if (el) { el.slides = [...(el.slides || []), info.id].slice(0, 7); commit(); renderAll(); }
+      } catch (err) { status(err.message, "err"); }
+      return;
+    }
     if (S.replaceTarget && files[0]) {
       const ref = S.replaceTarget; S.replaceTarget = null;
       try {
@@ -1622,7 +1826,15 @@ function setDoc(layout) {
     if (!layout) scheduleSave();
     renderSim();
     // keep clock elements ticking in the preview (the live demo already re-renders every 100ms)
-    setInterval(() => { if (!S.sim.demo && !S.drag && SIDES.some((s) => S.doc.screens[s].elements.some((e) => e.type === "clock" && visible(e)))) renderScreens(); }, 1000);
+    const timeDriven = (e) => !e.hidden && (["clock", "aclock"].includes(e.type) || (e.type === "value" && e.source === "uptime") || e.marquee || (e.when && (e.when.blink || clampI(e.when.cycleN, 0, 8, 0) >= 2)) ||
+      (e.type === "image" && Array.isArray(e.slides) && e.slides.length));
+    let lastTick = 0;
+    setInterval(() => { // 250 ms like a fast firmware tick, only while something on screen moves by itself
+      if (S.sim.demo || S.drag || $("dialog[open]")) return;
+      const els = SIDES.flatMap((s) => S.doc.screens[s].elements).filter(timeDriven);
+      const fast = els.some((e) => e.marquee || (e.when && e.when.blink));
+      if (els.length && (fast || Date.now() - lastTick >= 1000)) { lastTick = Date.now(); renderScreens(); }
+    }, 250);
     status(meta.customActive ? "Ready · keymap currently has a custom display" : "Ready · keymap currently stock", "");
   } catch (e) { status("Failed to load: " + e.message, "err"); }
 })();

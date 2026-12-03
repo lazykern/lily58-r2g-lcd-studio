@@ -58,7 +58,7 @@ try {
   // add every element type through the palette buttons
   const before = await ev("return S.doc.screens.left.elements.length");
   await ev(`for (const b of document.querySelectorAll('#palette button')) if (!b.textContent.includes('Image')) b.click(); return 1`);
-  ok(await ev("return S.doc.screens.left.elements.length") === before + 12, "added all 11 non-image element types + layer badge");
+  ok(await ev("return S.doc.screens.left.elements.length") === before + 16, "added all 15 non-image element types + layer badge");
   const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
     const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
     S.sim.layer = 0; renderScreens(); return {w: b.w, accent: d[1] > 200 && d[2] > 200}`);
@@ -157,6 +157,38 @@ try {
   ok(cs.ph === "--:--" && cs.hint, "without the companion: clock shows --:-- and the 'run companion' hint appears");
   ok(cs.on > cs.off + 60, `Shift indicator lights up while Shift is held (green ${cs.off} → ${cs.on})`);
   if (shots) { await ev("Object.assign(S.sim, { host: true, idle: 0, shift: true }); renderAll(); return 1"); await sleep(200); await shot("06-clockstats.png"); }
+
+  // Watch face preset: rings fill with their value, analog clock draws hands, marquee scrolls, knob shows feedback
+  const wf = await ev(`
+    setDoc(JSON.parse(JSON.stringify(S.presets.watch.layout))); commit(); Object.assign(S.sim, { host: true, cpu: 50, vol: 100, encDir: 0, slots: ['Daft Punk - Harder, Better, Faster, Stronger', '', '', ''] });
+    const lcd = (side) => document.querySelector('.stage[data-side=' + side + '] .lcd').getContext('2d').getImageData(0, 0, 135, 240).data;
+    const count = (data, box, pred) => { let n = 0; for (let y = box.y; y < box.y + box.h; y++) for (let x = box.x; x < box.x + box.w; x++) { const o = (y * 135 + x) * 4; if (pred(data[o], data[o + 1], data[o + 2])) n++; } return n; };
+    const accent = (r, g, b) => g > 200 && b > 200 && r < 120;
+    S.sim.cpu = 0; renderScreens(); const empty = count(lcd('left'), { x: 8, y: 160, w: 56, h: 56 }, accent);
+    S.sim.cpu = 50; renderScreens(); const half = count(lcd('left'), { x: 8, y: 160, w: 56, h: 56 }, accent);
+    S.sim.cpu = 100; renderScreens(); const full = count(lcd('left'), { x: 8, y: 160, w: 56, h: 56 }, accent);
+    const white = count(lcd('left'), { x: 17, y: 12, w: 101, h: 101 }, (r, g, b) => r > 240 && g > 240 && b > 240);
+    S.sim.host = false; renderScreens(); const whiteNoHost = count(lcd('left'), { x: 17, y: 12, w: 101, h: 101 }, (r, g, b) => r > 240 && g > 240 && b > 240); S.sim.host = true;
+    const m = S.doc.screens.right.elements.find(e => e.type === 'ptext');
+    const w0 = marqueeWindow(S.fonts.px18, S.sim.slots[0], m.width, 0), w5 = marqueeWindow(S.fonts.px18, S.sim.slots[0], m.width, 5);
+    S.sim.encDir = 0; renderScreens(); const idleKnob = count(lcd('right'), { x: 0, y: 170, w: 135, h: 18 }, accent);
+    S.sim.encDir = 1; renderScreens(); const turnKnob = count(lcd('right'), { x: 0, y: 170, w: 135, h: 18 }, accent);
+    S.sim.encDir = 0;
+    return { empty, half, full, white, whiteNoHost, w0, w5, idleKnob, turnKnob }`);
+  ok(wf.empty === 0 && wf.half > 0 && wf.full > wf.half * 1.7 && wf.full < wf.half * 2.4, `ring fills proportionally (0 → ${wf.empty}, 50% → ${wf.half}, 100% → ${wf.full} px)`);
+  ok(wf.white > wf.whiteNoHost + 15, `analog clock draws hands only with the companion (${wf.whiteNoHost} → ${wf.white} bright px)`);
+  ok(wf.w0 !== wf.w5 && wf.w0.length > 5, `marquee window scrolls ("${wf.w0}" → "${wf.w5}")`);
+  ok(wf.idleKnob === 0 && wf.turnKnob > 20, `knob element shows feedback only while turning (${wf.idleKnob} → ${wf.turnKnob} px)`);
+  const vis = await ev(`
+    const pin = (ms) => { S.sim.uptimeOffset = ms - (performance.now() - T0); }; // simulated uptime = exactly ms
+    const el = { type: 'text', when: { blink: true, blinkMs: 1000 } };
+    pin(500); const a = visible(el); pin(1500); const b = visible(el);
+    const pg = (idx) => visible({ type: 'text', when: { cycleN: 3, cycleIdx: idx, cycleSecs: 10 } });
+    pin(5000); const p0 = [pg(0), pg(1), pg(2)]; pin(15000); const p1 = [pg(0), pg(1), pg(2)]; pin(25000); const p2 = [pg(0), pg(1), pg(2)];
+    S.sim.uptimeOffset = 0; return { blink: [a, b], pages: [p0.join(), p1.join(), p2.join()] }`);
+  ok(vis.blink[0] === true && vis.blink[1] === false, "blink condition toggles each period");
+  ok(vis.pages.join("|") === "true,false,false|false,true,false|false,false,true", `page cycling shows exactly one page at a time (${vis.pages.join(" | ")})`);
+  if (shots) { await ev("renderAll(); return 1"); await sleep(250); await shot("07-watch.png"); }
 
   // inspector edits text live + layer masks hide elements in preview
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);
