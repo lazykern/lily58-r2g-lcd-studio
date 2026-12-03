@@ -244,19 +244,31 @@ def load_images() -> dict:
     return out
 
 
-def flatten_image(iid: str, w: int, h: int, bg: str, out_stem: Path) -> Path:
-    """Composite every frame onto the screen background (QMK's converter drops alpha), scale with nearest-neighbour
-    (keeps pixel art crisp) and save as PNG/APNG with per-frame durations."""
+ROTATE_CW = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+
+
+def flatten_image(key: tuple, out_stem: Path) -> Path:
+    """Render an image element exactly as placed: flip, rotate clockwise, scale (nearest-neighbour keeps pixel art
+    crisp; 'smooth' for photos), composite onto the screen background (QMK's converter drops alpha), then crop to
+    the part that is on screen. Saved as PNG/APNG with per-frame durations."""
+    iid, w, h, x, y, rot, flip_h, flip_v, smooth, bg = key
+    crop = (max(0, -x), max(0, -y), min(w, codegen.LCD_W - x), min(h, codegen.LCD_H - y))
     im = Image.open(IMAGES_DIR / f"{iid}.bin")
     bg_rgb = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
     frames, durations = [], []
     for fr in ImageSequence.Iterator(im):
         rgba = fr.convert("RGBA")
+        if flip_h:
+            rgba = rgba.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        if flip_v:
+            rgba = rgba.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        if rot:
+            rgba = rgba.transpose(ROTATE_CW[rot])
         if rgba.size != (w, h):
-            rgba = rgba.resize((w, h), Image.NEAREST)
+            rgba = rgba.resize((w, h), Image.LANCZOS if smooth else Image.NEAREST)
         base = Image.new("RGBA", (w, h), bg_rgb + (255,))
         base.alpha_composite(rgba)
-        frames.append(base.convert("RGB"))
+        frames.append(base.convert("RGB").crop(crop))
         d = fr.info.get("duration") or 100
         durations.append(100 if d < 20 else int(d))  # browsers treat <20ms GIF delays as 100ms; do the same
     path = out_stem.with_suffix(".png")
@@ -295,9 +307,9 @@ def _build(layout: dict) -> dict:
 
     image_syms = {}
     for i, key in enumerate(sorted(res["images"])):
-        iid, w, h, bg = key
+        iid, w, h = key[:3]
         stem = f"img{i}_{iid[:8]}"
-        src = flatten_image(iid, w, h, bg, ASSETS_DIR / stem)
+        src = flatten_image(key, ASSETS_DIR / stem)
         r = subprocess.run(["qmk", "painter-convert-graphics", "-f", norm["format"], "-i", str(src), "-o", str(ASSETS_DIR)],
                            cwd=QMK_HOME, capture_output=True, text=True)
         cfile = ASSETS_DIR / f"{stem}.qgf.c"
@@ -305,7 +317,8 @@ def _build(layout: dict) -> dict:
             raise RuntimeError(f"painter-convert-graphics failed for image {iid[:8]}:\n{r.stdout}\n{r.stderr}")
         image_syms[key] = {"symbol": f"gfx_{stem}", "header": f"assets/{stem}.qgf.h", "index": i}
         srcs.append(f"assets/{stem}.qgf.c")
-        sizes.append({"name": f"image {iid[:8]} {w}x{h}", "bytes": _c_array_len(cfile)})
+        with Image.open(src) as vis:
+            sizes.append({"name": f"image {iid[:8]} {w}x{h} (visible {vis.width}x{vis.height})", "bytes": _c_array_len(cfile)})
 
     c_src, cfg_block = codegen.generate(norm, fonts, image_syms)
     ensure_backups()

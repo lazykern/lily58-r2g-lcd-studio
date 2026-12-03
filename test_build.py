@@ -81,6 +81,8 @@ KITCHEN = {
             E(type="graph", source="layer", x=20, y=135, w=115, h=60, every=2),
             E(type="rect", x=20, y=200, w=50, h=30, color="#00ff00", filled=False),
             E(type="image", asset=anim["id"], scale=1, x=100, y=200),
+            # "fill screen": larger than the screen, rotated + flipped + smooth, hanging off two edges
+            E(type="image", asset=still["id"], w=300, h=300, x=-80, y=-30, rot=90, flipH=True, smooth=True),
         ]},
     },
 }
@@ -103,7 +105,10 @@ for layout in [p["layout"] for p in PRESETS.values()] + [KITCHEN, HOSTILE]:
     norm = codegen.normalize(layout, fonts, server.load_images())
     for side in codegen.SIDES:
         for el in norm["screens"][side]["elements"]:
-            if "w" in el:
+            if el["type"] == "image":  # may hang off-screen; the drawn crop must be inside and non-empty
+                x0, y0, x1, y1 = el["crop"]
+                assert 0 <= x0 < x1 <= 135 and 0 <= y0 < y1 <= 240, el
+            elif "w" in el:
                 assert 0 <= el["x"] and el["x"] + el["w"] <= 135 and 0 <= el["y"] and el["y"] + el["h"] <= 240, el
             if el["type"] == "layer":
                 extent = el["cellW"] if el["mode"] == "current" else (el["count"] - 1) * el["step"] + el["cellW"]
@@ -112,11 +117,17 @@ for layout in [p["layout"] for p in PRESETS.values()] + [KITCHEN, HOSTILE]:
                 lh = fonts[el["font"]]["data"]["lineHeight"]
                 extra = (el["lines"] - 1) * el["gap"] if el["type"] == "rgbmode" else 0
                 assert 0 <= el["y"] <= 240 - lh - extra, el
-try:
-    codegen.normalize({"screens": {"left": {"elements": [E(type="image", asset=anim["id"], scale=8)]}}}, fonts, server.load_images())
-    raise AssertionError("oversized image accepted")
-except codegen.LayoutError:
-    pass
+# an image bigger than the screen is built as exactly its visible crop, with the transform applied
+cover = codegen.normalize({"screens": {"left": {"elements": [E(type="image", asset=still["id"], w=400, h=400, x=-100, y=-50, rot=90, flipH=True)]}}},
+                          fonts, server.load_images())["screens"]["left"]["elements"][0]
+assert cover["crop"] == (0, 0, 135, 240)
+png = server.flatten_image(codegen.image_key(cover), tmp / "cover")
+with Image.open(png) as im:
+    assert im.size == (135, 240), im.size
+    ref = Image.open(server.IMAGES_DIR / f"{still['id']}.bin").convert("RGBA").transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    ref = ref.transpose(Image.Transpose.ROTATE_270).resize((400, 400), Image.NEAREST)
+    bgd = Image.new("RGBA", (400, 400), (0, 0, 0, 255)); bgd.alpha_composite(ref)
+    assert im.convert("RGB").tobytes() == bgd.convert("RGB").crop((100, 50, 235, 290)).tobytes()
 with server.qmk_lock():  # a second build must not run while one holds the lock (other processes too)
     try:
         server.build(PRESETS["blank"]["layout"], wait=False)

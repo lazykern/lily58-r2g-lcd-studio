@@ -13,7 +13,9 @@ Design → **Build** → hold BOOT on one half → **Flash** → repeat for the 
 ## Files
 - `index.html`: the editor. Its preview is a software model of the generated firmware (real Pixellari
   glyphs, same clamping, QMK HSV→RGB565 math), so the preview matches what the LCD shows.
-- `codegen.py`: validates/clamps the layout and writes the Quantum Painter C code.
+- `codegen.py`: validates/clamps the layout and writes the Quantum Painter C code. The QP surface has no
+  bounds checks, so text and live widgets stay fully on screen; images may hang off the edges because only
+  their visible crop is converted and drawn.
 - `server.py`: fonts (TTF→QFF), images (flattened onto the background, nearest-neighbour scaling), build, flash, export/import.
 - `qff.py`: decoder for QMK `.qff` fonts.
 - `data/`: your layout, uploaded images and generated fonts.

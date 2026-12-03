@@ -36,7 +36,7 @@ els = []
 for i in range(600):
     t = random.choice(types)
     el = {"id": f"e{i}", "type": t, "x": rnd(), "y": rnd(), "w": rnd(), "h": rnd(), "font": random.choice(["px18", "px24", "nope"]),
-          "count": rnd(), "cellW": rnd(), "step": rnd(), "lines": rnd(), "gap": rnd(), "style": random.choice(["box", "underline", "glyph"]), "mode": random.choice(["all", "current", None]),
+          "count": rnd(), "cellW": rnd(), "step": rnd(), "lines": rnd(), "gap": rnd(), "style": random.choice(["box", "underline", "glyph"]), "mode": random.choice(["all", "current", None]), "rot": random.choice([0, 90, 180, 270, 45, None]), "flipH": random.choice([True, 0]),
           "max": rnd(), "every": rnd(), "scale": random.choice([0.5, 1, 2, 3, 7.3, 100, -1]), "asset": random.choice(list(images)),
           "text": random.choice(["Hello", "x" * 60, "café ☃", ""]), "source": "wpm"}
     els.append(el)
@@ -47,7 +47,7 @@ texts = ["LAYER", "WPM:72", "Hello ☃ world", "~`!@#$%^&*()", "éè"]
 script = re.search(r"<script>(.*)</script>", (HERE / "index.html").read_text(), re.S).group(1)
 harness = """
 const stub = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : stub), apply: () => stub, set: () => true });
-globalThis.document = stub; globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.document = stub; globalThis.window = stub; globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.fetch = () => Promise.reject(new Error("offline")); globalThis.devicePixelRatio = 1;
 globalThis.ImageData = class {}; globalThis.Image = class {};
 """ + script + """

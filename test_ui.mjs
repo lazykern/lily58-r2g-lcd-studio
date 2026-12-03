@@ -68,16 +68,32 @@ try {
   // image upload via the real addImages path (animated? use a canvas PNG)
   await ev(`const c = document.createElement('canvas'); c.width = 16; c.height = 16; const x = c.getContext('2d'); x.fillStyle = '#f0f'; x.fillRect(2,2,12,12);
     const blob = await new Promise(r => c.toBlob(r)); await addImages([new File([blob], 'pink.png', {type: 'image/png'})], 'right'); return 1`);
-  const img = await ev("const e = S.doc.screens.right.elements.at(-1); return {type: e.type, scale: e.scale, w: e.w}");
-  ok(img.type === "image" && img.scale === 5 && img.w === 80, `16px pixel art auto-upscaled ×5 to 80px (${JSON.stringify(img)})`);
+  const img = await ev("const e = S.doc.screens.right.elements.at(-1); return {type: e.type, w: e.w, h: e.h}");
+  ok(img.type === "image" && img.w === 80 && img.h === 80, `16px pixel art auto-upscaled ×5 to 80px (${JSON.stringify(img)})`);
   await sleep(400);
   const pink = await ev(`const e = S.doc.screens.right.elements.at(-1); const d = document.querySelector('.stage[data-side=right] .lcd').getContext('2d').getImageData(e.x + 40, e.y + 40, 1, 1).data; return [...d]`);
   ok(pink[0] > 240 && pink[1] < 10 && pink[2] > 240, "image pixels drawn into the preview");
 
+  // transform: "Fill screen" covers 135x240 (cropping the rest); dragging the SE handle resizes keeping aspect
+  const fillRes = await ev(`const e = S.doc.screens.right.elements.at(-1); select({side: 'right', id: e.id});
+    [...document.querySelectorAll('#inspector button')].find(b => b.textContent === 'Fill screen').click();
+    const f = getEl(S.sel); return {x: f.x, y: f.y, w: f.w, h: f.h}`);
+  ok(fillRes.x <= 0 && fillRes.y <= 0 && fillRes.x + fillRes.w >= 135 && fillRes.y + fillRes.h >= 240, `Fill screen covers the screen (${JSON.stringify(fillRes)})`);
+  await sleep(300); await shot("01b-fill.png");
+  await ev(`const e = getEl(S.sel); e.w = 40; e.h = 40; e.x = 10; e.y = 10; clampEl(e); commit(); renderAll(); return 1`);
+  const ro = await ev(`const r = document.querySelector('.stage[data-side=right] .ov').getBoundingClientRect(); return {x: r.left + OV_M, y: r.top + OV_M}`);
+  const zz = await ev("return S.zoom");
+  const hx = ro.x + 50 * zz, hy = ro.y + 50 * zz; // SE corner of the 40x40 image at (10,10)
+  await mouse("mouseMoved", hx, hy, { buttons: 0 }); await mouse("mousePressed", hx, hy); await mouse("mouseMoved", hx + 20 * zz, hy + 5 * zz); await mouse("mouseReleased", hx + 20 * zz, hy + 5 * zz);
+  const rs = await ev("const e = getEl(S.sel); return {x: e.x, y: e.y, w: e.w, h: e.h}");
+  ok(rs.x === 10 && rs.y === 10 && rs.w === 60 && rs.h === 60, `corner handle resizes keeping aspect (${JSON.stringify(rs)})`);
+  await ev(`[...document.querySelectorAll('#inspector button')].find(b => b.textContent.startsWith('⟳')).click(); return 1`);
+  ok(await ev("return getEl(S.sel).rot") === 90, "rotate button turns the image 90°");
+
   // drag the WPM value on the left screen with the mouse; it should move and snap to center
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit(); return 1`);
   await sleep(200);
-  const r = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left, y: r.top}`);
+  const r = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left + OV_M, y: r.top + OV_M}`);
   const z = await ev("return S.zoom");
   const sx = r.x + 67 * z, sy = r.y + 90 * z; // inside "WPM:72"
   await mouse("mousePressed", sx, sy); await mouse("mouseMoved", sx + 2 * z, sy + 30 * z); await mouse("mouseMoved", sx + 2 * z, sy + 41 * z); await mouse("mouseReleased", sx + 2 * z, sy + 41 * z);
@@ -114,7 +130,7 @@ try {
   ok(clip.txt === "text:hi there", "pasting plain text adds a Text element");
 
   // right-click on a screen opens the menu; "Paste here" centers the clipboard element on the click
-  const rr = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left, y: r.top}`);
+  const rr = await ev(`const r = document.querySelector('.stage[data-side=left] .ov').getBoundingClientRect(); return {x: r.left + OV_M, y: r.top + OV_M}`);
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: rr.x + 67 * z, y: rr.y + 150 * z, button: "right", buttons: 2, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rr.x + 67 * z, y: rr.y + 150 * z, button: "right", buttons: 0, clickCount: 1 });
   const menu = await ev(`const m = document.querySelector('#ctxMenu'); return m ? [...m.querySelectorAll('button')].map(b => b.textContent) : null`);

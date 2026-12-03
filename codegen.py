@@ -14,6 +14,7 @@ LCD_W, LCD_H = 135, 240
 SIDES = ("left", "right")
 MAX_LAYERS = 16
 MAX_TEXT = 40
+MAX_IMG_W, MAX_IMG_H = LCD_W * 4, LCD_H * 4  # placed size; only the on-screen crop reaches the firmware
 
 # name -> (C expression, max value). Max is used by bars/graphs/percent.
 SOURCES = {
@@ -40,8 +41,8 @@ class LayoutError(ValueError):
 
 def _int(v, lo, hi, default):
     try:
-        v = int(round(float(v)))
-    except (TypeError, ValueError):
+        v = math.floor(float(v) + 0.5)  # JS Math.round semantics (python round() is banker's rounding)
+    except (TypeError, ValueError, OverflowError):
         v = default
     return max(lo, min(hi, v))
 
@@ -234,15 +235,29 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
             return None
         info = images[asset]
         n["asset"] = asset
-        n["scale"] = _num(el.get("scale"), 0.05, 16, 1)
-        n["w"] = max(1, math.floor(info["w"] * n["scale"]))
-        n["h"] = max(1, math.floor(info["h"] * n["scale"]))
-        if n["w"] > LCD_W or n["h"] > LCD_H:
-            raise LayoutError(f"image {n['w']}x{n['h']} is bigger than the 135x240 screen; lower its scale")
+        # transform: flip (in source orientation), then rotate clockwise -- same order as the preview's CSS/canvas
+        n["rot"] = _choice(el.get("rot"), (0, 90, 180, 270), 0)
+        n["flipH"], n["flipV"], n["smooth"] = bool(el.get("flipH")), bool(el.get("flipV")), bool(el.get("smooth"))
+        sw, sh = (info["h"], info["w"]) if n["rot"] in (90, 270) else (info["w"], info["h"])
+        if el.get("w") is None or el.get("h") is None:  # older layouts: a scale factor
+            s = _num(el.get("scale"), 0.05, 16, 1)
+            w0, h0 = max(1, math.floor(sw * s)), max(1, math.floor(sh * s))
+        else:
+            w0, h0 = el.get("w"), el.get("h")
+        n["w"] = _int(w0, 1, MAX_IMG_W, sw)
+        n["h"] = _int(h0, 1, MAX_IMG_H, sh)
+        # may hang off the screen (at least 1px stays visible); only the visible part is converted and drawn,
+        # so the firmware never touches pixels outside the framebuffer
+        n["x"] = _int(el.get("x"), 1 - n["w"], LCD_W - 1, 0)
+        n["y"] = _int(el.get("y"), 1 - n["h"], LCD_H - 1, 0)
+        n["crop"] = (max(0, n["x"]), max(0, n["y"]), min(LCD_W, n["x"] + n["w"]), min(LCD_H, n["y"] + n["h"]))
         n["frames"] = info["frames"]
-        n["x"] = _int(el.get("x"), 0, LCD_W - n["w"], 0)
-        n["y"] = _int(el.get("y"), 0, LCD_H - n["h"], 0)
     return n
+
+
+def image_key(el: dict) -> tuple:
+    """Everything that changes the converted pixels of an image element."""
+    return (el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"])
 
 
 def resource_counts(norm: dict) -> dict:
@@ -252,7 +267,7 @@ def resource_counts(norm: dict) -> dict:
         a = 0
         for el in norm["screens"][side]["elements"]:
             if el["type"] == "image":
-                images.add((el["asset"], el["w"], el["h"], el["bg"]))
+                images.add(image_key(el))
                 a += el["frames"] > 1
             if "font" in el and not el["font"].startswith("px"):
                 fonts.add(el["font"])
@@ -659,13 +674,14 @@ def _element_c(el, bg, F, LH, image_syms, anim_slot):
         else:
             B.append(f"if (force) qp_rect(surface, {x}, {y}, {x + w - 1}, {y + h - 1}, {col}, false);")
     elif t == "image":
-        info = image_syms[(el["asset"], el["w"], el["h"], el["bg"])]
+        info = image_syms[image_key(el)]
         k = info["index"]
+        cx, cy = el["crop"][0], el["crop"][1]  # the asset holds only the visible part
         B += ["if (force) {", f"    if (!images[{k}]) images[{k}] = qp_load_image_mem({info['symbol']});", f"    if (images[{k}]) {{"]
         if el["frames"] > 1:
-            B.append(f"        anims[{anim_slot}] = qp_animate(surface, {el['x']}, {el['y']}, images[{k}]);")
+            B.append(f"        anims[{anim_slot}] = qp_animate(surface, {cx}, {cy}, images[{k}]);")
             anim_slot += 1
         else:
-            B.append(f"        qp_drawimage(surface, {el['x']}, {el['y']}, images[{k}]);")
+            B.append(f"        qp_drawimage(surface, {cx}, {cy}, images[{k}]);")
         B += ["    }", "}"]
     return B, anim_slot

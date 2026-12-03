@@ -57,8 +57,8 @@
   .elrow .eye { background: none; border: none; padding: 0 3px; color: var(--muted); }
   .empty { color: var(--muted); font-size: 12px; padding: 6px; }
 
-  .center { overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 18px; gap: 12px; }
-  .screens { display: flex; gap: 36px; align-items: flex-start; }
+  .center { overflow: auto; display: flex; flex-direction: column; align-items: safe center; padding: 18px; gap: 12px; }
+  .screens { display: flex; gap: 56px; align-items: flex-start; margin: 0 auto; padding: 0 12px; }
   .screen { display: flex; flex-direction: column; gap: 6px; align-items: center; }
   .screen .head { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
   .screen .head b { color: var(--text); letter-spacing: .06em; }
@@ -69,7 +69,7 @@
   .stage canvas.lcd { display: block; image-rendering: pixelated; width: 100%; height: 100%; }
   .stage .anims { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .stage .anims img { position: absolute; image-rendering: pixelated; }
-  .stage canvas.ov { position: absolute; inset: 0; cursor: default; touch-action: none; }
+  .stage canvas.ov { position: absolute; z-index: 2; cursor: default; touch-action: none; }
   .stage.drop { outline: 2px dashed var(--accent); outline-offset: 4px; }
   .hint { color: var(--muted); font-size: 12px; text-align: center; max-width: 640px; }
   kbd { background: var(--panel2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; }
@@ -127,7 +127,7 @@
   <button id="importBtn" title="Load a layout file (.json exported from the studio)">Import</button>
   <button id="exportBtn" title="Save layout + images + fonts to one file">Export</button>
   <select id="zoomSel" title="Zoom">
-    <option value="2">2×</option><option value="3" selected>3×</option><option value="4">4×</option>
+    <option value="auto" selected>Auto</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option>
   </select>
   <div class="sep"></div>
   <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
@@ -157,7 +157,7 @@
   <div class="center" id="center">
     <div class="screens" id="screens"></div>
     <div class="hint">
-      Drag to move · snaps to center &amp; other elements (<kbd>Alt</kbd> to skip) · <kbd>←↑→↓</kbd> nudge (<kbd>Shift</kbd> ×10)
+      Drag to move · snaps to center &amp; other elements (<kbd>Alt</kbd> to skip) · <kbd>←↑→↓</kbd> nudge (<kbd>Shift</kbd> ×10, <kbd>Alt</kbd> resize) · drag the square handles to resize
       · <kbd>Del</kbd> · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>X</kbd>/<kbd>C</kbd>/<kbd>V</kbd> · right-click menu · <kbd>[</kbd> <kbd>]</kbd> reorder
       · drop images onto a screen · <a href="#" id="helpLink" style="color:var(--accent)">more</a>
     </div>
@@ -211,10 +211,11 @@
     <div><b style="color:var(--text)">What you see is what gets flashed.</b> The preview draws with the real Pixellari bitmap fonts decoded from the firmware, the same clamping rules and the same RGB565 color math as the generated C code.</div>
     <div><b style="color:var(--text)">Accent color</b> follows your RGB matrix hue/saturation live, like the stock UI. Change it in the simulator to preview.</div>
     <div><b style="color:var(--text)">Show on layers</b> lets an element (e.g. a different character pose) appear only on some layers.</div>
-    <div><b style="color:var(--text)">Images</b>: PNG / GIF / WebP / APNG. Transparency is flattened onto the screen background. Pixel art stays crisp when scaled (nearest-neighbour). Animated images always draw on top of overlapping elements on the real screen.</div>
+    <div><b style="color:var(--text)">Why things stay inside the screen</b>: the display driver doesn't clip, so drawing past 135×240 would corrupt memory. Images may hang off the edges anyway: only the visible part is built into the firmware (the faded part outside the screen is cropped). Text and live widgets are redrawn at runtime and stay fully on screen.</div>
+    <div><b style="color:var(--text)">Images</b>: PNG / GIF / WebP / APNG. Fit / Fill screen / Stretch, pixel-perfect 1×–4×, flip, rotate and smooth scaling in the inspector. Transparency is flattened onto the screen background. Pixel art stays crisp when scaled (nearest-neighbour). Animated images always draw on top of overlapping elements on the real screen.</div>
     <div><b style="color:var(--text)">Dynamic elements</b> (values, locks, layer, bars…) repaint their own box with the background when they change, so avoid putting them over images.</div>
     <div><b style="color:var(--text)">Flashing</b>: Build, then hold BOOT / double-tap reset on one half, click Flash, repeat for the other half. Your Vial keymap is kept.</div>
-    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+X / Ctrl+C / Ctrl+V cut/copy/paste (across screens, tabs and reloads; paste an image or text copied from another app to add it) · right-click a screen for Paste here and more · [ ] move down/up the draw order · arrows nudge (Shift ×10) · Esc deselect · Ctrl+Enter build.</div>
+    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+X / Ctrl+C / Ctrl+V cut/copy/paste (across screens, tabs and reloads; paste an image or text copied from another app to add it) · right-click a screen for Paste here and more · [ ] move down/up the draw order · arrows nudge (Shift ×10) · Alt+arrows resize images/shapes/bars/graphs · drag handles to resize (image corners keep aspect; Shift toggles; Alt skips snapping) · Esc deselect · Ctrl+Enter build.</div>
   </div>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="helpClose">Close</button></div>
 </dialog>
@@ -238,8 +239,9 @@ const h = (tag, attrs = {}, ...kids) => {
   for (const kid of kids.flat()) if (kid != null && kid !== false) e.append(kid.nodeType ? kid : String(kid));
   return e;
 };
-const clampI = (v, lo, hi, d) => { v = Math.round(Number(v)); if (!Number.isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
-const clampN = (v, lo, hi, d) => { v = Number(v); if (!Number.isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
+// same rules as codegen._int/_num (null/garbage -> default, round half up)
+const clampI = (v, lo, hi, d) => { v = v == null || v === "" ? NaN : Math.round(Number(v)); if (!Number.isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
+const clampN = (v, lo, hi, d) => { v = v == null || v === "" ? NaN : Number(v); if (!Number.isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
 const cps = (s, n) => Array.from(String(s ?? "")).slice(0, n).join("");
 const uid = () => "e" + Math.random().toString(36).slice(2, 9);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -353,6 +355,20 @@ function elName(el) {
   return t;
 }
 
+const IMG_MAX_W = W * 4, IMG_MAX_H = H * 4;
+// source size after rotation (what "1×" means)
+function srcDims(el) { const i = S.images[el.asset] || { w: 1, h: 1 }; return el.rot === 90 || el.rot === 270 ? [i.h, i.w] : [i.w, i.h]; }
+const visibleRect = (el) => { const x0 = Math.max(0, el.x), y0 = Math.max(0, el.y); return { x: x0, y: y0, w: Math.min(W, el.x + el.w) - x0, h: Math.min(H, el.y + el.h) - y0 }; };
+// draw an image element's transform (flip, then rotate clockwise -- same order as server.flatten_image)
+function drawTransformed(ctx, img, el, x, y, z = 1) {
+  const [ow, oh] = el.rot === 90 || el.rot === 270 ? [el.h, el.w] : [el.w, el.h];
+  ctx.save();
+  ctx.translate((x + el.w / 2) * z, (y + el.h / 2) * z);
+  ctx.rotate((el.rot * Math.PI) / 180);
+  ctx.scale(el.flipH ? -1 : 1, el.flipV ? -1 : 1);
+  ctx.drawImage(img, (-ow / 2) * z, (-oh / 2) * z, ow * z, oh * z);
+  ctx.restore();
+}
 function layerExtent(el) { return el.mode === "current" ? el.cellW : (el.count - 1) * el.step + el.cellW; }
 
 function clampEl(el) {
@@ -385,14 +401,16 @@ function clampEl(el) {
       if (el.max !== undefined) el.max = clampI(el.max, 1, 1000, 150);
       if (el.every !== undefined) el.every = clampI(el.every, 1, 50, 1);
       break;
-    case "image": {
+    case "image": { // mirrors codegen: may hang off-screen (≥1px visible); only the visible crop is built
       const info = S.images[el.asset];
       if (!info) break;
-      el.scale = clampN(el.scale, 0.05, 16, 1);
-      const fit = Math.min(W / info.w, H / info.h);
-      if (Math.floor(info.w * el.scale) > W || Math.floor(info.h * el.scale) > H) el.scale = Math.floor(fit * 1000) / 1000;
-      el.w = Math.max(1, Math.floor(info.w * el.scale)); el.h = Math.max(1, Math.floor(info.h * el.scale));
-      el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0); break;
+      el.rot = [0, 90, 180, 270].includes(el.rot) ? el.rot : 0;
+      el.flipH = !!el.flipH; el.flipV = !!el.flipV; el.smooth = !!el.smooth;
+      const [sw, sh] = srcDims(el);
+      if (el.w == null || el.h == null) { const s = clampN(el.scale, 0.05, 16, 1); el.w = Math.max(1, Math.floor(sw * s)); el.h = Math.max(1, Math.floor(sh * s)); }
+      delete el.scale;
+      el.w = clampI(el.w, 1, IMG_MAX_W, sw); el.h = clampI(el.h, 1, IMG_MAX_H, sh);
+      el.x = clampI(el.x, 1 - el.w, W - 1, 0); el.y = clampI(el.y, 1 - el.h, H - 1, 0); break;
     }
   }
   return el;
@@ -468,14 +486,16 @@ function assetImg(id) {
   return imgCache[id];
 }
 function framePixels(el, bgHex) {
-  const key = `${el.asset}|${el.w}|${el.h}|${bgHex}`;
+  const key = `${el.asset}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${bgHex}`;
   if (frameCache[key]) return frameCache[key];
   const a = assetImg(el.asset);
   if (!a.ready) return null;
   const c = document.createElement("canvas"); c.width = el.w; c.height = el.h;
-  const ctx = c.getContext("2d"); ctx.imageSmoothingEnabled = false;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingEnabled = el.smooth; ctx.imageSmoothingQuality = "high";
   ctx.fillStyle = bgHex; ctx.fillRect(0, 0, el.w, el.h);
-  ctx.drawImage(a.img, 0, 0, el.w, el.h);
+  drawTransformed(ctx, a.img, el, 0, 0);
+  if (Object.keys(frameCache).length > 40) for (const k in frameCache) delete frameCache[k];
   return (frameCache[key] = ctx.getImageData(0, 0, el.w, el.h).data);
 }
 
@@ -612,15 +632,40 @@ function buildScreens() {
       h("div", { class: "bezel" }, stage)));
     setupStage(stage, side);
   }
-  applyZoom();
+  fitZoom();
+}
+// the overlay extends OV_M css px past the screen so off-screen parts of images and their handles stay reachable
+const OV_M = 48;
+// "auto": largest integer zoom where both screens fit the center column (2..5)
+function fitZoom() {
+  let z = +S.zoomPref;
+  if (S.zoomPref === "auto") {
+    const avail = $("#center").clientWidth - 36 - 24 - 56 - 2 * 24; // center padding, screens padding, gap, bezels
+    z = Math.max(2, Math.min(5, Math.floor(avail / (2 * W))));
+  }
+  if (z !== S.zoom || !$(".stage")?.style.width) { S.zoom = z; applyZoom(); }
 }
 function applyZoom() {
   for (const st of $$(".stage")) {
     st.style.width = W * S.zoom + "px"; st.style.height = H * S.zoom + "px";
-    const ov = $(".ov", st); ov.width = W * S.zoom * devicePixelRatio; ov.height = H * S.zoom * devicePixelRatio;
-    ov.style.width = W * S.zoom + "px"; ov.style.height = H * S.zoom + "px";
+    const ov = $(".ov", st), cw = W * S.zoom + 2 * OV_M, ch = H * S.zoom + 2 * OV_M;
+    ov.width = cw * devicePixelRatio; ov.height = ch * devicePixelRatio;
+    Object.assign(ov.style, { width: cw + "px", height: ch + "px", left: -OV_M + "px", top: -OV_M + "px" });
   }
   renderScreens();
+}
+
+const RESIZABLE = new Set(["image", "rect", "bar", "graph"]);
+const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
+// handle centers in overlay css px, pinned inside the overlay so huge images stay resizable
+function handlePositions(side) {
+  const el = S.sel && S.sel.side === side ? getEl(S.sel) : null;
+  if (!el || !RESIZABLE.has(el.type) || !visible(el)) return [];
+  const z = S.zoom, maxX = W * z + 2 * OV_M - 5, maxY = H * z + 2 * OV_M - 5;
+  return Object.entries(HANDLES).map(([k, [fx, fy]]) => ({
+    k, x: Math.max(5, Math.min(maxX, OV_M + (el.x + fx * el.w) * z)), y: Math.max(5, Math.min(maxY, OV_M + (el.y + fy * el.h) * z)),
+  }));
 }
 
 function renderScreens() {
@@ -641,10 +686,15 @@ function renderScreens() {
     $(".lcd", stage).getContext("2d").putImageData(new ImageData(R.px, W, H), 0, 0);
     // animated images: real panel repaints them on top every frame; show them animating
     const holder = $(".anims", stage);
-    const want = anims.map((el) => `${el.id}|${el.asset}|${el.x}|${el.y}|${el.w}|${el.h}|${scr.bg}|${S.zoom}`).join(";");
+    const want = anims.map((el) => `${el.id}|${el.asset}|${el.x}|${el.y}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${scr.bg}|${S.zoom}`).join(";");
     if (holder.dataset.key !== want) {
       holder.dataset.key = want; holder.innerHTML = "";
-      for (const el of anims) holder.append(h("img", { src: `/api/images/${el.asset}`, style: `left:${el.x * S.zoom}px;top:${el.y * S.zoom}px;width:${el.w * S.zoom}px;height:${el.h * S.zoom}px;background:${scr.bg}` }));
+      for (const el of anims) {
+        // same transform as drawTransformed: CSS applies scale (flip) first, then rotate
+        const z = S.zoom, [ow, oh] = el.rot % 180 ? [el.h, el.w] : [el.w, el.h];
+        holder.append(h("div", { style: `position:absolute;left:${el.x * z}px;top:${el.y * z}px;width:${el.w * z}px;height:${el.h * z}px;background:${scr.bg};overflow:hidden` },
+          h("img", { src: `/api/images/${el.asset}`, style: `left:${((el.w - ow) / 2) * z}px;top:${((el.h - oh) / 2) * z}px;width:${ow * z}px;height:${oh * z}px;image-rendering:${el.smooth ? "auto" : "pixelated"};transform:rotate(${el.rot}deg) scale(${el.flipH ? -1 : 1},${el.flipV ? -1 : 1})` })));
+      }
     }
     $(`.screen[data-side="${side}"] .head input`).value = scr.bg;
     $(`.screen[data-side="${side}"]`).classList.toggle("active", S.side === side);
@@ -654,9 +704,19 @@ function renderScreens() {
 
 function drawOverlay(side) {
   const ov = $(`.stage[data-side="${side}"] .ov`), ctx = ov.getContext("2d");
-  const z = S.zoom * devicePixelRatio;
+  const dpr = devicePixelRatio, z = S.zoom * dpr, m = OV_M * dpr;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
-  ctx.lineWidth = Math.max(1, devicePixelRatio);
+  // ghost of the selected image's off-screen part (cropped away at build time)
+  const sel = S.sel && S.sel.side === side ? getEl(S.sel) : null;
+  if (sel && sel.type === "image" && visible(sel) && assetImg(sel.asset).ready) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, ov.width, ov.height); ctx.rect(m, m, W * z, H * z); ctx.clip("evenodd");
+    ctx.globalAlpha = 0.28; ctx.imageSmoothingEnabled = sel.smooth;
+    ctx.translate(m, m); drawTransformed(ctx, assetImg(sel.asset).img, sel, sel.x, sel.y, z);
+    ctx.restore();
+  }
+  ctx.translate(m, m);
+  ctx.lineWidth = Math.max(1, dpr);
   for (const b of S.bboxes[side]) {
     const isSel = S.sel && S.sel.side === side && S.sel.id === b.id;
     const isHover = S.hover && S.hover.side === side && S.hover.id === b.id;
@@ -671,6 +731,27 @@ function drawOverlay(side) {
     if (g.axis === "x") { ctx.moveTo(g.v * z, 0); ctx.lineTo(g.v * z, H * z); } else { ctx.moveTo(0, g.v * z); ctx.lineTo(W * z, g.v * z); }
     ctx.stroke();
   }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (const hd of handlePositions(side)) {
+    ctx.fillStyle = "#0c0e14"; ctx.strokeStyle = "#5eb0ff";
+    ctx.fillRect((hd.x - 4) * dpr, (hd.y - 4) * dpr, 8 * dpr, 8 * dpr); ctx.strokeRect((hd.x - 4) * dpr + 0.5, (hd.y - 4) * dpr + 0.5, 8 * dpr - 1, 8 * dpr - 1);
+  }
+}
+
+// new box for a resize drag; corners keep aspect when `keep` (images by default, Shift toggles)
+function resizeBox(o, k, dx, dy, keep) {
+  let l = o.x, t = o.y, r = o.x + o.w, b = o.y + o.h;
+  if (k.includes("w")) l = Math.min(r - 1, l + dx);
+  if (k.includes("e")) r = Math.max(l + 1, r + dx);
+  if (k.includes("n")) t = Math.min(b - 1, t + dy);
+  if (k.includes("s")) b = Math.max(t + 1, b + dy);
+  if (keep && k.length === 2) {
+    let w = r - l, hh = b - t;
+    if (Math.abs(w / o.w) >= Math.abs(hh / o.h)) hh = Math.max(1, Math.round((w * o.h) / o.w)); else w = Math.max(1, Math.round((hh * o.w) / o.h));
+    if (k.includes("w")) l = r - w; else r = l + w;
+    if (k.includes("n")) t = b - hh; else b = t + hh;
+  }
+  return { x: l, y: t, w: r - l, h: b - t };
 }
 
 function hitTest(side, x, y) {
@@ -686,7 +767,9 @@ function hitTest(side, x, y) {
 
 function setupStage(stage, side) {
   const ov = $(".ov", stage);
-  const pt = (e) => { const r = ov.getBoundingClientRect(); return { x: (e.clientX - r.left) / S.zoom, y: (e.clientY - r.top) / S.zoom }; };
+  const css = (e) => { const r = ov.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const pt = (e) => { const c = css(e); return { x: (c.x - OV_M) / S.zoom, y: (c.y - OV_M) / S.zoom }; };
+  const handleAt = (e) => { const c = css(e); return handlePositions(side).find((hd) => Math.abs(hd.x - c.x) <= 6 && Math.abs(hd.y - c.y) <= 6)?.k; };
   ov.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     const p = pt(e), id = hitTest(side, p.x, p.y);
@@ -695,7 +778,14 @@ function setupStage(stage, side) {
   });
   ov.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    const p = pt(e); const id = hitTest(side, p.x, p.y);
+    const p = pt(e);
+    const hk = handleAt(e);
+    if (hk) {
+      const el = getEl(S.sel);
+      S.drag = { side, id: el.id, start: p, resize: hk, orig: { x: el.x, y: el.y, w: el.w, h: el.h }, moved: false };
+      ov.setPointerCapture(e.pointerId); return;
+    }
+    const id = hitTest(side, p.x, p.y);
     S.side = side;
     if (!id) { select(null); return; }
     select({ side, id });
@@ -708,9 +798,26 @@ function setupStage(stage, side) {
     if (!S.drag) {
       const id = hitTest(side, p.x, p.y); const hv = id ? { side, id } : null;
       if (JSON.stringify(hv) !== JSON.stringify(S.hover)) { S.hover = hv; drawOverlay(side); }
-      ov.style.cursor = id ? "move" : "default"; return;
+      const hk = handleAt(e);
+      ov.style.cursor = hk ? HANDLE_CURSOR[hk] : id ? "move" : "default"; return;
     }
     const d = S.drag; let dx = Math.round(p.x - d.start.x), dy = Math.round(p.y - d.start.y);
+    if (d.resize) {
+      const el = getEl({ side, id: d.id });
+      const keep = (el.type === "image" && el.lockAspect !== false) !== e.shiftKey;
+      let nb = resizeBox(d.orig, d.resize, dx, dy, keep);
+      S.guides[side] = [];
+      if (!e.altKey && !(keep && d.resize.length === 2)) { // snap the moving edges
+        const s = snapEdges(side, d.id, nb, d.resize);
+        nb = resizeBox(d.orig, d.resize, dx + s.dx, dy + s.dy, false); S.guides[side] = s.guides;
+      }
+      if (el.type !== "image") { // live widgets stay fully on screen
+        const l = Math.max(0, nb.x), t = Math.max(0, nb.y);
+        nb = { x: l, y: t, w: Math.min(W, nb.x + nb.w) - l, h: Math.min(H, nb.y + nb.h) - t };
+      }
+      Object.assign(el, nb); clampEl(el); d.moved = true;
+      renderScreens(); syncInspectorXY(); return;
+    }
     if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
     S.guides[side] = [];
     if (!e.altKey) { const s = snap(side, d.id, { ...d.box, x: d.box.x + dx, y: d.box.y + dy }); dx += s.dx; dy += s.dy; S.guides[side] = s.guides; }
@@ -730,6 +837,17 @@ function setupStage(stage, side) {
     const p = pt(e); S.side = side;
     addImages([...e.dataTransfer.files].filter((f) => f.type.startsWith("image/")), side, p);
   });
+}
+
+// snap the edges a resize handle moves to screen edges/center and other elements' edges
+function snapEdges(side, id, box, k) {
+  const xs = [0, Math.trunc(W / 2), W], ys = [0, H / 2, H];
+  for (const b of S.bboxes[side]) { if (b.id === id || b.box.ghost) continue; xs.push(b.box.x, b.box.x + b.box.w); ys.push(b.box.y, b.box.y + b.box.h); }
+  const near = (cands, v) => { let r = null; for (const c of cands) { const d = c - v; if (Math.abs(d) <= SNAP && (!r || Math.abs(d) < Math.abs(r.d))) r = { d, v: c }; } return r; };
+  const sx = k.includes("w") ? near(xs, box.x) : k.includes("e") ? near(xs, box.x + box.w) : null;
+  const sy = k.includes("n") ? near(ys, box.y) : k.includes("s") ? near(ys, box.y + box.h) : null;
+  const guides = []; if (sx) guides.push({ axis: "x", v: sx.v }); if (sy) guides.push({ axis: "y", v: sy.v });
+  return { dx: sx ? Math.round(sx.d) : 0, dy: sy ? Math.round(sy.d) : 0, guides };
 }
 
 // snap the moving box to screen edges/center and other elements' edges/centers
@@ -967,15 +1085,46 @@ function renderInspector() {
     }
     if (k === "scale") {
       const info = S.images[el.asset];
-      const sIn = h("input", { type: "number", step: "0.1", min: 0.05, max: 16, value: el.scale, oninput: (e) => { set("scale", e.target.value); const s = $("[data-imgsize]"); if (s) s.textContent = `${el.w}×${el.h}`; } });
-      const quick = h("div", { class: "alignbar" });
-      for (const s of [1, 2, 3, 4]) quick.append(h("button", { class: `icon${el.scale === s ? " on" : ""}`, onclick: () => { set("scale", s); renderInspector(); } }, `${s}×`));
-      quick.append(h("button", { class: "icon", title: "Largest size that fits", onclick: () => { set("scale", Math.min(W / info.w, H / info.h)); renderInspector(); } }, "Fit"));
-      box.append(field("Scale", sIn, quick));
+      const [sw, sh] = srcDims(el);
+      const place = (w, hh, center = true) => { // resize keeping the visual center (or top-left)
+        const cx = el.x + el.w / 2, cy = el.y + el.h / 2;
+        el.w = Math.max(1, Math.round(w)); el.h = Math.max(1, Math.round(hh));
+        if (center) { el.x = Math.round(cx - el.w / 2); el.y = Math.round(cy - el.h / 2); }
+        clampEl(el); commit(); renderAll();
+      };
+      const fill = (mode) => { // fit = whole image visible, fill = covers the screen (crops), stretch = exact screen
+        const s = mode === "fit" ? Math.min(W / sw, H / sh) : Math.max(W / sw, H / sh);
+        if (mode === "stretch") { el.w = W; el.h = H; } else { el.w = Math.max(1, Math.round(sw * s)); el.h = Math.max(1, Math.round(sh * s)); }
+        el.x = Math.trunc((W - el.w) / 2); el.y = Math.trunc((H - el.h) / 2); clampEl(el); commit(); renderAll();
+      };
+      const lock = el.lockAspect !== false;
+      const wIn = h("input", { type: "number", min: 1, max: IMG_MAX_W, value: el.w, onchange: (e) => place(+e.target.value, lock ? (+e.target.value * el.h) / el.w : el.h, false) });
+      const hIn = h("input", { type: "number", min: 1, max: IMG_MAX_H, value: el.h, onchange: (e) => place(lock ? (+e.target.value * el.w) / el.h : el.w, +e.target.value, false) });
+      box.append(field("Size", h("div", { class: "xy" }, "w", wIn, "h", hIn,
+        h("button", { class: `icon${lock ? " on" : ""}`, title: lock ? "Aspect locked (corner handles keep it; hold Shift to free)" : "Aspect free", onclick: () => { el.lockAspect = !lock; commit(); renderInspector(); } }, lock ? "🔗" : "⛓︎"))));
+      const fit = h("div", { class: "alignbar" },
+        h("button", { title: "Whole image visible, as large as possible", onclick: () => fill("fit") }, "Fit"),
+        h("button", { title: "Cover the whole screen, keeping aspect (edges get cropped)", onclick: () => fill("fill") }, "Fill screen"),
+        h("button", { title: "Exactly 135×240 (distorts)", onclick: () => fill("stretch") }, "Stretch"));
+      box.append(field("Screen", fit));
+      const px = h("div", { class: "alignbar" });
+      for (const s of [1, 2, 3, 4]) px.append(h("button", { class: `icon${el.w === sw * s && el.h === sh * s ? " on" : ""}`, title: `${s}× pixel-perfect (${sw * s}×${sh * s})`, onclick: () => place(sw * s, sh * s) }, `${s}×`));
+      px.append(h("button", { class: "icon", title: "Half size", onclick: () => place(el.w / 2, el.h / 2) }, "½"));
+      box.append(field("Pixel scale", px));
+      box.append(field("Transform", h("div", { class: "alignbar" },
+        h("button", { class: `icon${el.flipH ? " on" : ""}`, title: "Flip horizontally", onclick: () => { el.flipH = !el.flipH; commit(); renderAll(); } }, "⇋ Flip H"),
+        h("button", { class: `icon${el.flipV ? " on" : ""}`, title: "Flip vertically", onclick: () => { el.flipV = !el.flipV; commit(); renderAll(); } }, "⥮ Flip V"),
+        h("button", { class: "icon", title: "Rotate 90° clockwise (keeps the center)", onclick: () => {
+          const cx = el.x + el.w / 2, cy = el.y + el.h / 2;
+          el.rot = (el.rot + 90) % 360; [el.w, el.h] = [el.h, el.w];
+          el.x = Math.round(cx - el.w / 2); el.y = Math.round(cy - el.h / 2); clampEl(el); commit(); renderAll();
+        } }, `⟳ ${el.rot}°`))));
+      box.append(field("Smooth", h("label", { title: "Smooth scaling for photos; off keeps pixel art crisp" }, h("input", { type: "checkbox", checked: el.smooth, onchange: (e) => { el.smooth = e.target.checked; commit(); renderAll(); } }), " smooth scaling (photos)")));
       if (info) {
-        const bpp = { pal256: 1, pal16: 0.5, rgb565: 2 }[S.doc.format] || 1;
-        const est = Math.round(el.w * el.h * bpp * info.frames / 1024);
-        box.append(h("div", { class: "muted" }, h("span", { "data-imgsize": "" }, `${el.w}×${el.h}`), ` · source ${info.w}×${info.h} · ${info.frames} frame${info.frames > 1 ? "s" : ""} · ≈${est} KB flash (before compression)`));
+        const bpp = { pal256: 1, pal16: 0.5, rgb565: 2 }[S.doc.format] || 1, v = visibleRect(el);
+        const est = Math.round((v.w * v.h * bpp * info.frames) / 1024);
+        const cropped = v.w < el.w || v.h < el.h;
+        box.append(h("div", { class: "muted" }, `source ${info.w}×${info.h} · ${info.frames} frame${info.frames > 1 ? "s" : ""} · on screen ${v.w}×${v.h}${cropped ? " (rest is cropped)" : ""} · ≈${est} KB flash before compression`));
       }
       box.append(h("button", { onclick: () => { S.replaceTarget = { ...S.sel }; $("#imgFile").click(); } }, "Replace image…"));
       continue;
@@ -1095,7 +1244,7 @@ function renderWarnings() {
   }
   let flash = 0;
   const bpp = { pal256: 1, pal16: 0.5, rgb565: 2 }[S.doc.format] || 1;
-  for (const side of SIDES) for (const el of S.doc.screens[side].elements) if (el.type === "image" && !el.hidden && S.images[el.asset]) flash += el.w * el.h * bpp * S.images[el.asset].frames;
+  for (const side of SIDES) for (const el of S.doc.screens[side].elements) if (el.type === "image" && !el.hidden && S.images[el.asset]) { const v = visibleRect(el); flash += v.w * v.h * bpp * S.images[el.asset].frames; }
   if (flash > 1.4 * 1024 * 1024) items.push({ msg: `Images need ≈${(flash / 1048576).toFixed(1)} MB before compression: may not fit in flash. Try pal16, fewer frames or smaller scale.` });
   if (!items.length) p.append(h("div", { class: "okline" }, "✓ No problems found"));
   for (const it of items.slice(0, 30)) p.append(h("div", { class: "warn", title: it.side ? `On the ${it.side} screen` : "", onclick: () => it.id && select({ side: it.side, id: it.id }) }, `${it.side ? it.side[0].toUpperCase() + ": " : ""}${it.msg}`));
@@ -1309,6 +1458,7 @@ document.addEventListener("keydown", (e) => {
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (d) {
     e.preventDefault(); const el = getEl(S.sel), k = e.shiftKey ? 10 : 1;
+    if (e.altKey && RESIZABLE.has(el.type)) { el.w += d[0] * k; el.h += d[1] * k; clampEl(el); commit(el.id + "resize"); renderAll(); return; }
     el.x += d[0] * k; el.y += d[1] * k; clampEl(el); commit(el.id + "nudge"); renderScreens(); syncInspectorXY();
   }
 });
@@ -1322,7 +1472,8 @@ function wire() {
   $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
   $("#logClose").onclick = () => $("#logDlg").close();
   $("#helpLink").onclick = (e) => { e.preventDefault(); $("#helpDlg").showModal(); }; $("#helpClose").onclick = () => $("#helpDlg").close();
-  $("#zoomSel").onchange = (e) => { S.zoom = +e.target.value; try { localStorage.setItem("lcdZoom", S.zoom); } catch {} applyZoom(); };
+  $("#zoomSel").onchange = (e) => { S.zoomPref = e.target.value; try { localStorage.setItem("lcdZoom", S.zoomPref); } catch {} fitZoom(); };
+  window.addEventListener("resize", () => { if (S.zoomPref === "auto") fitZoom(); });
   for (const b of $$(".sideTab")) b.onclick = () => { S.side = b.dataset.side; renderAll(); renderPalette(); };
   $("#imgFile").onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = "";
@@ -1331,7 +1482,8 @@ function wire() {
       try {
         const dataUrl = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(files[0]); });
         const info = await api("POST", "/api/images", { dataUrl }); S.images[info.id] = info;
-        const el = getEl(ref); if (el) { el.asset = info.id; clampEl(el); commit(); renderAll(); }
+        const el = getEl(ref);
+        if (el) { el.asset = info.id; const [sw, sh] = srcDims(el); el.h = Math.max(1, Math.round((el.w * sh) / sw)); clampEl(el); commit(); renderAll(); } // keep width, new aspect
       } catch (err) { status(err.message, "err"); }
       return;
     }
@@ -1369,7 +1521,8 @@ function setDoc(layout) {
 
 (async function boot() {
   wire();
-  try { const z = +localStorage.getItem("lcdZoom"); if ([2, 3, 4].includes(z)) { S.zoom = z; $("#zoomSel").value = z; } } catch {}
+  S.zoomPref = "auto";
+  try { const z = localStorage.getItem("lcdZoom"); if (["auto", "2", "3", "4"].includes(z)) { S.zoomPref = z; $("#zoomSel").value = z; } } catch {}
   try {
     const [meta, presets, layout, images] = await Promise.all([api("GET", "/api/meta"), api("GET", "/api/presets"), api("GET", "/api/layout"), api("GET", "/api/images")]);
     await loadFonts();
