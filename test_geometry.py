@@ -26,9 +26,11 @@ C = "\n".join([
     "static int16_t qp_textwidth(painter_font_handle_t f, const char *s) { int w = 0; for (; *s; s++) w += W[(unsigned char)*s]; return w; }",
     "static const int16_t sin1000[360] = {" + ",".join(map(str, codegen.SIN_TABLE)) + "};",
     *codegen.LINE_PX_C, *codegen.POLAR_C, *codegen.MARQUEE_C,
+    codegen.MIX_U8_C,
     "int main(int argc, char **argv) {",
     "    if (!strcmp(argv[1], \"line\")) { line_px(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), 0, 0, 0); return 0; }",
     "    if (!strcmp(argv[1], \"polar\")) { int16_t x, y; polar(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), &x, &y); printf(\"%d %d\", x, y); return 0; }",
+    "    if (!strcmp(argv[1], \"mix\")) { printf(\"%u\", mix_u8(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]))); return 0; }",
     "    char out[48]; marquee_window(out, sizeof(out), argv[2], atoi(argv[3]), NULL, strtoul(argv[4], NULL, 10)); printf(\"%s\", out); return 0;",
     "}"])
 
@@ -56,8 +58,12 @@ with tempfile.TemporaryDirectory() as td:
                 assert run("marquee", text, maxw, step) == codegen.marquee_window(f18, text, maxw, step), (text, maxw, step)
                 n_marq += 1
 
+    for _ in range(500):  # idle -> hot colour blend: C integer division == python reference, both directions
+        a, b, lv = random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)
+        assert int(run("mix", a, b, lv)) == codegen.mix(a, b, lv), (a, b, lv)
+
     # a line drawn by the firmware never leaves the screen even if asked to (bounds guard in line_px)
     off = [tuple(map(int, t.split(","))) for t in run("line", -10, -10, 200, 300).split()]
     assert off and all(0 <= x < 135 and 0 <= y < 240 for x, y in off)
 
-print(f"OK  geometry: {n_line} lines, 400 polar points, {n_marq} marquee windows identical in compiled C and python (and JS, via test_preview)")
+print(f"OK  geometry: {n_line} lines, 400 polar points, {n_marq} marquee windows identical in compiled C and python, plus 500 colour mixes (and JS, via test_preview)")

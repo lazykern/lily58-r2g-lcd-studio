@@ -58,7 +58,7 @@ try {
   // add every element type through the palette buttons
   const before = await ev("return S.doc.screens.left.elements.length");
   await ev(`for (const b of document.querySelectorAll('#palette button')) if (!b.textContent.includes('Image')) b.click(); return 1`);
-  ok(await ev("return S.doc.screens.left.elements.length") === before + 16, "added all 15 non-image element types + layer badge");
+  ok(await ev("return S.doc.screens.left.elements.length") === before + 17, "added all 16 non-image element types + layer badge");
   const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
     const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
     S.sim.layer = 0; renderScreens(); return {w: b.w, accent: d[1] > 200 && d[2] > 200}`);
@@ -244,6 +244,26 @@ try {
   await mouse("mousePressed", mx, my); await mouse("mouseMoved", mx + 10 * bz, my + 5 * bz); await mouse("mouseMoved", mx + 30 * bz, my + 10 * bz); await mouse("mouseReleased", mx + 30 * bz, my + 10 * bz);
   const mv = await ev("const g = (id) => getEl({ side: 'left', id }); return { dx: g('a').x - 10, dy: g('a').y - 20, bdx: g('b').x - 50, bdy: g('b').y - 60 }");
   ok(mv.dx === mv.bdx && mv.dy === mv.bdy && mv.dx >= 29, `dragging one selected element moves the whole selection (${JSON.stringify(mv)})`);
+
+  // key map: 60 keys, lit while held, fading heat trail after release; accent per layer
+  const km = await ev(`
+    setDoc(JSON.parse(JSON.stringify(S.presets.typing.layout))); commit();
+    const el = S.doc.screens.right.elements.find((e) => e.type === 'keymap');
+    const g = keymapGeometry(el.pitch, el.gap);
+    const px = (i) => { const [rx, ry] = g.rects[i]; return [...document.querySelector('.stage[data-side=right] .lcd').getContext('2d').getImageData(el.x + rx + 1, el.y + ry + 1, 1, 1).data]; };
+    S.sim.down = new Set(); S.sim.keyUp = {}; S.sim.hold = false; renderScreens(); const idle = px(8);
+    S.sim.down.add(8); renderScreens(); const hot = px(8);
+    S.sim.down = new Set(); S.sim.keyUp = { 8: simNow() - 250 }; renderScreens(); const fading = px(8);
+    S.sim.keyUp = { 8: simNow() - 10000 }; renderScreens(); const cold = px(8);
+    S.sim.keyUp = {}; S.doc.accent = { mode: 'layer', fixed: '#ff0000', layers: { 0: '#ff0000', 1: '#00ff00' } };
+    S.sim.layer = 0; const h0 = accentHsv()[0]; S.sim.layer = 1; const h1 = accentHsv()[0]; S.sim.layer = 3; const h3 = accentHsv()[0]; S.sim.layer = 0;
+    S.doc.accent = { mode: 'fixed', fixed: '#0000ff' }; const hf = accentHsv();
+    S.doc.accent = { mode: 'rgb' }; const hr = accentHsv()[0] === S.sim.hue;
+    return { n: g.rects.length, w: g.w, h: g.h, idle, hot, fading, cold, h0, h1, h3, hf, hr }`);
+  ok(km.n === 60 && km.w <= 135 && km.h <= 60, `key map draws all ${km.n} keys in ${km.w}×${km.h}px`);
+  ok(km.hot[1] > 200 && km.hot[2] > 200 && km.idle[1] < 80, `held key lights up (idle ${km.idle.slice(0, 3)} → pressed ${km.hot.slice(0, 3)})`);
+  ok(km.fading[1] > km.idle[1] + 20 && km.fading[1] < km.hot[1] && km.cold.join() === km.idle.join(), `heat fades after release (${km.fading.slice(0, 3)}) and returns to idle`);
+  ok(km.h0 === 0 && km.h1 > 70 && km.h1 < 100 && km.h3 === 0 && km.hf[0] > 150 && km.hr, `accent: per-layer (${km.h0}/${km.h1}, unset layer → default ${km.h3}), fixed (${km.hf[0]}), follow RGB`);
 
   // File menu, saved layouts (save -> change -> load -> delete), firmware history dialog, guided flash dialog
   const fm = await ev(`

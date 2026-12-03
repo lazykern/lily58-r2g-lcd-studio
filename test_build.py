@@ -64,6 +64,7 @@ assert font["bpp"] == 2 and "" in font["glyphs"]
 E = lambda **kw: kw  # noqa: E731
 KITCHEN = {
     "format": "rgb565", "splash": False, "sleep": {"mins": 10},
+    "accent": {"mode": "layer", "fixed": "#ff8800", "layers": {"1": "#00ff88", "3": "not a color", "99": "#123456"}, "syncRgb": True},
     "screens": {
         "left": {"bg": "#101820", "elements": [
             E(type="text", text="Hi  there", font=font_id, align="left", x=2, y=0, color="#ffcc00"),
@@ -102,6 +103,8 @@ KITCHEN = {
             E(type="aclock", x=40, y=150, w=51, seconds=True),
             *[E(type="value", source=src, template="{}", font="px18", x=20, y=20 + 10 * i) for i, src in enumerate(("temp", "vol", "mediapos", "netdown", "netup", "uptime"))],
             *[E(type="lock", lock=k, font="px18", x=10, y=170 + 10 * i) for i, k in enumerate(("micmute", "playing", "paused"))],
+            E(type="keymap", x=2, y=100, pitch=5, gap=1, mode="heat", decay=40, idle="#101820", hot="accent"),
+            E(type="keymap", x=2, y=130, pitch=8, mode="press", hot="#ff8800", when={"layers": [1]}),
         ]},
         "right": {"bg": "#000000", "elements": [
             E(type="os", font="px24", x=67, y=0, names={"linux": "Tux"}),
@@ -118,7 +121,8 @@ KITCHEN = {
     },
 }
 HOSTILE = {
-    "format": "nope", "screens": {"left": {"bg": "red", "elements": [
+    "format": "nope", "accent": "garbage", "sleep": [1], "screens": {"left": {"bg": "red", "elements": [
+        E(type="keymap", pitch=999, gap=-4, x=-50, y=9999, decay=0, mode="nope"),
         E(type="text", text="x" * 500, font="missing", x=-99, y=99999),
         E(type="bar", x="NaN", y=None, w=9999, h=-5),
         E(type="graph", w=0, h=0),

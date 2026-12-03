@@ -46,6 +46,8 @@ texts = ["LAYER", "WPM:72", "Hello ☃ world", "~`!@#$%^&*()", "éè"]
 clocks = ["HH:mm", "HH:mm:ss", "h:mm A", "hh A", "ddd D MMM", "DD/MM/YYYY", "YY-M-D", "[Today:] H.mm ☃ 5%", "[MMM]MMM"]
 
 
+KEYMAPS = [(p, g) for p in (4, 5, 6, 7, 8) for g in (0, 1, 2)]
+MIXES = [(random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)) for _ in range(400)] + [(0, 255, 255), (255, 0, 255), (10, 10, 128), (200, 40, 128)]
 RINGS = [(40, 5, "gauge"), (60, 6, "full"), (31, 15, "half"), (8, 1, "gauge"), (135, 30, "gauge"), (51, 25, "full"), (21, 1, "full")]
 POLAR = [(random.randint(0, 134), random.randint(0, 239), random.randint(0, 67), random.randint(-400, 800)) for _ in range(300)]
 LINES = [(random.randint(0, 134), random.randint(0, 239), random.randint(0, 134), random.randint(0, 239)) for _ in range(120)] + [(5, 5, 5, 5), (0, 0, 134, 0), (3, 9, 3, 2)]
@@ -78,12 +80,14 @@ globalThis.fetch = () => Promise.reject(new Error("offline")); globalThis.device
 globalThis.ImageData = class {}; globalThis.Image = class {};
 """ + script + """
 const input = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8"));
-S.fonts = Object.fromEntries(input.fonts.map((f) => [f.id, f])); S.images = input.images;
+S.fonts = Object.fromEntries(input.fonts.map((f) => [f.id, f])); S.images = input.images; S.keys = input.keys;
 const out = {
   rgb: input.hsv.map((x) => hsvToRgb(x)),
   hsv: input.colors.map(hexToHsv),
   els: input.els.map((e) => clampEl(JSON.parse(JSON.stringify(e)))),
   widths: input.texts.map((t) => { const f = S.fonts.px18; const s = sanitize(f, t); return [s, textWidth(f, s)]; }),
+  keymaps: input.keymaps.map(([p, g]) => keymapGeometry(p, g)),
+  mixes: input.mixes.map(([a, b, lv]) => mixU8(a, b, lv)),
   rings: input.rings.map(([d, t, shape]) => ringPixels(d, t, ...SHAPES[shape])),
   polar: input.polar.map(([cx, cy, len, deg]) => polar(cx, cy, len, deg)),
   lines: input.lines.map(([a, b, c, e]) => linePixels(a, b, c, e)),
@@ -99,7 +103,7 @@ hsv_rows = [list(map(int, ln.split())) for ln in subprocess.run([colortest], cap
 with tempfile.TemporaryDirectory() as td:
     (Path(td) / "h.js").write_text(harness)
     (Path(td) / "in.json").write_text(json.dumps({"fonts": font_list, "images": images, "els": els, "colors": colors, "texts": texts, "hsv": [r[:3] for r in hsv_rows], "clocks": clocks,
-                                       "rings": RINGS, "polar": POLAR, "lines": LINES, "aclocks": ACLOCKS, "marquee": MARQ, "slides": SLIDES}))
+                                       "keys": [list(k) for k in codegen.KEYS], "keymaps": KEYMAPS, "mixes": MIXES, "rings": RINGS, "polar": POLAR, "lines": LINES, "aclocks": ACLOCKS, "marquee": MARQ, "slides": SLIDES}))
     res = subprocess.run(["node", str(Path(td) / "h.js"), str(Path(td) / "in.json")], capture_output=True, text=True)
     if res.returncode:
         sys.exit(res.stderr)
@@ -118,6 +122,13 @@ for f, (ph, t1, t2) in zip(clocks, out["clocks"]):
     assert t1 == ref_clock(f, (2026, 1, 5, 0, 9, 7, 3)), (f, t1)      # Mon 5 Jan 2026 09:07:03
     assert t2 == ref_clock(f, (2026, 12, 27, 6, 23, 59, 59)), (f, t2)  # Sun 27 Dec 2026 23:59:59
 
+# key map geometry and colour mix
+for (pitch, gap), js in zip(KEYMAPS, out["keymaps"]):
+    rects, w, h = codegen.keymap_geometry(pitch, gap)
+    assert [tuple(r) for r in js["rects"]] == rects and (js["w"], js["h"]) == (w, h), (pitch, gap)
+    assert w <= 135 and all(r[2] >= 1 and r[3] >= 1 for r in rects)
+for (a, b, lv), js in zip(MIXES, out["mixes"]):
+    assert js == codegen.mix(a, b, lv), (a, b, lv, js, codegen.mix(a, b, lv))
 # geometry (ring/analog clock/marquee/slideshow): JS must equal the python reference exactly
 for (d, t, shape), js in zip(RINGS, out["rings"]):
     ref = codegen.ring_pixels(d, t, *codegen.SHAPES[shape])
@@ -181,4 +192,4 @@ for raw, js in zip(els, out["els"]):
     checked += 1
 print(f"OK  preview matches firmware: {len(hsv_rows)} colors vs color.c, {len(colors)} hex->hsv, {len(texts)} text widths, {checked} fuzzed elements, "
       f"{len(clocks)} clock formats (JS + compiled C), {len(RINGS)} rings, {len(ACLOCKS)} analog clocks, {len(MARQ)} marquee windows, "
-      f"{len(POLAR)} polar points, {len(LINES)} lines (JS == python)")
+      f"{len(POLAR)} polar points, {len(LINES)} lines, {len(KEYMAPS)} key map sizes, {len(MIXES)} colour mixes (JS == python)")

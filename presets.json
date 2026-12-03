@@ -888,5 +888,184 @@
         }
       }
     }
+  },
+  "typing": {
+    "name": "Typing heatmap",
+    "description": "Live key map on both screens, WPM ring and peak, session key count (key map shows keys from both halves)",
+    "layout": {
+      "format": "pal256",
+      "splash": true,
+      "screens": {
+        "left": {
+          "bg": "#05070d",
+          "elements": [
+            {
+              "id": "t1",
+              "type": "layername",
+              "names": [
+                "BASE",
+                "LOWER",
+                "RAISE",
+                "ADJUST"
+              ],
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 10,
+              "color": "accent"
+            },
+            {
+              "id": "t2",
+              "type": "ring",
+              "name": "WPM ring",
+              "source": "wpm",
+              "max": 120,
+              "x": 17,
+              "y": 52,
+              "w": 101,
+              "h": 101,
+              "thickness": 10,
+              "shape": "gauge",
+              "color": "accent",
+              "track": "#1b2230"
+            },
+            {
+              "id": "t3",
+              "type": "value",
+              "source": "wpm",
+              "template": "{}",
+              "font": "px24",
+              "align": "center",
+              "x": 67,
+              "y": 86,
+              "color": "#ffffff"
+            },
+            {
+              "id": "t4",
+              "type": "text",
+              "text": "WPM",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 112,
+              "color": "#6b7280"
+            },
+            {
+              "id": "t5",
+              "type": "value",
+              "source": "peakwpm",
+              "template": "peak {}",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 176,
+              "color": "#6b7280"
+            },
+            {
+              "id": "t6",
+              "type": "value",
+              "source": "keys",
+              "template": "{} keys",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 204,
+              "color": "#6b7280"
+            }
+          ]
+        },
+        "right": {
+          "bg": "#05070d",
+          "elements": [
+            {
+              "id": "t7",
+              "type": "keymap",
+              "mode": "heat",
+              "pitch": 8,
+              "gap": 1,
+              "decay": 12,
+              "idle": "#1b2230",
+              "hot": "accent",
+              "x": 2,
+              "y": 20
+            },
+            {
+              "id": "t8",
+              "type": "graph",
+              "name": "WPM history",
+              "source": "wpm",
+              "max": 120,
+              "x": 6,
+              "y": 100,
+              "w": 123,
+              "h": 60,
+              "color": "accent",
+              "every": 5
+            },
+            {
+              "id": "t9",
+              "type": "lock",
+              "lock": "capsword",
+              "label": "CAPS WORD",
+              "labelOff": "",
+              "font": "px18",
+              "align": "center",
+              "x": 67,
+              "y": 176,
+              "color": "accent",
+              "offColor": "#05070d"
+            },
+            {
+              "id": "t10",
+              "type": "lock",
+              "lock": "shift",
+              "label": "SFT",
+              "font": "px18",
+              "align": "center",
+              "x": 17,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "t11",
+              "type": "lock",
+              "lock": "ctrl",
+              "label": "CTL",
+              "font": "px18",
+              "align": "center",
+              "x": 50,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "t12",
+              "type": "lock",
+              "lock": "alt",
+              "label": "ALT",
+              "font": "px18",
+              "align": "center",
+              "x": 84,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            },
+            {
+              "id": "t13",
+              "type": "lock",
+              "lock": "gui",
+              "label": "GUI",
+              "font": "px18",
+              "align": "center",
+              "x": 117,
+              "y": 214,
+              "color": "accent",
+              "offColor": "#374151"
+            }
+          ]
+        }
+      }
+    }
   }
 }

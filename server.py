@@ -25,7 +25,7 @@ from pathlib import Path
 # Run inside the qmk CLI's environment: it has Pillow plus milc, which qmk.painter_qff (font rendering) needs.
 QMK_PY = Path.home() / ".local/share/uv/tools/qmk/bin/python"
 if QMK_PY.exists() and Path(sys.executable).absolute() != QMK_PY.absolute():
-    os.execv(str(QMK_PY), [str(QMK_PY), *sys.argv])
+    os.execv(str(QMK_PY), [str(QMK_PY), *sys.orig_argv[1:]])  # keeps -c / -m / flags intact
 from PIL import Image, ImageSequence  # noqa: E402
 
 import codegen
@@ -46,6 +46,10 @@ KEYMAP_DIR = QMK_HOME / "keyboards" / KEYBOARD / "keymaps" / KEYMAP
 ASSETS_DIR = KEYMAP_DIR / "assets"
 UF2_PATH = QMK_HOME / "mechboards_lily58_r2g_vial.uf2"
 BUILTIN_FONT_DIR = QMK_HOME / "keyboards/mechboards/common/qp_font"
+try:  # physical key positions for the key-map element (bit i of the key mask = KEYS[i])
+    codegen.load_keys(QMK_HOME / "keyboards" / KEYBOARD / "keyboard.json")
+except (OSError, KeyError, ValueError) as exc:
+    print(f"warning: key layout not loaded ({exc}); the key map element is unavailable", file=sys.stderr)
 PORT = 8765
 MAX_BODY = 64 * 1024 * 1024
 MAX_FRAMES = 200
@@ -594,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._bytes((STUDIO_DIR / "index.html").read_bytes(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if p == "/api/meta":
                 return self._json(200, {
-                    "rgbModes": rgb_mode_names(), "backlightLevels": BACKLIGHT_LEVELS,
+                    "rgbModes": rgb_mode_names(), "backlightLevels": BACKLIGHT_LEVELS, "keys": [list(k) for k in codegen.KEYS],
                     "uf2Exists": UF2_PATH.exists(), "customActive": (KEYMAP_DIR / "custom_display.c").exists(),
                 })
             if p == "/api/fonts":

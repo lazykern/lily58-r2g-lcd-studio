@@ -59,7 +59,7 @@ MOD_MASKS = {"shift": "MOD_MASK_SHIFT", "ctrl": "MOD_MASK_CTRL", "alt": "MOD_MAS
 OS_KEYS = ("macos", "ios", "windows", "linux", "unsure")
 OS_DEFAULT = {"macos": "MacOS", "ios": "Apple", "windows": "Windows", "linux": "Linux", "unsure": "Unsure"}
 ALIGN = {"left": 0, "center": 1, "right": 2}
-TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock", "ptext", "ring", "aclock", "encoder")
+TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock", "ptext", "ring", "aclock", "encoder", "keymap")
 TEXTLIKE = ("text", "value", "layername", "lock", "os", "rgbmode", "clock", "ptext", "encoder")
 
 # clock format tokens (longest first, same regex in index.html); [literal] escapes letters
@@ -217,6 +217,31 @@ def ring_pixels(d: int, t: int, start: float, sweep: float) -> list[tuple[int, i
 
 SHAPES = {"full": (0, 360), "gauge": (-135, 270), "half": (-90, 180)}
 
+# physical keys (row, col, x, y, w, h in key units), filled from keyboard.json by server.py; bit i of the key mask = KEYS[i]
+KEYS: list[tuple] = []
+
+
+def load_keys(keyboard_json) -> list[tuple]:
+    import json
+    layout = json.load(open(keyboard_json))["layouts"]["LAYOUT"]["layout"]
+    KEYS[:] = [(k["matrix"][0], k["matrix"][1], k["x"], k["y"], k.get("w", 1), k.get("h", 1)) for k in layout]
+    return KEYS
+
+
+def keymap_geometry(pitch: int, gap: int) -> tuple[list[tuple], int, int]:
+    """Key rectangles (x, y, w, h) relative to the element, plus its total width/height. Preview mirrors this."""
+    rects = []
+    for _, _, kx, ky, kw, kh in KEYS:
+        rx, ry = math.floor(kx * pitch + 0.5), math.floor(ky * pitch + 0.5)
+        rects.append((rx, ry, max(1, math.floor(kw * pitch + 0.5) - gap), max(1, math.floor(kh * pitch + 0.5) - gap)))
+    return rects, max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
+
+
+def mix(a: int, b: int, level: int) -> int:
+    """a + (b - a) * level / 255 with C integer division (truncates toward zero): key colour between idle and hot."""
+    d = (b - a) * level
+    return a + (d // 255 if d >= 0 else -((-d) // 255))
+
 
 def _div_round(num: int, den: int) -> int:  # round half away from zero (same helper in C and JS)
     return (num + den // 2) // den if num >= 0 else -((-num + den // 2) // den)
@@ -313,6 +338,20 @@ def _layers_mask(v) -> int:
 # ---------------------------------------------------------------------------------------------------------------------
 # normalization
 
+def _accent(v) -> dict:
+    """Where the 'accent' colour comes from: the RGB lighting (default), one fixed colour, or a colour per layer."""
+    v = v if isinstance(v, dict) else {}
+    mode = _choice(v.get("mode"), ("rgb", "fixed", "layer"), "rgb")
+    fixed = _color(v.get("fixed"), "#38bdf8")
+    fixed = fixed if fixed != "accent" else "#38bdf8"
+    layers = v.get("layers") if isinstance(v.get("layers"), dict) else {}
+    table = []
+    for i in range(MAX_LAYERS):
+        c = _color(layers.get(str(i)), fixed)
+        table.append(qmk_hsv(fixed if c == "accent" else c).split(", ")[:2])
+    return {"mode": mode, "fixed": qmk_hsv(fixed).split(", ")[:2], "table": table, "syncRgb": bool(v.get("syncRgb")) and mode != "rgb"}
+
+
 def normalize(layout: dict, fonts: dict, images: dict) -> dict:
     """Return a clean copy of the layout with every value clamped/validated.
 
@@ -324,6 +363,7 @@ def normalize(layout: dict, fonts: dict, images: dict) -> dict:
     out = {
         "format": _choice(layout.get("format"), ("pal256", "pal16", "rgb565"), "pal256"),
         "splash": bool(layout.get("splash", True)),
+        "accent": _accent(layout.get("accent")),
         "sleepMins": _int((layout.get("sleep") or {}).get("mins") if isinstance(layout.get("sleep"), dict) else 0, 0, 600, 0),
         "screens": {},
     }
@@ -444,6 +484,20 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         h = lh + (2 if n["style"] == "underline" else 0)
         n["x"] = _int(el.get("x"), 0, LCD_W - total_w, 0)
         n["y"] = _int(el.get("y"), 0, LCD_H - h, 0)
+    elif t == "keymap":
+        if not KEYS:
+            raise LayoutError("key layout unknown (keyboard.json not loaded)")
+        n["pitch"] = _int(el.get("pitch"), 4, 8, 8)
+        n["gap"] = _int(el.get("gap"), 0, max(0, n["pitch"] // 2), 1)
+        rects, kw, kh = keymap_geometry(n["pitch"], n["gap"])
+        n["w"], n["h"] = kw, kh
+        n["x"] = _int(el.get("x"), 0, LCD_W - kw, (LCD_W - kw) // 2)
+        n["y"] = _int(el.get("y"), 0, LCD_H - kh, 0)
+        n["mode"] = _choice(el.get("mode"), ("press", "heat"), "heat")
+        n["decay"] = _int(el.get("decay"), 1, 255, 16)  # heat lost per 100 ms
+        n["idle"] = _color(el.get("idle"), "#2a3040")
+        n["hot"] = _color(el.get("hot"), "accent")
+        n["rects"] = [(n["x"] + rx, n["y"] + ry, rw, rh) for rx, ry, rw, rh in rects]
     elif t in ("ring", "aclock"):
         n["w"] = _int(el.get("w"), 8, LCD_W, 60)
         n["h"] = _int(el.get("h"), 8, LCD_W, n["w"])
@@ -567,6 +621,8 @@ __attribute__((unused)) static void polar(int16_t cx, int16_t cy, int16_t len, i
 }
 """.strip().splitlines()
 
+MIX_U8_C = "static uint8_t mix_u8(int a, int b, uint8_t lv) { return a + (b - a) * lv / 255; }  // a..b by lv/255, truncating like python mix()"
+
 HID_ID = 0x5C  # raw HID command id for companion packets (VIA uses 0x01-0x13, Vial 0xFE)
 
 # Keyboard state the screens need but only the USB (master) half knows -- modifiers, Caps Word, key count and the
@@ -590,6 +646,9 @@ static char           slot_text[{N_SLOTS}][29];  // companion text slots (ASCII)
 static uint8_t        slot_dirty;                 // master: slots not yet copied to the other half
 static uint32_t       host_rx, host_sod;          // master: when the last companion packet arrived, its seconds-of-day
 static bool           host_seen;
+#ifdef STUDIO_KEYMAP
+static uint8_t        keymask[8];  // bit i = key i of the layout is held (the master sees both halves' matrices)
+#endif
 
 // companion packets (32 bytes), data[0] = 0x{HID_ID:02X}:
 //   type 1: [id, 1, flags, year lo, year hi, month, day, wday, hour, min, sec, cpu%, ram%, temp C, vol%, mic muted,
@@ -643,9 +702,18 @@ static void studio_text_slave(uint8_t in_len, const void *in, uint8_t out_len, v
     }}
 }}
 
+#ifdef STUDIO_KEYMAP
+static void studio_keys_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {{
+    if (in_len == sizeof(keymask)) memcpy(keymask, in, sizeof(keymask));
+}}
+#endif
+
 void keyboard_post_init_user(void) {{
     transaction_register_rpc(STUDIO_SYNC, studio_sync_slave);
     transaction_register_rpc(STUDIO_TEXT, studio_text_slave);
+#ifdef STUDIO_KEYMAP
+    transaction_register_rpc(STUDIO_KEYS, studio_keys_slave);
+#endif
 }}
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {{
@@ -678,10 +746,28 @@ void housekeeping_task_user(void) {{
         st.min       = sod / 60 % 60;
         st.sec       = sod % 60;
     }}
+#ifdef STUDIO_KEYMAP
+    static uint8_t  keys_sent[8];
+    static uint32_t keys_ok;
+    uint8_t         m[8] = {{0}};
+    for (uint8_t i = 0; i < STUDIO_NKEYS; i++) {{
+        if (matrix_get_row(key_rc[i][0]) & ((matrix_row_t)1 << key_rc[i][1])) m[i >> 3] |= 1 << (i & 7);
+    }}
+    memcpy(keymask, m, sizeof(m));
+#endif
     static studio_state_t sent;
     static uint32_t       last_try, last_ok;
-    if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms, state first, then pending text slots
+    if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms: key mask first, then state, then pending text slots
     last_try = timer_read32();
+#ifdef STUDIO_KEYMAP
+    if (memcmp(keys_sent, keymask, sizeof(keymask)) != 0 || timer_elapsed32(keys_ok) >= 1000) {{
+        if (transaction_rpc_send(STUDIO_KEYS, sizeof(keymask), keymask)) {{
+            memcpy(keys_sent, keymask, sizeof(keymask));
+            keys_ok = last_try;
+        }}
+        return;
+    }}
+#endif
     if (memcmp(&sent, &st, sizeof(st)) != 0 || timer_elapsed32(last_ok) >= 1000) {{
         if (transaction_rpc_send(STUDIO_SYNC, sizeof(st), &st)) {{
             sent    = st;
@@ -821,6 +907,11 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
             "}",
         ]
 
+    acc = norm["accent"]
+    acc_h, acc_s = {"rgb": ("rgb_matrix_get_hue()", "rgb_matrix_get_sat()"), "fixed": (acc["fixed"][0], acc["fixed"][1]),
+                    "layer": ("acc_tbl[cur_layer][0]", "acc_tbl[cur_layer][1]")}[acc["mode"]]
+    if acc["mode"] == "layer":
+        L.append("static const uint8_t acc_tbl[16][2] = {" + ",".join("{%s,%s}" % tuple(r) for r in acc["table"]) + "};  // accent hue/sat per layer")
     # element drawing first: whether the synced state / hooks are needed depends on what the elements use
     anim_slot, D, conds = 0, [], {}
     for side in SIDES:
@@ -839,7 +930,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
                 D.append("    }")
         D.append("}")
     code = "\n".join(D) + "\n".join(c for s in SIDES for c in conds[s])
-    uses_state = "st." in code
+    uses_state = "st." in code or "keymask[" in code
     uses_peak = "peak_wpm" in code
     if "months[" in code:
         L.append("static const char *const months[] = {" + ", ".join(c_str(m) for m in MONTHS) + "};")
@@ -851,8 +942,14 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         L += LINE_PX_C
     if "polar(" in code:
         L += ["static const int16_t sin1000[360] = {" + ",".join(map(str, SIN_TABLE)) + "};"] + POLAR_C
+    if "mix_u8(" in code:
+        L.append(MIX_U8_C)
     if uses_peak:
         L.append("static uint8_t peak_wpm;")
+    uses_keymap = "keymask[" in code
+    if uses_keymap:
+        L += ["#define STUDIO_KEYMAP 1", f"#define STUDIO_NKEYS {len(KEYS)}",
+              f"static const uint8_t key_rc[STUDIO_NKEYS][2] = {{{','.join('{%d,%d}' % (k[0], k[1]) for k in KEYS)}}};  // matrix row, col of key i"]
     if uses_state:
         L += STATE_C
     L += D
@@ -904,12 +1001,15 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "    } else {",
         *[f"        vis[{i}] = {c};" for i, c in enumerate(conds["right"]) if c != "true"],
         "    }",
-        "    bool force = !ready || acc_h != rgb_matrix_get_hue() || acc_s != rgb_matrix_get_sat() || memcmp(vis, vis_prev, sizeof(vis));",
+        f"    uint8_t new_h = {acc_h}, new_s = {acc_s};",
+        "    bool force = !ready || acc_h != new_h || acc_s != new_s || memcmp(vis, vis_prev, sizeof(vis));",
         "    memcpy(vis_prev, vis, sizeof(vis));",
         "    if (force) {",
         "        ready = true;",
-        "        acc_h = rgb_matrix_get_hue();",
-        "        acc_s = rgb_matrix_get_sat();",
+        *(["        if (ready && (acc_h != new_h || acc_s != new_s)) rgb_matrix_sethsv_noeeprom(new_h, new_s, rgb_matrix_get_val());  // key lighting follows the accent"]
+          if norm["accent"]["syncRgb"] else []),
+        "        acc_h = new_h;",
+        "        acc_s = new_s;",
     ]
     if n_anim_slots:
         L.append("        stop_anims();")
@@ -934,7 +1034,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define QUANTUM_PAINTER_CONCURRENT_ANIMATIONS {max(4, res['anims'])}",
     ]
     if uses_state:
-        cfg.append("#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT")
+        cfg.append("#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT" + (", STUDIO_KEYS" if uses_keymap else ""))
     return "\n".join(L), "\n".join(cfg) + "\n"
 
 
@@ -1008,6 +1108,30 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             f"        if (want) text_at(&sp, {ax}, {y}, {al}, {font}, label, {fg}, {bg});",
             f"        else text_at(&sp, {ax}, {y}, {al}, {font}, label, {off}, {bg});",
             "    }",
+            "}",
+        ]
+    elif t == "keymap":
+        rects = ",".join("{" + ",".join(map(str, r)) + "}" for r in el["rects"])
+        idle, hot = qmk_hsv(el["idle"]), qmk_hsv(el["hot"])
+        hot_c = hot.split(", ")
+        n = len(el["rects"])
+        B += [
+            "{",
+            f"    static const uint8_t k[{n}][4] = {{{rects}}};",
+            f"    static uint8_t level[{n}];",
+            "    static bool    init;",
+            "    if (force) init = false;",
+            f"    uint8_t is, iv, hh = {hot_c[0]}, hs = {hot_c[1]}, hv = {hot_c[2]};",
+            f"    {{ uint8_t t[3] = {{{idle}}}; is = t[1]; iv = t[2]; }}  // idle hue is unused: the key keeps the pressed colour's hue",
+            f"    for (uint8_t i = 0; i < {n}; i++) {{",
+            "        bool    down = keymask[i >> 3] & (1 << (i & 7));",
+            f"        uint8_t lv   = down ? 255 : {'(level[i] > ' + str(el['decay']) + ' ? level[i] - ' + str(el['decay']) + ' : 0)' if el['mode'] == 'heat' else '0'};",
+            "        if (!init || lv != level[i]) {",
+            "            level[i] = lv;",
+            "            fill(k[i][0], k[i][1], k[i][2], k[i][3], hh, mix_u8(is, hs, lv), mix_u8(iv, hv, lv));",
+            "        }",
+            "    }",
+            "    init = true;",
             "}",
         ]
     elif t == "ring":

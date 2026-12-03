@@ -350,12 +350,21 @@ const S = {
   sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
     capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true,
     temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0,
-    slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""] },
+    slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""], down: new Set(), keyUp: {}, hold: false },
   graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
   building: false, lastBuild: null,
 };
 
-const accentHsv = () => [S.sim.hue, S.sim.sat, 255];
+// accent colour: the RGB lighting (default), one fixed colour, or one per layer (mirrors codegen._accent)
+function accentHsv() {
+  const a = S.doc && S.doc.accent;
+  if (a && a.mode === "fixed") { const [hh, ss] = hexToHsv(/^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8"); return [hh, ss, 255]; }
+  if (a && a.mode === "layer") {
+    const fixed = /^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8", c = a.layers && /^#[0-9a-f]{6}$/i.test(a.layers[S.sim.layer]) ? a.layers[S.sim.layer] : fixed;
+    const [hh, ss] = hexToHsv(c); return [hh, ss, 255];
+  }
+  return [S.sim.hue, S.sim.sat, 255];
+}
 const hsvOf = (spec) => (spec === "accent" ? accentHsv() : hexToHsv(spec || "#ffffff"));
 const fontOf = (id) => S.fonts[id] || S.fonts.px18;
 
@@ -370,6 +379,7 @@ const srcVal = (src) => ({ wpm: S.sim.wpm, peakwpm: S.sim.peakwpm, keys: S.sim.k
   speed: S.sim.speed, backlight: S.sim.bl, layer: S.sim.layer + 1, cpu: S.sim.cpu, ram: S.sim.ram, temp: S.sim.temp, vol: S.sim.vol, mediapos: S.sim.mediapos,
   netdown: S.sim.netdown, netup: S.sim.netup }[src]);
 // ms since the (simulated) keyboard booted: drives marquee, blink, page cycling, slideshows and the uptime clock
+const HELD_KEYS = [7, 8, 20, 21, 33, 46]; // keys shown as held by the "Hold some keys" preview checkbox
 const T0 = performance.now();
 const simNow = () => performance.now() - T0 + (S.sim.uptimeOffset || 0);
 // indicators (mirror codegen.LOCKS); modifiers / Caps Word come from the USB half, synced to the other
@@ -381,6 +391,12 @@ const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // ---- geometry shared with codegen.py (integer maths; test_preview.py compares every function) -------------------------
+function keymapGeometry(pitch, gap) { // key rectangles relative to the element (mirrors codegen.keymap_geometry)
+  const rects = (S.keys || []).map(([, , kx, ky, kw, kh]) => [Math.floor(kx * pitch + 0.5), Math.floor(ky * pitch + 0.5),
+    Math.max(1, Math.floor(kw * pitch + 0.5) - gap), Math.max(1, Math.floor(kh * pitch + 0.5) - gap)]);
+  return { rects, w: rects.length ? Math.max(...rects.map((r) => r[0] + r[2])) : 1, h: rects.length ? Math.max(...rects.map((r) => r[1] + r[3])) : 1 };
+}
+const mixU8 = (a, b, lv) => { const d = (b - a) * lv; return a + (d >= 0 ? Math.floor(d / 255) : -Math.floor(-d / 255)); }; // C integer division
 const SHAPES = { full: [0, 360], gauge: [-135, 270], half: [-90, 180] };
 const ringCache = new Map();
 function ringPixels(d, t, start, sweep) {
@@ -460,7 +476,7 @@ function clockText(fmt, font, d) { // d = Date, or null for the "companion not c
 const ALIGNS = { left: 0, center: 1, right: 2 };
 const OS_DEFAULT = { macos: "MacOS", ios: "Apple", windows: "Windows", linux: "Linux", unsure: "Unsure" };
 const TEXTLIKE = new Set(["text", "value", "layername", "lock", "os", "rgbmode", "clock", "ptext", "encoder"]);
-const DYNAMIC = new Set(["value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph", "clock", "ptext", "encoder", "ring", "aclock"]);
+const DYNAMIC = new Set(["keymap", "value", "layername", "lock", "os", "rgbmode", "layer", "bar", "graph", "clock", "ptext", "encoder", "ring", "aclock"]);
 
 const TYPES = {
   text: { label: "Text", ic: "T", make: () => ({ text: "Hello", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
@@ -471,6 +487,7 @@ const TYPES = {
   ptext: { label: "Companion text", ic: "✎", make: () => ({ slot: 0, placeholder: "--", font: "px18", align: "center", x: 67, y: 100, color: "#ffffff", marquee: true, width: 125, speed: 4 }) },
   ring: { label: "Ring gauge", ic: "◯", make: () => ({ source: "wpm", max: 150, w: 60, h: 60, x: 37, y: 100, thickness: 6, shape: "gauge", color: "accent", track: "#232a38" }) },
   aclock: { label: "Analog clock", ic: "⌚", make: () => ({ w: 71, h: 71, x: 32, y: 100, color: "#ffffff", secColor: "#ff4040", tickColor: "#6b7280", seconds: true }) },
+  keymap: { label: "Key map", ic: "⌨", make: () => ({ pitch: 8, gap: 1, mode: "heat", decay: 16, idle: "#2a3040", hot: "accent", x: 2, y: 100 }) },
   encoder: { label: "Knob feedback", ic: "↻", make: () => ({ cw: "VOL+", ccw: "VOL-", idle: "", hold: 800, font: "px24", align: "center", x: 67, y: 100, color: "accent", idleColor: "#505050" }) },
   clock: { label: "Clock / date", ic: "◷", make: () => ({ format: "HH:mm", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   os: { label: "Host OS", ic: "⌘", make: () => ({ font: "px18", align: "center", x: 67, y: 100, color: "accent", names: {} }) },
@@ -522,6 +539,12 @@ function clampEl(el) {
       el.y = clampI(el.y, 0, H - lh, 0); break;
     case "encoder":
       el.hold = clampI(el.hold, 100, 10000, 800); el.y = clampI(el.y, 0, H - lh, 0); break;
+    case "keymap": {
+      el.pitch = clampI(el.pitch, 4, 8, 8); el.gap = clampI(el.gap, 0, Math.max(0, el.pitch >> 1), 1); el.decay = clampI(el.decay, 1, 255, 16);
+      if (el.mode !== "press" && el.mode !== "heat") el.mode = "heat";
+      const g = keymapGeometry(el.pitch, el.gap); el.w = g.w; el.h = g.h;
+      el.x = clampI(el.x, 0, W - g.w, Math.floor((W - g.w) / 2)); el.y = clampI(el.y, 0, H - g.h, 0); break;
+    }
     case "ring": case "aclock": {
       const w0 = clampI(el.w, 8, W, 60), h0 = clampI(el.h, 8, W, w0);
       let d = Math.min(w0, h0);
@@ -708,6 +731,15 @@ function drawEl(R, el, scr) {
     case "encoder": {
       const d = S.sim.encDir, label = san(d === 1 ? el.cw ?? "+" : d === 2 ? el.ccw ?? "-" : el.idle ?? "");
       const b = textEl(label, d ? el.color : el.idleColor || "#505050"); return { box: b || anchorBox(el.y, font.lineHeight), notes };
+    }
+    case "keymap": {
+      const g = keymapGeometry(el.pitch, el.gap), idle = hsvOf(el.idle), hot = hsvOf(el.hot), now = simNow();
+      g.rects.forEach(([rx, ry, rw, rh], i) => {
+        const since = S.sim.keyUp[i] == null ? Infinity : Math.floor((now - S.sim.keyUp[i]) / 100);
+        const lv = S.sim.down.has(i) || S.sim.hold && HELD_KEYS.includes(i) ? 255 : el.mode === "heat" ? Math.max(0, 255 - el.decay * since) : 0;
+        R.fill(el.x + rx, el.y + ry, rw, rh, [hot[0], mixU8(idle[1], hot[1], lv), mixU8(idle[2], hot[2], lv)]);
+      });
+      return { box: { x: el.x, y: el.y, w: g.w, h: g.h }, notes };
     }
     case "ring": {
       const [start, sweep] = SHAPES[el.shape] || SHAPES.gauge, px = ringPixels(el.w, el.thickness, start, sweep).map(([x, y]) => [el.x + x, el.y + y]);
@@ -1364,6 +1396,9 @@ const FIELDS = {
     ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }],],
   encoder: [["cw", "Clockwise", "text", { primary: true }], ["ccw", "Counter-cw", "text"], ["idle", "Idle", "text", { hint: "shown when not turning" }],
     ["hold", "Hold (ms)", "num", { min: 100, max: 10000 }], ["font"], ["align"], ["color", "Turning", "color"], ["idleColor", "Idle", "color"]],
+  keymap: [["mode", "Shows", "select", { options: { heat: "Heat trail (fades out)", press: "Only while held" } }], ["pitch", "Key size", "num", { min: 4, max: 8, hint: "px incl. gap; 8 fills the screen width" }],
+    ["gap", "Gap", "num", { min: 0, max: 4 }], ["decay", "Fade speed", "num", { min: 1, max: 255, hint: "heat lost per 100ms", when: (el) => el.mode === "heat" }],
+    ["idle", "Idle key", "color"], ["hot", "Pressed key", "color"]],
   ring: [["source", "Shows", "source"], ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }],
     ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
     ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color"], ["track", "Track", "color"]],
@@ -1640,7 +1675,7 @@ function renderSim() {
   p.append(slider("cpu", "PC CPU", 100, (v) => `${v}%`), slider("ram", "PC RAM", 100, (v) => `${v}%`), slider("peakwpm", "Peak WPM", 255),
     slider("temp", "CPU temp", 110, (v) => `${v}°`), slider("vol", "Volume", 100, (v) => `${v}%`), slider("mediapos", "Song pos", 100, (v) => `${v}%`),
     slider("netdown", "Net down", 5000, (v) => `${v}K`), slider("netup", "Net up", 5000, (v) => `${v}K`));
-  p.append(h("div", { class: "row" }, check("micmute", "Mic muted"), check("playing", "Playing"), check("paused", "Paused")));
+  p.append(h("div", { class: "row" }, check("micmute", "Mic muted"), check("playing", "Playing"), check("paused", "Paused"), check("hold", "Hold some keys")));
   p.append(h("div", { class: "field" }, h("span", {}, "Knob"), h("select", { title: "What the encoder just did (the Knob element shows it for its hold time)", onchange: (e) => { S.sim.encDir = +e.target.value; renderScreens(); } },
     ...[[0, "Idle"], [1, "Turning clockwise"], [2, "Turning counter-cw"]].map(([v, t]) => h("option", { value: v, selected: S.sim.encDir === v }, t))), h("span")));
   for (let i = 0; i < 4; i++) {
@@ -1668,6 +1703,8 @@ function demo() {
       S.sim.wpm = Math.max(0, Math.round(S.sim.wpm * 0.93)); if (demoT % 10 === 0) S.sim.idle++;
     }
     S.sim.peakwpm = Math.max(S.sim.peakwpm, S.sim.wpm);
+    for (const k of [...S.sim.down]) if (demoT >= (S.sim.downUntil?.[k] ?? 0)) { S.sim.down.delete(k); S.sim.keyUp[k] = simNow(); } // release after ~2 ticks
+    if (typing && S.keys && Math.random() < 0.5) { const k = Math.floor(Math.random() * S.keys.length); S.sim.down.add(k); (S.sim.downUntil ||= {})[k] = demoT + 2; }
     for (const side of SIDES) for (const el of S.doc.screens[side].elements) {
       if (el.type !== "graph" || !visible(el)) continue;
       const g = (S.graphs[el.id] ||= { col: 0, tick: 0, vals: [] });
@@ -1713,6 +1750,19 @@ function renderBuildPanel() {
   p.append(field("Image format", h("select", { onchange: (e) => { S.doc.format = e.target.value; commit(); renderAll(); } },
     ...[["pal256", "256 colors (pixel art)"], ["pal16", "16 colors (smallest)"], ["rgb565", "full color (biggest)"]].map(([v, t]) => h("option", { value: v, selected: S.doc.format === v }, t)))));
   p.append(field("Splash", h("label", { title: "Show the Mechboards build-info splash for 7s on the USB half at boot" }, h("input", { type: "checkbox", checked: S.doc.splash !== false, onchange: (e) => { S.doc.splash = e.target.checked; commit(); } }), " stock boot splash")));
+  const acc = (S.doc.accent ||= { mode: "rgb" });
+  p.append(field("Accent color", h("select", { title: "What the 'RGB accent' color follows on the keyboard", onchange: (e) => { acc.mode = e.target.value; commit(); renderAll(); } },
+    ...[["rgb", "Follow RGB lighting"], ["fixed", "One fixed color"], ["layer", "A color per layer"]].map(([v, t]) => h("option", { value: v, selected: acc.mode === v }, t)))));
+  if (acc.mode !== "rgb") {
+    acc.fixed ||= "#38bdf8";
+    p.append(field(acc.mode === "layer" ? "Default" : "Color", colorCtl(acc, "fixed", "accfixed", true)));
+    if (acc.mode === "layer") {
+      acc.layers ||= {};
+      for (let i = 0; i < 8; i++) { acc.layers[i] ||= acc.fixed; p.append(field(`Layer ${i + 1}`, colorCtl(acc.layers, String(i), "acclayer" + i, true))); }
+    }
+    p.append(field("Key lighting", h("label", { title: "Also set the RGB matrix hue/saturation to the accent (not saved to the keyboard's EEPROM)" },
+      h("input", { type: "checkbox", checked: !!acc.syncRgb, onchange: (e) => { acc.syncRgb = e.target.checked; commit(); } }), " match the accent")));
+  }
   p.append(field("Screen sleep", h("select", { title: "Turn the panels and backlight off after this long without a keypress on either half", onchange: (e) => { S.doc.sleep = { mins: +e.target.value }; commit(); } },
     ...[[0, "Never"], [1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"]].map(([v, t]) =>
       h("option", { value: v, selected: (S.doc.sleep?.mins || 0) === v }, t)))));
@@ -2112,7 +2162,7 @@ function setDoc(layout) {
   try {
     const [meta, presets, layout, images] = await Promise.all([api("GET", "/api/meta"), api("GET", "/api/presets"), api("GET", "/api/layout"), api("GET", "/api/images")]);
     await loadFonts();
-    S.meta = meta; S.presets = presets; S.images = images;
+    S.meta = meta; S.presets = presets; S.images = images; S.keys = meta.keys || [];
     for (const [k, p] of Object.entries(presets)) $("#presetSel").append(h("option", { value: k, title: p.description }, p.name));
     buildScreens(); renderPalette();
     setDoc(layout);
