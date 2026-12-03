@@ -57,7 +57,7 @@ try {
 
   // add every element type through the palette buttons
   const before = await ev("return S.doc.screens.left.elements.length");
-  await ev(`for (const b of document.querySelectorAll('#palette button')) if (!b.textContent.includes('Image')) b.click(); return 1`);
+  await ev(`for (const b of document.querySelectorAll('#palette button')) if (!/Image|Pixel art/.test(b.textContent)) b.click(); return 1`);
   ok(await ev("return S.doc.screens.left.elements.length") === before + 17, "added all 16 non-image element types + layer badge");
   const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
     const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
@@ -264,6 +264,40 @@ try {
   ok(km.hot[1] > 200 && km.hot[2] > 200 && km.idle[1] < 80, `held key lights up (idle ${km.idle.slice(0, 3)} → pressed ${km.hot.slice(0, 3)})`);
   ok(km.fading[1] > km.idle[1] + 20 && km.fading[1] < km.hot[1] && km.cold.join() === km.idle.join(), `heat fades after release (${km.fading.slice(0, 3)}) and returns to idle`);
   ok(km.h0 === 0 && km.h1 > 70 && km.h1 < 100 && km.h3 === 0 && km.hf[0] > 150 && km.hr, `accent: per-layer (${km.h0}/${km.h1}, unset layer → default ${km.h3}), fixed (${km.hf[0]}), follow RGB`);
+
+  // pixel editor: real mouse drawing, fill, frames, undo, save as an image, then edit it again
+  await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.blank.layout))); commit(); pixOpen({ w: 8, h: 8 }); P.color = '#ff0000'; pixSync(); return 1`);
+  await sleep(200);
+  const pr = await ev(`const c = document.querySelector('#pixCanvas').getBoundingClientRect(); return { x: c.left, y: c.top, z: c.width / P.w }`);
+  const cellXY = (cx, cy) => [pr.x + (cx + 0.5) * pr.z, pr.y + (cy + 0.5) * pr.z];
+  const pxAt = (cx, cy, f = 0) => ev(`const d = pixCtx(${f}).getImageData(${cx}, ${cy}, 1, 1).data; return [d[0], d[1], d[2], d[3]]`);
+  let qx, qy;
+  [qx, qy] = cellXY(1, 1); await mouse("mousePressed", qx, qy); [qx, qy] = cellXY(4, 1); await mouse("mouseMoved", qx, qy); [qx, qy] = cellXY(6, 1); await mouse("mouseMoved", qx, qy); await mouse("mouseReleased", qx, qy);
+  const line = [await pxAt(1, 1), await pxAt(3, 1), await pxAt(6, 1), await pxAt(7, 1), await pxAt(3, 2)];
+  ok(line[0].join() === "255,0,0,255" && line[1].join() === "255,0,0,255" && line[2].join() === "255,0,0,255" && line[3][3] === 0 && line[4][3] === 0, "pencil draws a connected stroke between mouse samples");
+  await ev(`P.tool = 'fill'; P.color = '#0000ff'; pixSync(); return 1`);
+  [qx, qy] = cellXY(0, 7); await mouse("mousePressed", qx, qy); await mouse("mouseReleased", qx, qy);
+  const filled = [await pxAt(0, 7), await pxAt(7, 7), await pxAt(3, 3), await pxAt(3, 1)];
+  ok(filled[0].join() === "0,0,255,255" && filled[1].join() === "0,0,255,255" && filled[2].join() === "0,0,255,255" && filled[3].join() === "255,0,0,255", "flood fill stops at the red line");
+  await ev(`pixUndo(); return 1`);
+  ok((await pxAt(0, 7))[3] === 0 && (await pxAt(3, 1))[0] === 255, "undo reverts only the fill");
+  await ev(`[...document.querySelectorAll('#pixBar button')].find((b) => b.textContent === '+ Blank').click(); P.tool = 'pencil'; P.color = '#00ff00'; pixSync(); return 1`);
+  [qx, qy] = cellXY(2, 2); await mouse("mousePressed", qx, qy); await mouse("mouseReleased", qx, qy);
+  ok(await ev("return P.frames.length === 2 && P.cur === 1") && (await pxAt(2, 2, 1)).join() === "0,255,0,255" && (await pxAt(2, 2, 0))[3] === 0, "second frame is independent of the first");
+  await shot("08-pixel.png");
+  const pixSaved = await ev(`
+    document.querySelector('#pixSave').click(); for (let i = 0; i < 40 && !S.doc.screens.left.elements.some((e) => e.type === 'image'); i++) await new Promise((r) => setTimeout(r, 100));
+    const el = S.doc.screens.left.elements.find((e) => e.type === 'image'); return el && { frames: S.images[el.asset].frames, w: S.images[el.asset].w, scale: el.w / S.images[el.asset].w, id: el.id, asset: el.asset }`);
+  ok(pixSaved && pixSaved.frames === 2 && pixSaved.w === 8 && pixSaved.scale >= 4, `saving adds a 2-frame animated image, auto-scaled for pixel art (×${pixSaved && pixSaved.scale})`);
+  const again = await ev(`
+    select({ side: 'left', id: '${pixSaved.id}' }); [...document.querySelectorAll('#inspector button')].find((b) => b.textContent === 'Edit pixels…').click();
+    for (let i = 0; i < 40 && !document.querySelector('#pixDlg').open; i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 300));
+    const loaded = { frames: P.frames.length, red: [...pixCtx(0).getImageData(1, 1, 1, 1).data].join(), green: [...pixCtx(1).getImageData(2, 2, 1, 1).data].join() };
+    pixCtx(0).fillStyle = '#ffffff'; pixCtx(0).fillRect(7, 7, 1, 1);
+    document.querySelector('#pixSave').click(); for (let i = 0; i < 40 && getEl({ side: 'left', id: '${pixSaved.id}' }).asset === '${pixSaved.asset}'; i++) await new Promise((r) => setTimeout(r, 100));
+    const el = getEl({ side: 'left', id: '${pixSaved.id}' }); return { loaded, replaced: el.asset !== '${pixSaved.asset}', frames: S.images[el.asset].frames, count: S.doc.screens.left.elements.length }`);
+  ok(again.loaded.frames === 2 && again.loaded.red === "255,0,0,255" && again.loaded.green === "0,255,0,255" && again.replaced && again.frames === 2 && again.count === 1, "Edit pixels reloads every frame and saving swaps the element's image in place");
 
   // File menu, saved layouts (save -> change -> load -> delete), firmware history dialog, guided flash dialog
   const fm = await ev(`

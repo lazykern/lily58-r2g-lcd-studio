@@ -50,9 +50,23 @@ generated keymap code (plus split RPCs that copy that state to the other half). 
 ## Elements
 text, value, layer boxes / badge, layer name, lock / modifier / mic-mute / playing indicators, host OS, RGB effect,
 bar, graph, **ring gauge**, shape, image / GIF / **slideshow**, clock (PC time or uptime), **analog clock**,
-**companion text** (with **marquee** scrolling), **knob feedback**. Every element can be limited with **Show when**:
-layers, typing/idle, WPM range, Caps Lock / Caps Word, held modifiers, companion connected, **blink**, and
-**pages** that rotate automatically. A **screen sleep** timer turns the panels and backlight off when idle.
+**companion text** (with **marquee** scrolling), **knob feedback**, **key map** (all 60 keys light up as you type,
+with an optional fading heat trail). Every element can be limited with **Show when**: layers, typing/idle, WPM
+range, Caps Lock / Caps Word, held modifiers, companion connected, **blink**, and **pages** that rotate
+automatically. **Screen sleep** turns the panels and backlight off when idle. The **accent** colour can follow the
+RGB lighting, be fixed, or change per layer.
+
+## Editor
+Multi-select (shift-click, rubber band, Ctrl+A) with group move, align, distribute, lock and group; grid snapping;
+resize handles; cut/copy/paste across screens; undo/redo; a **pixel editor** for sprites and animations (frames,
+onion skin, playback); saved layouts with thumbnails; firmware history (flash or restore any past build); guided
+flashing of both halves; PNG mockup export. `packaging/install.sh` adds an app-menu launcher and systemd user
+services (nothing is enabled unless you pass `--enable-studio` / `--enable-companion`).
+
+## Not done
+Live apply (changing the screens without reflashing) would turn the firmware's drawing code into an interpreter fed
+over USB; it needs real hardware to validate, so it is not part of this tool yet. Key legends from a `.vil` file and
+GPU stats are also not implemented.
 
 ## Tests
 ```sh
@@ -60,6 +74,7 @@ python3 test_build.py                       # every element/preset/hostile input
 python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK color.c, JS == python geometry
 python3 test_geometry.py                    # firmware line/polar/marquee helpers (compiled C) == python reference
 python3 test_companion.py                   # companion parsers + packets accepted by the compiled firmware receiver
+python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, guided flash vs a simulated board
 node test_ui.mjs [--build]                  # headless Chromium drives the running editor
 ```
 

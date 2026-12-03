@@ -13,11 +13,17 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import base64
+import io
+
+from PIL import Image
+
 import server
 
 tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-api-"))
 server.DATA_DIR, server.LAYOUTS_DIR, server.BUILDS_DIR = tmp, tmp / "layouts", tmp / "builds"
 server.UF2_PATH = tmp / "fw.uf2"
+server.IMAGES_DIR = tmp / "images"
 httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -38,6 +44,27 @@ try:
     # ---- CSRF guard -------------------------------------------------------------------------------------------------
     assert call("POST", "/api/layouts", {"name": "x"}, headers=False)[0] == 403
     assert call("DELETE", "/api/builds/b20260101000000000-deadbeef", headers=False)[0] == 403
+
+    # ---- pixel editor: frames -> image asset (APNG) -> frames again ---------------------------------------------------
+    def png_url(color, size=(6, 4), alpha=255):
+        buf = io.BytesIO()
+        Image.new("RGBA", size, (*color, alpha)).save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    st, info = call("POST", "/api/images/compose", {"frames": [png_url((255, 0, 0)), png_url((0, 255, 0), alpha=0), png_url((0, 0, 255))], "delays": [100, 250, 5]})
+    assert st == 200 and (info["w"], info["h"], info["frames"]) == (6, 4, 3), (st, info)
+    st, fr = call("GET", f"/api/images/{info['id']}/frames")
+    assert st == 200 and (fr["w"], fr["h"], len(fr["frames"])) == (6, 4, 3)
+    assert fr["delays"] == [100, 250, 20], fr["delays"]  # a 5 ms frame is raised to the 20 ms minimum
+    decoded = [Image.open(io.BytesIO(base64.b64decode(u.split(",", 1)[1]))).convert("RGBA") for u in fr["frames"]]
+    assert decoded[0].getpixel((0, 0)) == (255, 0, 0, 255) and decoded[1].getpixel((2, 2))[3] == 0 and decoded[2].getpixel((5, 3)) == (0, 0, 255, 255), "colours and transparency survive"
+    st, one = call("POST", "/api/images/compose", {"frames": [png_url((9, 9, 9))]})
+    assert st == 200 and one["frames"] == 1 and one["format"] == "PNG"
+    assert call("POST", "/api/images/compose", {"frames": []})[0] == 400
+    assert call("POST", "/api/images/compose", {"frames": ["data:text/plain;base64,AAAA"]})[0] == 400
+    assert call("POST", "/api/images/compose", {"frames": [png_url((1, 1, 1)), png_url((1, 1, 1), size=(7, 4))]})[0] == 400, "frames must match in size"
+    assert call("POST", "/api/images/compose", {"frames": [png_url((1, 1, 1), size=(541, 10))]})[0] == 400, "over the largest placeable size"
+    assert call("GET", "/api/images/" + "0" * 40 + "/frames")[0] == 404
 
     # ---- saved layouts --------------------------------------------------------------------------------------------------
     layout = {"format": "pal256", "screens": {"left": {"bg": "#000000", "elements": []}, "right": {"bg": "#000000", "elements": []}}}
@@ -140,7 +167,7 @@ try:
     assert s["state"] == "error" and "RPI-RP2" in s["message"], s
     assert call("POST", "/api/flash", {"halves": 1})[0] == 200, "a failed flash releases the lock"
     time.sleep(0.8)
-    print("OK  server API: saved layouts, build history (prune/download/layout/delete), guided 2-half flash, error + lock release")
+    print("OK  server API: pixel editor compose/frames, saved layouts, build history (prune/download/layout/delete), guided 2-half flash, error + lock release")
 finally:
     httpd.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

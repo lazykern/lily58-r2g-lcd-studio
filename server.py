@@ -265,6 +265,52 @@ def store_image(data_url: str) -> dict:
     return {"id": iid, **meta}
 
 
+def _png_data_url(im: Image.Image) -> str:
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def compose_image(req: dict) -> dict:
+    """Pixel editor -> image asset: PNG frames (data URLs) + per-frame delays -> one PNG / animated PNG, stored like an upload.
+    Every frame is full-size and replaces the previous one (APNG blend SOURCE), so transparency survives."""
+    frames_in, delays = req.get("frames"), req.get("delays")
+    if not isinstance(frames_in, list) or not 1 <= len(frames_in) <= MAX_FRAMES:
+        raise ValueError(f"1 to {MAX_FRAMES} frames expected")
+    frames = []
+    for url in frames_in:
+        if not isinstance(url, str) or not url.startswith("data:image/png;base64,"):
+            raise ValueError("frames must be PNG data URLs")
+        im = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGBA")
+        if frames and im.size != frames[0].size:
+            raise ValueError("all frames must have the same size")
+        frames.append(im)
+    w, h = frames[0].size
+    if not (1 <= w <= codegen.MAX_IMG_W and 1 <= h <= codegen.MAX_IMG_H):
+        raise ValueError(f"image must be at most {codegen.MAX_IMG_W}x{codegen.MAX_IMG_H}")
+    ms = [max(20, min(60000, int(d))) for d in delays] if isinstance(delays, list) and len(delays) == len(frames) else [100] * len(frames)
+    buf = io.BytesIO()
+    if len(frames) > 1:
+        frames[0].save(buf, format="PNG", save_all=True, append_images=frames[1:], duration=ms, loop=0, disposal=0, blend=0)
+    else:
+        frames[0].save(buf, format="PNG")
+    return store_image("data:image/png;base64," + base64.b64encode(buf.getvalue()).decode())
+
+
+def image_frames(iid: str) -> dict:
+    """Decode a stored image into editable frames for the pixel editor."""
+    if not ID_IMAGE.match(iid) or not (IMAGES_DIR / f"{iid}.bin").exists():
+        raise ValueError("unknown image")
+    im = Image.open(IMAGES_DIR / f"{iid}.bin")
+    if im.width * im.height * getattr(im, "n_frames", 1) > 40_000_000:
+        raise ValueError("image is too large to edit")
+    frames, delays = [], []
+    for fr in ImageSequence.Iterator(im):
+        frames.append(_png_data_url(fr.convert("RGBA")))
+        delays.append(int(fr.info.get("duration") or 100))
+    return {"w": im.width, "h": im.height, "frames": frames, "delays": delays}
+
+
 def load_images() -> dict:
     out = {}
     if IMAGES_DIR.exists():
@@ -611,6 +657,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, json.loads(LAYOUT_FILE.read_text()) if LAYOUT_FILE.exists() else None)
             if p == "/api/images":
                 return self._json(200, load_images())
+            m = re.fullmatch(r"/api/images/([0-9a-f]{40})/frames", p)
+            if m:
+                return self._json(200, image_frames(m[1]))
             m = re.fullmatch(r"/api/images/([0-9a-f]{40})", p)
             if m and (IMAGES_DIR / f"{m[1]}.bin").exists():
                 return self._bytes((IMAGES_DIR / f"{m[1]}.bin").read_bytes(), "application/octet-stream",
@@ -639,6 +688,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._bytes(UF2_PATH.read_bytes(), "application/octet-stream",
                                    {"Content-Disposition": f'attachment; filename="{UF2_PATH.name}"'})
             self._json(404, {"error": "not found"})
+        except ValueError as exc:  # unknown image id etc.
+            self._json(404, {"ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 -- report to the UI
             self._json(500, {"ok": False, "error": str(exc)})
 
@@ -671,6 +722,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True})
             if method == "POST" and p == "/api/images":
                 return self._json(200, store_image(body["dataUrl"]))
+            if method == "POST" and p == "/api/images/compose":
+                return self._json(200, compose_image(body))
             if method == "POST" and p == "/api/fonts":
                 fid = create_font(body)
                 return self._json(200, next(f for f in font_payload(load_fonts()) if f["id"] == fid))
