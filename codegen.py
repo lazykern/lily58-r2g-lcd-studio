@@ -596,6 +596,7 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         # transform: flip (in source orientation), then rotate clockwise -- same order as the preview's CSS/canvas
         n["rot"] = _choice(el.get("rot"), (0, 90, 180, 270), 0)
         n["flipH"], n["flipV"], n["smooth"] = bool(el.get("flipH")), bool(el.get("flipV")), bool(el.get("smooth"))
+        n["pixelScale"] = _int(el.get("pixelScale"), 1, 4, 1)
         sw, sh = (info["h"], info["w"]) if n["rot"] in (90, 270) else (info["w"], info["h"])
         if el.get("w") is None or el.get("h") is None:  # older layouts: a scale factor
             s = _num(el.get("scale"), 0.05, 16, 1)
@@ -622,7 +623,7 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
 
 def image_key(el: dict, asset: str | None = None) -> tuple:
     """Everything that changes the converted pixels of an image element (`asset` picks a slide)."""
-    return (asset or el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"])
+    return (asset or el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"], el.get("pixelScale", 1))
 
 
 def resource_counts(norm: dict) -> dict:

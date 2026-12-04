@@ -134,9 +134,43 @@ def reset_to_stock() -> None:
     shutil.rmtree(ASSETS_DIR, ignore_errors=True)
 
 
+def qmk_painter_cmd() -> list[str]:
+    """`qmk` run through qmk_shim.py (Pillow fixes for QMK's painter converters) with the launcher's own Python."""
+    qmk = shutil.which("qmk")
+    first = Path(qmk).read_text(errors="replace").split("\n", 1)[0] if qmk else ""
+    py = first[2:].strip().split()[0] if first.startswith("#!") else ""
+    return [py, str(STUDIO_DIR / "qmk_shim.py")] if py and Path(py).exists() else ["qmk"]
+
+
 def compile_firmware() -> subprocess.CompletedProcess:
     """Callers must hold qmk_lock()."""
     return subprocess.run(["qmk", "compile", "-kb", KEYBOARD, "-km", KEYMAP], cwd=QMK_HOME, capture_output=True, text=True)
+
+
+FLASH_MAX, RAM_MAX = 2048 * 1024, 256 * 1024  # RP2040_FLASH_TIMECRIT.ld: flash1 (XIP) and ram0
+
+
+def firmware_usage() -> dict | None:
+    """Flash/RAM used by the last compile, from the ELF section sizes (QMK prints no size line for RP2040)."""
+    elf = QMK_HOME / ".build" / UF2_PATH.with_suffix(".elf").name
+    try:
+        out = subprocess.run(["arm-none-eabi-size", "-A", str(elf)], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sec = {m[1]: int(m[2]) for m in re.finditer(r"^(\.\S+)\s+(\d+)\s+\d+", out, re.M)}
+    if ".text" not in sec:
+        return None
+    flash = sum(sec.get(k, 0) for k in (".boot2", ".vectors", ".text", ".rodata", ".data"))
+    ram = sum(sec.get(k, 0) for k in (".data", ".bss", ".ram0"))
+    return {"flash": flash, "flashMax": FLASH_MAX, "ram": ram, "ramMax": RAM_MAX}
+
+
+def overflow_hint(log: str) -> str:
+    m = re.search(r"region [`'](flash\d|ram\d)' overflowed by (\d+) bytes", log)
+    if not m:
+        return ""
+    what = "flash (images, GIF frames, fonts)" if m[1].startswith("flash") else "RAM (cover art, animation buffers, graphs)"
+    return f"Firmware doesn't fit: {what} is over by {int(m[2]) / 1024:.1f} KB. Shrink or remove the biggest items."
 
 
 def restore_stock(wait: bool = True) -> subprocess.CompletedProcess:
@@ -383,7 +417,8 @@ def flatten_image(key: tuple, out_stem: Path) -> Path:
     """Render an image element exactly as placed: flip, rotate clockwise, scale (nearest-neighbour keeps pixel art
     crisp; 'smooth' for photos), composite onto the screen background (QMK's converter drops alpha), then crop to
     the part that is on screen. Saved as PNG/APNG with per-frame durations."""
-    iid, w, h, x, y, rot, flip_h, flip_v, smooth, bg = key
+    iid, w, h, x, y, rot, flip_h, flip_v, smooth, bg = key[:10]
+    ps = key[10] if len(key) > 10 else 1
     crop = (max(0, -x), max(0, -y), min(w, codegen.LCD_W - x), min(h, codegen.LCD_H - y))
     im = Image.open(IMAGES_DIR / f"{iid}.bin")
     bg_rgb = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
@@ -396,7 +431,10 @@ def flatten_image(key: tuple, out_stem: Path) -> Path:
             rgba = rgba.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         if rot:
             rgba = rgba.transpose(ROTATE_CW[rot])
-        if rgba.size != (w, h):
+        if ps > 1:
+            pw, ph = max(1, w // ps), max(1, h // ps)
+            rgba = rgba.resize((pw, ph), Image.LANCZOS if smooth else Image.NEAREST).resize((w, h), Image.NEAREST)
+        elif rgba.size != (w, h):
             rgba = rgba.resize((w, h), Image.LANCZOS if smooth else Image.NEAREST)
         base = Image.new("RGBA", (w, h), bg_rgb + (255,))
         base.alpha_composite(rgba)
@@ -452,17 +490,12 @@ def build(layout: dict, wait: bool = True, force: bool = False) -> dict:
                 "log": f"Cached build {meta['id']} (exact layout match, 0s).",
                 "assets": meta.get("assets", []),
                 "sizeLine": meta.get("sizeLine", ""),
+                "usage": meta.get("usage"),
                 "uf2Bytes": uf2.stat().st_size,
             }
     with qmk_lock(wait):
         res = _build(layout, cache_key=key)
         return res
-
-
-def _live_hid_xfer(dev, payload: bytes) -> bytes:
-    pkt = bytearray(32)
-    pkt[:len(payload)] = payload
-    return dev.xfer(bytes(pkt))
 
 
 def _open_kb_hid():
@@ -575,7 +608,8 @@ def live_hid(body: dict) -> dict:
             if action == "save":
                 xfer(b"\xFD\x04" + b"\x00" * 30)
             partial = bool(fw_content) and codegen.content_hash(norm, fonts) != fw_content
-            return {"ok": True, "saved": action == "save", "count": idx, "partial": partial}
+            return {"ok": True, "saved": action == "save", "count": idx, "partial": partial,
+                    "persisted": min(idx, codegen.LIVE_EE_MAX_ELS)}
         raise ValueError(f"unknown live action {action!r}")
     finally:
         close()
@@ -604,7 +638,7 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
         iid, w, h = key[:3]
         stem = f"img{i}_{iid[:8]}"
         src = flatten_image(key, ASSETS_DIR / stem)
-        r = subprocess.run(["qmk", "painter-convert-graphics", "-f", norm["format"], "-i", str(src), "-o", str(ASSETS_DIR)],
+        r = subprocess.run([*qmk_painter_cmd(), "painter-convert-graphics", "-f", norm["format"], "-i", str(src), "-o", str(ASSETS_DIR)],
                            cwd=QMK_HOME, capture_output=True, text=True)
         cfile = ASSETS_DIR / f"{stem}.qgf.c"
         if r.returncode != 0 or not cfile.exists():
@@ -635,7 +669,10 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
         "assets": sizes,
         "sizeLine": re.sub(r"\x1b\[[0-9;]*m", "", size_line),
         "uf2Bytes": UF2_PATH.stat().st_size if proc.returncode == 0 and UF2_PATH.exists() else 0,
+        "usage": firmware_usage() if proc.returncode == 0 else None,
     }
+    if not result["ok"] and overflow_hint(out):
+        result["error"] = overflow_hint(out)
     if result["ok"]:
         result["buildId"] = record_build(layout, result, cache_key=cache_key)
     return result
@@ -657,7 +694,7 @@ def record_build(layout: dict, result: dict, cache_key: str | None = None) -> st
     (BUILDS_DIR / f"{bid}.uf2").write_bytes(data)
     (BUILDS_DIR / f"{bid}.json").write_text(json.dumps({
         "id": bid, "time": time.time(), "bytes": len(data), "assets": result["assets"], "sizeLine": result["sizeLine"],
-        "cacheKey": cache_key or _layout_cache_key(layout), "layout": layout}))
+        "usage": result.get("usage"), "cacheKey": cache_key or _layout_cache_key(layout), "layout": layout}))
     for old in sorted(BUILDS_DIR.glob("b*.json"))[:-MAX_BUILDS]:
         old.unlink(missing_ok=True)
         old.with_suffix(".uf2").unlink(missing_ok=True)
@@ -937,6 +974,10 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/DepartureMono-Regular.otf":
                 return self._bytes((STUDIO_DIR / "assets/DepartureMono-Regular.otf").read_bytes(), "font/otf",
                                    {"Cache-Control": "max-age=31536000, immutable"})
+            m = re.fullmatch(r"/web/([a-z]+)\.(js|css)", p)
+            if m and (STUDIO_DIR / "web" / f"{m[1]}.{m[2]}").is_file():
+                ctype = "text/javascript; charset=utf-8" if m[2] == "js" else "text/css; charset=utf-8"
+                return self._bytes((STUDIO_DIR / "web" / f"{m[1]}.{m[2]}").read_bytes(), ctype, {"Cache-Control": "no-store"})
             if p == "/api/meta":
                 return self._json(200, {
                     "rgbModes": rgb_mode_names(), "backlightLevels": BACKLIGHT_LEVELS, "keys": [list(k) for k in codegen.KEYS],

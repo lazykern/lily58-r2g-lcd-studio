@@ -71,15 +71,26 @@ function assetImg(id) {
   return imgCache[id];
 }
 function framePixels(el, bgHex) {
-  const key = `${el.asset}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${bgHex}`;
+  const ps = clampI(el.pixelScale, 1, 4, 1);
+  const key = `${el.asset}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${ps}|${bgHex}`;
   if (frameCache[key]) return frameCache[key];
   const a = assetImg(el.asset);
   if (!a.ready) return null;
   const c = document.createElement("canvas"); c.width = el.w; c.height = el.h;
   const ctx = c.getContext("2d");
-  ctx.imageSmoothingEnabled = el.smooth; ctx.imageSmoothingQuality = "high";
   ctx.fillStyle = bgHex; ctx.fillRect(0, 0, el.w, el.h);
-  drawTransformed(ctx, a.img, el, 0, 0);
+  if (ps > 1) {
+    const pw = Math.max(1, Math.floor(el.w / ps)), ph = Math.max(1, Math.floor(el.h / ps));
+    const tc = document.createElement("canvas"); tc.width = pw; tc.height = ph;
+    const tctx = tc.getContext("2d");
+    tctx.imageSmoothingEnabled = el.smooth; tctx.imageSmoothingQuality = "high";
+    drawTransformed(tctx, a.img, { ...el, w: pw, h: ph }, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tc, 0, 0, el.w, el.h);
+  } else {
+    ctx.imageSmoothingEnabled = el.smooth; ctx.imageSmoothingQuality = "high";
+    drawTransformed(ctx, a.img, el, 0, 0);
+  }
   if (Object.keys(frameCache).length > 40) for (const k in frameCache) delete frameCache[k];
   return (frameCache[key] = ctx.getImageData(0, 0, el.w, el.h).data);
 }

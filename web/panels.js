@@ -78,7 +78,7 @@ const FIELDS = {
   graph: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }],
     ["every", "Speed", "num", { min: 1, max: 50, hint: "×100ms per column" }], ["size"], ["color", "Color", "color"]],
   rect: [["size"], ["color", "Color", "color"], ["filled", "Filled", "bool"]],
-  image: [["scale"]],
+  image: [["scale"], ["pixelScale", "Pixelate", "select", { options: { 1: "1× (sharp)", 2: "2× (retro)", 3: "3× (blocky)", 4: "4× (chunky)" } }]],
 };
 
 let _rafRender = 0;
