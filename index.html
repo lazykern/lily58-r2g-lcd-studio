@@ -1699,6 +1699,43 @@ function renderMultiInspector(box) {
   row("Order", [btn("↑ Backward", "Draw earlier [", () => moveOrder(-1), ""), btn("↓ Forward", "Draw later ]", () => moveOrder(1), "")]);
   row("Edit", [btn("Cut", "Ctrl+X", () => copySel(true), ""), btn("Copy", "Ctrl+C", () => copySel(), ""), btn("Duplicate", "Ctrl+D", () => duplicateSel(), ""),
     btn(side === "left" ? "→ Right" : "← Left", "Copy all to the other screen", () => duplicateSel(side === "left" ? "right" : "left"), ""), btn("Delete", "Del", deleteSel, "danger")]);
+
+  const hasField = (name) => els.filter((e) => (FIELDS[e.type] || []).some((f) => f[0] === name));
+  const applyAll = (targets, fn) => { for (const e of targets) { fn(e); clampEl(e); } commit(); renderAll(); };
+  const fontEls = hasField("font"), alignEls = hasField("align"), colorEls = hasField("color");
+  if (fontEls.length || alignEls.length || colorEls.length) {
+    box.append(h("h3", { style: "margin-top:4px" }, "Shared properties"));
+    if (fontEls.length) {
+      const fvals = [...new Set(fontEls.map((e) => e.font))];
+      const sel = h("select", { onchange: (e) => {
+        if (e.target.value === "__add") { e.target.value = fvals.length === 1 ? fvals[0] : "__mixed"; openFonts(); return; }
+        if (e.target.value === "__mixed") return;
+        applyAll(fontEls, (el) => { el.font = e.target.value; });
+      } });
+      if (fvals.length > 1) sel.append(h("option", { value: "__mixed", selected: true }, `Mixed (${fontEls.length} items)…`));
+      for (const f of S.fontList) sel.append(h("option", { value: f.id, selected: fvals.length === 1 && f.id === fvals[0] }, `${f.name} · ${f.lineHeight}px`));
+      sel.append(h("option", { value: "__add" }, "+ Add font…"));
+      box.append(field(fontEls.length === els.length ? "Font" : `Font (${fontEls.length})`, sel));
+    }
+    if (alignEls.length) {
+      const avals = [...new Set(alignEls.map((e) => e.align))];
+      const g = h("div", { class: "alignbar" });
+      for (const a of ["left", "center", "right"]) {
+        g.append(h("button", { class: `icon${avals.length === 1 && avals[0] === a ? " on" : ""}`, title: `Set align = ${a} on ${alignEls.length} item(s)`,
+          onclick: () => applyAll(alignEls, (el) => { el.align = a; }) }, { left: "⟸", center: "⟺", right: "⟹" }[a]));
+      }
+      box.append(field(alignEls.length === els.length ? "Text align" : `Align (${alignEls.length})`, g));
+    }
+    if (colorEls.length) {
+      const cvals = [...new Set(colorEls.map((e) => e.color))];
+      const allAcc = cvals.length === 1 && cvals[0] === "accent";
+      const pick = h("input", { type: "color", value: !allAcc && cvals.length === 1 && cvals[0]?.startsWith("#") ? cvals[0] : "#ffffff",
+        oninput: (e) => applyAll(colorEls, (el) => { el.color = e.target.value; }) });
+      const accBtn = h("button", { class: allAcc ? "on" : "", title: "Follow RGB accent on all selected",
+        onclick: () => applyAll(colorEls, (el) => { el.color = allAcc ? pick.value : "accent"; }) }, "RGB accent");
+      box.append(field(colorEls.length === els.length ? "Color" : `Color (${colorEls.length})`, h("div", { class: "row" }, pick, accBtn)));
+    }
+  }
   box.append(h("div", { class: "muted", style: "margin-top:4px" }, els.map(elName).join(" · ")));
 }
 
