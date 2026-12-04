@@ -22,9 +22,11 @@ Text slots (shown by the studio's "Companion text" element) are configured in
     builtin = "media"                        # "artist - title" from playerctl
 """
 import argparse
+import ctypes
 import os
 import re
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -44,6 +46,135 @@ DEFAULT_SLOTS = [{"id": 0, "builtin": "media", "every": 2}]
 
 # --------------------------------------------------------------------------------------------------------------------
 # discovery + HID
+
+def _open_mac_hid(vid: int, pid: int):
+    """Open the raw HID interface (usage page 0xFF60) on macOS via IOKit, stdlib ctypes only."""
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+
+    c_void_p, c_int, c_uint32, c_long, c_double = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32, ctypes.c_long, ctypes.c_double
+    kCFAllocatorDefault = None
+    kCFStringEncodingUTF8 = 0x08000100
+    kCFNumberSInt32Type = 3
+    kIOReturnSuccess = 0
+    kIOHIDReportTypeOutput = 1
+
+    cf.CFStringCreateWithCString.restype = c_void_p
+    cf.CFStringCreateWithCString.argtypes = [c_void_p, ctypes.c_char_p, c_uint32]
+    cf.CFNumberCreate.restype = c_void_p
+    cf.CFNumberCreate.argtypes = [c_void_p, c_int, c_void_p]
+    cf.CFDictionaryCreate.restype = c_void_p
+    cf.CFDictionaryCreate.argtypes = [c_void_p, ctypes.POINTER(c_void_p), ctypes.POINTER(c_void_p), c_long, c_void_p, c_void_p]
+    cf.CFSetGetCount.restype = c_long
+    cf.CFSetGetCount.argtypes = [c_void_p]
+    cf.CFSetGetValues.argtypes = [c_void_p, ctypes.POINTER(c_void_p)]
+    cf.CFRelease.argtypes = [c_void_p]
+    cf.CFRunLoopGetCurrent.restype = c_void_p
+    cf.CFRunLoopRunInMode.restype = c_int
+    cf.CFRunLoopRunInMode.argtypes = [c_void_p, c_double, ctypes.c_bool]
+    cf.CFRunLoopStop.argtypes = [c_void_p]
+
+    iokit.IOHIDManagerCreate.restype = c_void_p
+    iokit.IOHIDManagerCreate.argtypes = [c_void_p, c_uint32]
+    iokit.IOHIDManagerSetDeviceMatching.argtypes = [c_void_p, c_void_p]
+    iokit.IOHIDManagerOpen.restype = c_int
+    iokit.IOHIDManagerOpen.argtypes = [c_void_p, c_uint32]
+    iokit.IOHIDManagerCopyDevices.restype = c_void_p
+    iokit.IOHIDManagerCopyDevices.argtypes = [c_void_p]
+    iokit.IOHIDManagerClose.restype = c_int
+    iokit.IOHIDManagerClose.argtypes = [c_void_p, c_uint32]
+    iokit.IOHIDDeviceOpen.restype = c_int
+    iokit.IOHIDDeviceOpen.argtypes = [c_void_p, c_uint32]
+    iokit.IOHIDDeviceClose.restype = c_int
+    iokit.IOHIDDeviceClose.argtypes = [c_void_p, c_uint32]
+    iokit.IOHIDDeviceSetReport.restype = c_int
+    iokit.IOHIDDeviceSetReport.argtypes = [c_void_p, c_int, c_long, ctypes.c_char_p, c_long]
+    iokit.IOHIDDeviceScheduleWithRunLoop.argtypes = [c_void_p, c_void_p, c_void_p]
+    iokit.IOHIDDeviceUnscheduleFromRunLoop.argtypes = [c_void_p, c_void_p, c_void_p]
+
+    REPORT_CB = ctypes.CFUNCTYPE(None, c_void_p, c_int, c_void_p, c_int, c_uint32, ctypes.POINTER(ctypes.c_ubyte), c_long)
+    iokit.IOHIDDeviceRegisterInputReportCallback.argtypes = [c_void_p, ctypes.c_char_p, c_long, REPORT_CB, c_void_p]
+
+    def cfstr(s: str):
+        return cf.CFStringCreateWithCString(kCFAllocatorDefault, s.encode(), kCFStringEncodingUTF8)
+
+    def cfnum(v: int):
+        val = c_int(v)
+        return cf.CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, ctypes.byref(val))
+
+    mgr = iokit.IOHIDManagerCreate(kCFAllocatorDefault, 0)
+    keys = (c_void_p * 3)(cfstr("VendorID"), cfstr("ProductID"), cfstr("PrimaryUsagePage"))
+    vals = (c_void_p * 3)(cfnum(vid), cfnum(pid), cfnum(0xFF60))
+    match = cf.CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 3, None, None)
+    iokit.IOHIDManagerSetDeviceMatching(mgr, match)
+    for k, v in zip(keys, vals):
+        cf.CFRelease(k)
+        cf.CFRelease(v)
+    cf.CFRelease(match)
+    if iokit.IOHIDManagerOpen(mgr, 0) != kIOReturnSuccess:
+        cf.CFRelease(mgr)
+        return None
+    dev_set = iokit.IOHIDManagerCopyDevices(mgr)
+    if not dev_set or cf.CFSetGetCount(dev_set) == 0:
+        if dev_set:
+            cf.CFRelease(dev_set)
+        iokit.IOHIDManagerClose(mgr, 0)
+        cf.CFRelease(mgr)
+        return None
+    n = cf.CFSetGetCount(dev_set)
+    arr = (c_void_p * n)()
+    cf.CFSetGetValues(dev_set, arr)
+    device = arr[0]
+    if iokit.IOHIDDeviceOpen(device, 0) != kIOReturnSuccess:
+        cf.CFRelease(dev_set)
+        iokit.IOHIDManagerClose(mgr, 0)
+        cf.CFRelease(mgr)
+        return None
+
+    run_loop = cf.CFRunLoopGetCurrent()
+    mode = cfstr("kCFRunLoopDefaultMode")
+    in_buf = ctypes.create_string_buffer(64)
+    replies: list[bytes] = []
+
+    def on_report(_ctx, _res, _sender, _rtype, _rid, report_ptr, report_len):
+        data = bytes(report_ptr[:report_len])
+        if data[:1] in (bytes([HID_ID]), b"\xff"):
+            replies.append(data)
+            cf.CFRunLoopStop(run_loop)
+
+    cb = REPORT_CB(on_report)
+    iokit.IOHIDDeviceRegisterInputReportCallback(device, in_buf, 64, cb, None)
+    iokit.IOHIDDeviceScheduleWithRunLoop(device, run_loop, mode)
+
+    class MacHID:
+        def __init__(self):
+            self.label = f"IOHID({vid:04x}:{pid:04x}:ff60)"
+            self._cb = cb  # keep alive
+            self._in_buf = in_buf
+            self._mgr = mgr
+            self._dev_set = dev_set
+
+        def exchange(self, data: bytes, timeout: float = 0.5) -> bytes | None:
+            replies.clear()
+            buf = ctypes.create_string_buffer(data, len(data))
+            rc = iokit.IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, buf, len(data))
+            if rc != kIOReturnSuccess:
+                raise OSError(f"IOHIDDeviceSetReport failed: {rc}")
+            deadline = time.monotonic() + timeout
+            while not replies and (left := deadline - time.monotonic()) > 0:
+                cf.CFRunLoopRunInMode(mode, min(left, 0.05), True)
+            return replies.pop(0) if replies else None
+
+        def close(self):
+            iokit.IOHIDDeviceUnscheduleFromRunLoop(device, run_loop, mode)
+            iokit.IOHIDDeviceClose(device, 0)
+            cf.CFRelease(mode)
+            cf.CFRelease(dev_set)
+            iokit.IOHIDManagerClose(mgr, 0)
+            cf.CFRelease(mgr)
+
+    return MacHID()
+
 
 def find_device(vid: int = VID, pid: int = PID) -> str | None:
     """The hidraw node of the raw HID interface (report descriptor starts with usage page 0xFF60)."""
@@ -104,13 +235,22 @@ def text_packet(slot: int, text: str) -> bytes:
 # data sources (each parser is a pure function so tests can feed it real command output)
 
 class Cpu:
-    """CPU busy % from /proc/stat deltas."""
+    """CPU busy % from /proc/stat (Linux) or host_statistics (macOS) deltas."""
 
     def __init__(self):
         self.prev = self._read()
 
     @staticmethod
     def _read():
+        if sys.platform == "darwin":
+            libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            host = libc.mach_host_self()
+            info = (ctypes.c_uint * 4)()
+            count = ctypes.c_uint(4)
+            if libc.host_statistics(host, 3, info, ctypes.byref(count)) == 0:  # HOST_CPU_LOAD_INFO = 3
+                user, system, idle, nice = info[0], info[1], info[2], info[3]
+                return user + system + idle + nice, idle
+            return 0, 0
         v = list(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]))
         return sum(v), v[3] + (v[4] if len(v) > 4 else 0)
 
@@ -146,7 +286,13 @@ def parse_net_dev(text: str) -> tuple[int, int]:
 
 
 def read_temp_c() -> int:
-    """CPU temperature: k10temp / coretemp if present, else the first thermal zone."""
+    """CPU temperature: k10temp / coretemp on Linux, or osx-cpu-temp on macOS if installed."""
+    if sys.platform == "darwin":
+        if shutil.which("osx-cpu-temp"):
+            m = re.search(r"([0-9.]+)", sh(["osx-cpu-temp"]))
+            if m:
+                return max(0, min(255, round(float(m.group(1)))))
+        return 0
     for d in sorted(Path("/sys/class/hwmon").glob("hwmon*")):
         try:
             if (d / "name").read_text().strip() in ("k10temp", "coretemp", "zenpower"):
@@ -159,6 +305,51 @@ def read_temp_c() -> int:
         return 0
 
 
+def read_ram_darwin() -> int:
+    try:
+        total = int(sh(["sysctl", "-n", "hw.memsize"]) or 0)
+        vm = sh(["vm_stat"])
+        ps_m = re.search(r"page size of (\d+) bytes", vm)
+        page_size = int(ps_m.group(1)) if ps_m else 16384
+        pages = {}
+        for line in vm.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                v = v.strip().rstrip(".")
+                if v.isdigit():
+                    pages[k.strip()] = int(v)
+        used = (pages.get("Pages active", 0) + pages.get("Pages wired down", 0) + pages.get("Pages occupied by compressor", 0)) * page_size
+        return max(0, min(100, round(100 * used / total))) if total > 0 else 0
+    except (ValueError, OSError):
+        return 0
+
+
+def read_net_darwin() -> tuple[int, int]:
+    rx = tx = 0
+    for line in sh(["netstat", "-ibn"]).splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 10 and f[2].startswith("<Link#") and f[0] != "lo0":
+            try:
+                rx += int(f[6])
+                tx += int(f[9])
+            except ValueError:
+                continue
+    return rx, tx
+
+
+def read_audio_darwin() -> tuple[int, bool]:
+    out = sh(["osascript", "-e", 'set v to get volume settings\nreturn (output volume of v as string) & "," & (output muted of v as string) & "," & (input volume of v as string)'])
+    parts = [p.strip() for p in out.split(",")]
+    if len(parts) == 3:
+        try:
+            vol = 0 if parts[1] == "true" else max(0, min(255, int(parts[0])))
+            mic_muted = parts[2] == "0"
+            return vol, mic_muted
+        except ValueError:
+            pass
+    return 0, False
+
+
 def sh(cmd: str | list, timeout: float = 2.0) -> str:
     try:
         args = cmd if isinstance(cmd, list) else ["/bin/sh", "-c", cmd]
@@ -169,7 +360,17 @@ def sh(cmd: str | list, timeout: float = 2.0) -> str:
 
 
 def media_info() -> tuple[str, int, int]:
-    """(`artist - title`, state 0/1/2 none/playing/paused, position %) from playerctl."""
+    """(`artist - title`, state 0/1/2 none/playing/paused, position %) from playerctl (Linux) or AppleScript (macOS)."""
+    if sys.platform == "darwin":
+        for app in ("Spotify", "Music"):
+            out = sh(["osascript", "-e",
+                      f'if application "{app}" is running then tell application "{app}" to '
+                      'if player state is playing or player state is paused then '
+                      'return (player state as string) & "|" & (artist of current track as string) & " - " & (name of current track as string)'])
+            if "|" in out:
+                st, title = out.split("|", 1)
+                return title.strip(" -"), 1 if st.strip().lower() == "playing" else 2, 0
+        return "", 0, 0
     status = sh(["playerctl", "status"])
     if status not in ("Playing", "Paused"):
         return "", 0, 0
@@ -198,8 +399,12 @@ class Stats:
 
     def tick(self):  # fast sources, called once a second
         self.cpu = self._cpu.percent()
-        self.ram = parse_meminfo(Path("/proc/meminfo").read_text())
-        now, (rx, tx) = time.monotonic(), parse_net_dev(Path("/proc/net/dev").read_text())
+        if sys.platform == "darwin":
+            self.ram = read_ram_darwin()
+            now, (rx, tx) = time.monotonic(), read_net_darwin()
+        else:
+            self.ram = parse_meminfo(Path("/proc/meminfo").read_text())
+            now, (rx, tx) = time.monotonic(), parse_net_dev(Path("/proc/net/dev").read_text())
         if self._net:
             dt = max(now - self._net[0], 1e-3)
             self.net_down = round((rx - self._net[1]) / 1024 / dt)
@@ -209,10 +414,13 @@ class Stats:
     def _slow(self):
         while True:
             self.temp = read_temp_c()
-            if (v := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))) is not None:
-                self.vol = v[0]
-            if (m := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]))) is not None:
-                self.mic_muted = m[1]
+            if sys.platform == "darwin":
+                self.vol, self.mic_muted = read_audio_darwin()
+            else:
+                if (v := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))) is not None:
+                    self.vol = v[0]
+                if (m := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]))) is not None:
+                    self.mic_muted = m[1]
             text, self.media, self.media_pos = media_info()
             now = time.monotonic()
             for s in self.slots:
@@ -240,13 +448,69 @@ def load_slots(path: Path = CONFIG) -> list[dict]:
 
 # --------------------------------------------------------------------------------------------------------------------
 
+def _install_launchagent() -> int:
+    if sys.platform != "darwin":
+        print("--install is for macOS LaunchAgent; on Linux use companion/lily58-lcd-companion.service", file=sys.stderr)
+        return 1
+    label = "com.lily58.lcd-companion"
+    plist = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
+    log = Path.home() / "Library/Logs/lily58-lcd-companion.log"
+    script = Path(__file__).resolve()
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{sys.executable}</string>
+    <string>{script}</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+""")
+    uid = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", f"{uid}/{label}"], capture_output=True)
+    res = subprocess.run(["launchctl", "bootstrap", uid, str(plist)], capture_output=True, text=True)
+    if res.returncode != 0:
+        print(f"launchctl bootstrap failed: {res.stderr.strip()}", file=sys.stderr)
+        return 1
+    print(f"installed and started {label} ({plist})\nlogs: {log}")
+    return 0
+
+
+def _uninstall_launchagent() -> int:
+    if sys.platform != "darwin":
+        print("--uninstall is for macOS LaunchAgent", file=sys.stderr)
+        return 1
+    label = "com.lily58.lcd-companion"
+    plist = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+    plist.unlink(missing_ok=True)
+    print(f"stopped and removed {label}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--once", action="store_true", help="send one packet, print the reply and exit")
     ap.add_argument("--dump", action="store_true", help="print what would be sent and exit (no keyboard needed)")
+    ap.add_argument("--install", action="store_true", help="install/restart macOS LaunchAgent (run at login)")
+    ap.add_argument("--uninstall", action="store_true", help="stop and remove macOS LaunchAgent")
     ap.add_argument("--vid", type=lambda s: int(s, 0), default=VID)
     ap.add_argument("--pid", type=lambda s: int(s, 0), default=PID)
     args = ap.parse_args()
+
+    if args.install:
+        return _install_launchagent()
+    if args.uninstall:
+        return _uninstall_launchagent()
 
     slots = load_slots()
     stats = Stats(slots)
@@ -260,22 +524,33 @@ def main() -> int:
             print(f"slot {s['id']}: {ascii_text(stats.texts.get(s['id'], '')).decode()!r}")
         return 0
 
-    fd, dev, warned, last_text, sent_at = None, None, False, {}, {}
+    fd, handle, dev, warned, last_text, sent_at = None, None, None, False, {}, {}
     while True:
         try:
-            if fd is None:
-                dev = find_device(args.vid, args.pid)
-                if not dev:
-                    if args.once:
-                        print("keyboard not found", file=sys.stderr)
-                        return 1
-                    time.sleep(2)
-                    continue
-                fd = os.open(dev, os.O_RDWR)
+            if fd is None and handle is None:
+                if sys.platform == "darwin":
+                    handle = _open_mac_hid(args.vid, args.pid)
+                    if not handle:
+                        if args.once:
+                            print("keyboard not found", file=sys.stderr)
+                            return 1
+                        time.sleep(2)
+                        continue
+                    dev = handle.label
+                else:
+                    dev = find_device(args.vid, args.pid)
+                    if not dev:
+                        if args.once:
+                            print("keyboard not found", file=sys.stderr)
+                            return 1
+                        time.sleep(2)
+                        continue
+                    fd = os.open(dev, os.O_RDWR)
                 last_text.clear()
                 print(f"connected: {dev}", flush=True)
             stats.tick()
-            reply = exchange(fd, stats_packet(time.localtime(), stats))
+            pkt = stats_packet(time.localtime(), stats)
+            reply = handle.exchange(pkt) if handle else exchange(fd, pkt)
             supported = bool(reply) and reply[0] == HID_ID and reply[1] == 0xAC
             if args.once:
                 print(f"{dev}: reply {reply[:4].hex() if reply else None} -> "
@@ -286,7 +561,11 @@ def main() -> int:
                 now = time.monotonic()
                 for sid, text in list(stats.texts.items()):  # resend periodically so a rebooted half catches up
                     if text != last_text.get(sid) or now - sent_at.get(sid, 0) > 10:
-                        exchange(fd, text_packet(sid, text), timeout=0.2)
+                        tpkt = text_packet(sid, text)
+                        if handle:
+                            handle.exchange(tpkt, timeout=0.2)
+                        else:
+                            exchange(fd, tpkt, timeout=0.2)
                         last_text[sid], sent_at[sid] = text, now
             elif reply and not warned:
                 print("keyboard firmware doesn't use the companion yet: add a Clock / PC stat / Companion text element in the studio, "
@@ -297,7 +576,9 @@ def main() -> int:
             print(f"lost keyboard ({exc}); retrying", flush=True)
             if fd is not None:
                 os.close(fd)
-            fd = None
+            if handle is not None:
+                handle.close()
+            fd = handle = None
             if args.once:
                 return 1
             time.sleep(2)

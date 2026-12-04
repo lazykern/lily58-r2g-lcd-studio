@@ -4,7 +4,8 @@ Visual editor + firmware builder for the two 135×240 LCDs on the Mechboards Lil
 (`~/vial-qmk`, keyboard `mechboards/lily58/r2g`, keymap `vial`). Your Vial keymap is untouched.
 
 ```sh
-python3 server.py          # http://127.0.0.1:8765 (re-launches under qmk's Python)
+uv sync                    # first time: installs dependencies + entrypoints
+uv run studio              # http://127.0.0.1:8765 (--open, --reload)
 ```
 
 Design → **Build** → hold BOOT on one half → **Flash** → repeat for the other half.
@@ -31,9 +32,9 @@ song by default, the others run any command you configure in `~/.config/lily58-l
 The keyboard keeps counting seconds between packets and shows placeholders if packets stop for 5 s.
 
 ```sh
-python3 companion/lily58_lcd_companion.py --dump        # what would be sent (no keyboard needed)
-python3 companion/lily58_lcd_companion.py --once        # does the flashed firmware answer?
-systemctl --user enable --now "$PWD/companion/lily58-lcd-companion.service"   # run at login
+uv run companion --dump    # what would be sent (no keyboard needed)
+uv run companion --once    # does the flashed firmware answer?
+uv run companion --install # macOS: install & start LaunchAgent at login (--uninstall to remove)
 ```
 ```toml
 # ~/.config/lily58-lcd-companion.toml

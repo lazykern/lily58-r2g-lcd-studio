@@ -22,10 +22,37 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-# Run inside the qmk CLI's environment: it has Pillow plus milc, which qmk.painter_qff (font rendering) needs.
-QMK_PY = Path.home() / ".local/share/uv/tools/qmk/bin/python"
-if QMK_PY.exists() and Path(sys.executable).absolute() != QMK_PY.absolute():
-    os.execv(str(QMK_PY), [str(QMK_PY), *sys.orig_argv[1:]])  # keeps -c / -m / flags intact
+# Ensure Pillow + milc (needed by qmk.painter_qff) are available; prefer local .venv, then qmk's Python.
+def _has_deps() -> bool:
+    try:
+        import PIL  # noqa: F401
+        import milc  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _find_qmk_python() -> Path | None:
+    venv_py = Path(__file__).resolve().parent / ".venv/bin/python"
+    if venv_py.exists():
+        return venv_py
+    uv_py = Path.home() / ".local/share/uv/tools/qmk/bin/python"
+    if uv_py.exists():
+        return uv_py
+    qmk_bin = shutil.which("qmk")
+    if qmk_bin:
+        bin_dir = Path(qmk_bin).resolve().parent
+        for name in ("python", "python3"):
+            cand = bin_dir / name
+            if cand.exists():
+                return cand
+    return None
+
+
+if not _has_deps():
+    QMK_PY = _find_qmk_python()
+    if QMK_PY and Path(sys.executable).absolute() != QMK_PY.absolute():
+        os.execv(str(QMK_PY), [str(QMK_PY), *sys.orig_argv[1:]])  # keeps -c / -m / flags intact
 from PIL import Image, ImageSequence  # noqa: E402
 
 import codegen
@@ -147,12 +174,36 @@ def load_fonts() -> dict:
 
 
 def system_fonts() -> list:
-    res = subprocess.run(["fc-list", "--format", "%{family[0]}\t%{style[0]}\t%{file}\n"], capture_output=True, text=True)
     out = []
-    for line in res.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[2].lower().endswith((".ttf", ".otf")):
-            out.append({"family": parts[0], "style": parts[1], "file": parts[2]})
+    seen = set()
+    if shutil.which("fc-list"):
+        res = subprocess.run(["fc-list", "--format", "%{family[0]}\t%{style[0]}\t%{file}\n"], capture_output=True, text=True)
+        for line in res.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3 and parts[2].lower().endswith((".ttf", ".otf")):
+                seen.add(parts[2])
+                out.append({"family": parts[0], "style": parts[1], "file": parts[2]})
+    from PIL import ImageFont
+    font_dirs = [STUDIO_DIR / "assets"]
+    if not shutil.which("fc-list"):
+        font_dirs.extend([
+            Path("/System/Library/Fonts"),
+            Path("/System/Library/Fonts/Supplemental"),
+            Path("/Library/Fonts"),
+            Path.home() / "Library/Fonts",
+        ])
+    for root in font_dirs:
+        if not root.exists():
+            continue
+        for p in root.rglob("*"):
+            if p.suffix.lower() not in (".ttf", ".otf") or str(p) in seen:
+                continue
+            seen.add(str(p))
+            try:
+                fam, sty = ImageFont.truetype(str(p), 12).getname()
+            except OSError:
+                fam, sty = p.stem, "Regular"
+            out.append({"family": fam or p.stem, "style": sty or "Regular", "file": str(p)})
     out.sort(key=lambda f: (f["family"].lower(), f["style"].lower()))
     return out
 
@@ -497,17 +548,24 @@ def _c_array_len(path: Path) -> int:
 # flashing
 
 def find_rp2_drive(timeout: float = 60) -> Path | None:
-    """Wait for the RP2040 bootloader drive; mount it with udisksctl if it appears unmounted."""
+    """Wait for the RP2040 bootloader drive; mount it with udisksctl on Linux if it appears unmounted."""
     user = os.environ.get("USER", "")
     label_dev = Path("/dev/disk/by-label/RPI-RP2")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        for base in (Path("/run/media") / user, Path("/media") / user, Path("/media"), Path("/mnt")):
-            drive = base / "RPI-RP2"
-            if (drive / "INFO_UF2.TXT").exists():
-                return drive
-        if label_dev.exists():
-            subprocess.run(["udisksctl", "mount", "-b", str(label_dev)], capture_output=True)
+        if sys.platform == "darwin":
+            volumes = Path("/Volumes")
+            if volumes.exists():
+                for drive in sorted(volumes.glob("RPI-RP2*")):
+                    if (drive / "INFO_UF2.TXT").exists():
+                        return drive
+        else:
+            for base in (Path("/run/media") / user, Path("/media") / user, Path("/media"), Path("/mnt")):
+                drive = base / "RPI-RP2"
+                if (drive / "INFO_UF2.TXT").exists():
+                    return drive
+            if label_dev.exists():
+                subprocess.run(["udisksctl", "mount", "-b", str(label_dev)], capture_output=True)
         time.sleep(0.5)
     return None
 
@@ -642,6 +700,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p in ("/", "/index.html"):
                 return self._bytes((STUDIO_DIR / "index.html").read_bytes(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+            if p == "/DepartureMono-Regular.otf":
+                return self._bytes((STUDIO_DIR / "assets/DepartureMono-Regular.otf").read_bytes(), "font/otf",
+                                   {"Cache-Control": "max-age=31536000, immutable"})
             if p == "/api/meta":
                 return self._json(200, {
                     "rgbModes": rgb_mode_names(), "backlightLevels": BACKLIGHT_LEVELS, "keys": [list(k) for k in codegen.KEYS],
@@ -764,9 +825,39 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"ok": False, "log": f"{type(exc).__name__}: {exc}", "error": str(exc)})
 
 
-if __name__ == "__main__":
+def _watch_py(files: list[Path]) -> None:
+    mtimes = {f: f.stat().st_mtime for f in files if f.exists()}
+    while True:
+        time.sleep(0.5)
+        for f, prev in mtimes.items():
+            try:
+                cur = f.stat().st_mtime
+            except OSError:
+                continue
+            if cur != prev:
+                print(f"reloading ({f.name} changed)...", flush=True)
+                os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+def main() -> None:
+    import argparse
+    import webbrowser
+    ap = argparse.ArgumentParser(description="Lily58 Pro R2G LCD Studio")
+    ap.add_argument("--open", action="store_true", help="open the studio in your browser")
+    ap.add_argument("--reload", action="store_true", help="restart when Python files change")
+    args = ap.parse_args()
+
     ensure_backups()
     load_fonts()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Lily58 LCD Studio running at http://127.0.0.1:{PORT}")
+    url = f"http://127.0.0.1:{PORT}"
+    print(f"Lily58 LCD Studio running at {url}", flush=True)
+    if args.open:
+        threading.Timer(0.3, webbrowser.open, args=(url,)).start()
+    if args.reload:
+        threading.Thread(target=_watch_py, args=([STUDIO_DIR / n for n in ("server.py", "codegen.py", "qff.py")],), daemon=True).start()
     server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
