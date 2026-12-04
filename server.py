@@ -427,6 +427,9 @@ def _live_hid_xfer(dev, payload: bytes) -> bytes:
 
 def _open_kb_hid():
     from companion import lily58_lcd_companion as comp
+    ser = comp.open_serial(comp.VID, comp.PID)
+    if ser:
+        return ser.exchange, ser.close
     if sys.platform == "darwin":
         dev = comp._open_mac_hid(comp.VID, comp.PID)
         return (dev.exchange, dev.close) if dev else (None, None)
@@ -563,7 +566,7 @@ def _build(layout: dict) -> dict:
     (KEYMAP_DIR / "custom_display.c").write_text(c_src)
     (KEYMAP_DIR / "config.h").write_text((KEYMAP_DIR / "config.h.orig").read_text().rstrip() + "\n\n" + cfg_block)
     (KEYMAP_DIR / "rules.mk").write_text(
-        (KEYMAP_DIR / "rules.mk.orig").read_text().rstrip() + "\n" + "".join(f"SRC += {s}\n" for s in srcs))
+        (KEYMAP_DIR / "rules.mk.orig").read_text().rstrip() + "\nVIRTSER_ENABLE = yes\n" + "".join(f"SRC += {s}\n" for s in srcs))
     vial_src = KEYMAP_DIR / "vial.json.orig"
     if vial_src.exists():
         vj = json.loads(vial_src.read_text())

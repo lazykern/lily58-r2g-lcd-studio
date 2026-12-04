@@ -176,6 +176,84 @@ def _open_mac_hid(vid: int, pid: int):
     return MacHID()
 
 
+def find_serial(vid: int = VID, pid: int = PID) -> str | None:
+    if sys.platform == "darwin":
+        r = subprocess.run(["ioreg", "-r", "-c", "IOUSBHostDevice", "-l", "-w", "0"], capture_output=True, text=True)
+        cur_vid = cur_pid = None
+        for line in r.stdout.splitlines():
+            if '"idVendor"' in line:
+                cur_vid = int(line.split("=")[-1].strip())
+                cur_pid = None
+            elif '"idProduct"' in line:
+                cur_pid = int(line.split("=")[-1].strip())
+            elif '"IOCalloutDevice"' in line and cur_vid == vid and cur_pid == pid:
+                return line.split('"')[-2]
+        return None
+    for p in sorted(Path("/sys/class/tty").glob("ttyACM*")):
+        uev = p / "device/../uevent"
+        if uev.exists() and f"{vid:x}/{pid:x}" in uev.read_text(errors="replace").lower():
+            return f"/dev/{p.name}"
+    return None
+
+
+def open_serial(vid: int = VID, pid: int = PID):
+    port = find_serial(vid, pid)
+    if not port:
+        return None
+    import termios
+    import tty
+    try:
+        fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        tty.setraw(fd)
+        attrs = termios.tcgetattr(fd)
+        attrs[4] = attrs[5] = termios.B115200
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        termios.tcflush(fd, termios.TCIOFLUSH)
+    except OSError:
+        os.close(fd)
+        return None
+
+    class SerialDev:
+        def __init__(self, d: int, p: str):
+            self.fd = d
+            self.label = f"Serial({p})"
+
+        def exchange(self, data: bytes, timeout: float = 0.5) -> bytes | None:
+            termios.tcflush(self.fd, termios.TCIFLUSH)
+            frame = b"\xA5\x5A" + data
+            sent = 0
+            while sent < len(frame):
+                _, w, _ = select.select([], [self.fd], [], timeout)
+                if not w:
+                    return None
+                sent += os.write(self.fd, frame[sent:])
+            buf = bytearray()
+            deadline = time.monotonic() + timeout
+            while len(buf) < 32:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                r, _, _ = select.select([self.fd], [], [], rem)
+                if not r:
+                    break
+                chunk = os.read(self.fd, 32 - len(buf))
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            return bytes(buf) if len(buf) == 32 else None
+
+        def close(self):
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+
+    return SerialDev(fd, port)
+
+
 def find_device(vid: int = VID, pid: int = PID) -> str | None:
     """The hidraw node of the raw HID interface (report descriptor starts with usage page 0xFF60)."""
     want = f"{vid:08X}:{pid:08X}"
@@ -528,7 +606,10 @@ def main() -> int:
     while True:
         try:
             if fd is None and handle is None:
-                if sys.platform == "darwin":
+                handle = open_serial(args.vid, args.pid)
+                if handle:
+                    dev = handle.label
+                elif sys.platform == "darwin":
                     handle = _open_mac_hid(args.vid, args.pid)
                     if not handle:
                         if args.once:

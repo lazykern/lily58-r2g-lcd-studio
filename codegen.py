@@ -770,6 +770,28 @@ static void studio_keys_slave(uint8_t in_len, const void *in, uint8_t out_len, v
     if (in_len == sizeof(keymask)) memcpy(keymask, in, sizeof(keymask));
 }}
 #endif
+#ifdef VIRTSER_ENABLE
+void virtser_recv(const uint8_t ch) {{
+    static uint8_t  vpos, vbuf[32];
+    static uint32_t vt;
+    if (vpos > 0 && timer_elapsed32(vt) > 100) vpos = 0;
+    vt = timer_read32();
+    if (vpos == 0) {{
+        if (ch == 0xA5) vpos = 1;
+        return;
+    }}
+    if (vpos == 1) {{
+        vpos = (ch == 0x5A) ? 2 : (ch == 0xA5 ? 1 : 0);
+        return;
+    }}
+    vbuf[vpos - 2] = ch;
+    if (++vpos == 34) {{
+        vpos = 0;
+        raw_hid_receive_kb(vbuf, 32);
+        for (uint8_t i = 0; i < 32; i++) virtser_send(vbuf[i]);
+    }}
+}}
+#endif
 
 void keyboard_post_init_user(void) {{
     transaction_register_rpc(STUDIO_SYNC, studio_sync_slave);
@@ -949,6 +971,9 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "#include \"rgb_matrix.h\"",
         "#include \"backlight/backlight.h\"",
         "#include \"eeconfig.h\"",
+        "#ifdef VIRTSER_ENABLE",
+        "#    include \"virtser.h\"",
+        "#endif",
     ]
     for fid in custom_fonts:
         L.append(f'#include "{fonts[fid]["header"]}"')
