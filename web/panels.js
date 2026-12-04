@@ -58,7 +58,7 @@ const FIELDS = {
     ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
     ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color", "color"], ["track", "Track", "color"]],
   aclock: [["diam"], ["seconds", "Second hand", "bool"], ["color", "Hands", "color"], ["secColor", "Seconds", "color"], ["tickColor", "Face", "color"]],
-  cover: [["scale", "Pixel size", "select", { options: { 1: "1× (native)", 2: "2× (pixel art)", 3: "3× (chunky)", 4: "4× (retro)" } }], ["border", "Border", "color"]],
+  cover: [["size"], ["scale", "Pixel size", "select", { options: { 1: "1× (native)", 2: "2× (pixel art)", 3: "3× (chunky)", 4: "4× (retro)" } }], ["border", "Border", "color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
     ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color", "color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
@@ -157,7 +157,7 @@ function renderInspector() {
         "h", h("input", { type: "number", min: 1, max: H, value: el.h, oninput: (e) => set("h", e.target.value, "size") }))));
       continue;
     }
-    if (k === "scale") {
+    if (k === "scale" && el.type === "image") {
       const info = S.images[el.asset];
       const [sw, sh] = srcDims(el);
       const place = (w, hh, center = true) => { // resize keeping the visual center (or top-left)
