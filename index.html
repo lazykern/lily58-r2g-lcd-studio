@@ -11,9 +11,10 @@
     font-display: swap;
   }
   :root {
-    --bg: #000000; --panel: #000000; --panel2: #0c0c0e; --border: #1c1c20; --faint: #3d3d42; --seam: #2a2a2e;
+    --bg: #000000; --stage-bg: #050506; --panel: #000000; --panel2: #0c0c0e; --border: #1c1c20; --border-strong: #34343a; --faint: #3d3d42; --seam: #2a2a2e;
+    --thumb: #26262a; --ctx-hover: #202024; --checker-a: #141417; --checker-b: #1c1c20;
     --text: #f2f1ec; --mid: #b9b8b3; --muted: #8a8990; --selbg: #18181b;
-    --accent: #ffc600; --accent2: #18181b; --danger: #ff4d45; --ok: #3fd486; --warn: #ffb340; --blue: #4a95ff; --sel: #ffc600;
+    --accent: #ffc600; --accent-dim: #141200; --accent2: #18181b; --danger: #ff4d45; --danger-dim: #160909; --danger-border: #5a2220; --ok: #3fd486; --warn: #ffb340; --blue: #4a95ff; --sel: #ffc600;
     --r: 0px;
   }
   * { box-sizing: border-box; font-family: "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 14px; font-weight: 400; letter-spacing: 0; }
@@ -27,9 +28,9 @@
   button:focus-visible, [tabindex]:focus-visible { outline: 1px solid var(--text); outline-offset: 1px; }
   button.primary { border-color: var(--accent); color: var(--accent); background: #000; }
   button.primary::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
-  button.primary:hover:not(:disabled) { background: #141200; border-color: var(--accent); }
-  button.danger { color: var(--danger); border-color: #5a2220; background: #000; }
-  button.danger:hover:not(:disabled) { border-color: var(--danger); background: #160909; }
+  button.primary:hover:not(:disabled) { background: var(--accent-dim); border-color: var(--accent); }
+  button.danger { color: var(--danger); border-color: var(--danger-border); background: var(--bg); }
+  button.danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-dim); }
   button.icon { padding: 0 7px; min-width: 26px; }
   button.on { border-color: var(--text); color: var(--text); background: var(--selbg); }
   input[type=text], input[type=number], select, textarea { background: #000; border: 1px solid var(--faint); border-radius: var(--r); padding: 4px 7px; min-width: 0; caret-color: var(--accent); }
@@ -45,8 +46,8 @@
   h3::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
   ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-track { background: #000; }
-  ::-webkit-scrollbar-thumb { background: #26262a; border: 1px solid #000; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--thumb); border: 1px solid var(--bg); }
   ::-webkit-scrollbar-thumb:hover { background: var(--faint); }
 
   header { display: flex; align-items: center; gap: 6px; padding: 0 14px; min-height: 44px; border-bottom: 1px solid var(--border); background: #000; flex-wrap: wrap; }
@@ -83,7 +84,7 @@
   .elrow .eye { background: none; border: none; padding: 0 3px; height: 20px; color: var(--muted); }
   .empty { color: var(--muted); padding: 6px 2px; }
 
-  .center { overflow: auto; display: flex; flex-direction: column; align-items: safe center; padding: 20px; gap: 14px; background: #050506; }
+  .center { overflow: auto; display: flex; flex-direction: column; align-items: safe center; padding: 20px; gap: 14px; background: var(--stage-bg); }
   .screens { display: flex; gap: 56px; align-items: flex-start; margin: 0 auto; padding: 0 12px; }
   .screen { display: flex; flex-direction: column; gap: 8px; align-items: center; }
   .screen .head { display: flex; gap: 8px; align-items: center; color: var(--muted); }
@@ -125,7 +126,7 @@
   .sim output { text-align: right; color: var(--mid); font-variant-numeric: tabular-nums; }
   .swatch { width: 14px; height: 14px; border-radius: var(--r); display: inline-block; border: 1px solid var(--faint); vertical-align: middle; }
 
-  dialog { background: #000; color: var(--text); border: 1px solid #34343a; border-radius: var(--r); padding: 18px; max-width: min(760px, 92vw); width: 100%; box-shadow: 0 20px 50px rgba(0,0,0,.7); }
+  dialog { background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r); padding: 18px; max-width: min(760px, 92vw); width: 100%; box-shadow: 0 20px 50px rgba(0,0,0,.7); }
   dialog::backdrop { background: rgba(0,0,0,.75); }
   dialog h2 { margin: 0 0 12px; font-size: 16px; line-height: 20px; color: var(--text); }
   dialog pre { background: #000; border: 1px solid var(--border); border-radius: var(--r); padding: 10px; max-height: 50vh; overflow: auto; white-space: pre-wrap; color: var(--mid); }
@@ -144,43 +145,54 @@
   .pixframes { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0 2px; margin-top: 8px; }
   .pixframes .fr { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--r); cursor: pointer; background: #000; color: var(--muted); }
   .pixframes .fr.on { border-color: var(--text); color: var(--text); background: var(--selbg); }
-  .pixframes canvas { image-rendering: pixelated; height: 44px; background: repeating-conic-gradient(#141417 0 25%, #1c1c20 0 50%) 0 0 / 8px 8px; }
+  .pixframes canvas { image-rendering: pixelated; height: 44px; background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0 / 8px 8px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; max-height: 55vh; overflow: auto; }
   .card { background: #000; border: 1px solid var(--border); border-radius: var(--r); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .card img { width: 100%; image-rendering: pixelated; background: #000; border-radius: var(--r); aspect-ratio: 9/8; object-fit: contain; }
   .card .nm { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .flashbox { display: flex; gap: 10px; align-items: center; padding: 12px; border: 1px solid var(--faint); border-radius: var(--r); background: #000; }
   .flashbox.ok { border-color: var(--ok); color: var(--ok); } .flashbox.err { border-color: var(--danger); color: var(--danger); }
-  .ctx { position: fixed; z-index: 50; min-width: 200px; background: #000; border: 1px solid #3a3a40; border-radius: var(--r); padding: 4px; box-shadow: 0 10px 24px rgba(0,0,0,.6); display: flex; flex-direction: column; }
+  .ctx { position: fixed; z-index: 50; min-width: 200px; background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--r); padding: 4px; box-shadow: 0 10px 24px rgba(0,0,0,.6); display: flex; flex-direction: column; }
   .ctx button { display: flex; justify-content: space-between; gap: 16px; border: none; background: none; text-align: left; padding: 0 10px; height: 26px; border-radius: var(--r); }
-  .ctx button:hover:not(:disabled) { background: #202024; }
+  .ctx button:hover:not(:disabled) { background: var(--ctx-hover); }
   .ctx .k { color: var(--muted); }
   .ctx hr { border: none; border-top: 1px solid var(--border); margin: 4px 2px; }
   .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -1px; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .spin { animation: none; border-style: dotted; }
+  }
+  @media (max-width: 1120px) {
+    body { overflow: auto; height: auto; min-height: 100%; }
+    main { grid-template-columns: 1fr; }
+    aside { overflow-y: visible; border-right: none; border-left: none; border-bottom: 1px solid var(--border); }
+    aside.right { border-top: 1px solid var(--border); border-bottom: none; }
+    .screens { flex-wrap: wrap; justify-content: center; gap: 28px; }
+    .pixwrap { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
 <header>
   <div class="brand">Lily58 LCD Studio <span>· 135×240 ×2</span></div>
-  <select id="presetSel" title="Start from a preset (undoable)">
+  <select id="presetSel" title="Start from a preset (undoable)" aria-label="Preset">
     <option value="">Presets…</option>
   </select>
-  <button class="icon" id="undoBtn" title="Undo (Ctrl+Z)">↶</button>
-  <button class="icon" id="redoBtn" title="Redo (Ctrl+Shift+Z)">↷</button>
+  <button class="icon" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+  <button class="icon" id="redoBtn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
   <div class="sep"></div>
   <button id="fontsBtn" title="Add fonts from your system or a TTF/OTF file">Fonts</button>
   <button id="fileBtn" title="Saved layouts, firmware history, import / export, PNG">File ▾</button>
-  <select id="zoomSel" title="Zoom">
+  <select id="zoomSel" title="Zoom" aria-label="Zoom">
     <option value="auto" selected>Auto</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option>
   </select>
   <label title="Show a grid and snap to it (Alt while dragging skips snapping)"><input type="checkbox" id="gridOn" /> Grid</label>
-  <select id="gridSize" title="Grid size in screen pixels"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
+  <select id="gridSize" title="Grid size in screen pixels" aria-label="Grid size"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
   <div class="sep"></div>
   <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
   <button id="flashBtn" title="Flash the last build to the keyboard: guided, one half at a time">Flash…</button>
   <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
-  <div id="status">Loading…</div>
+  <div id="status" role="status" aria-live="polite">Loading…</div>
 </header>
 
 <main>
@@ -225,11 +237,11 @@
   <div id="fontList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px"></div>
   <h3>Add a font</h3>
   <div class="grid2">
-    <div class="field"><span>System font</span><div class="ctl"><input type="text" id="sysFontSearch" list="sysFontList" placeholder="type to search… e.g. JetBrains" /></div></div>
-    <div class="field"><span>…or file</span><div class="ctl"><input type="file" id="fontFile" accept=".ttf,.otf" /></div></div>
-    <div class="field"><span>Size (px)</span><div class="ctl"><input type="number" id="fontSize" value="16" min="6" max="72" /></div></div>
+    <div class="field"><span>System font</span><div class="ctl"><input type="text" id="sysFontSearch" list="sysFontList" aria-label="System font" placeholder="type to search… e.g. JetBrains" /></div></div>
+    <div class="field"><span>…or file</span><div class="ctl"><input type="file" id="fontFile" accept=".ttf,.otf" aria-label="Font file" /></div></div>
+    <div class="field"><span>Size (px)</span><div class="ctl"><input type="number" id="fontSize" value="16" min="6" max="72" aria-label="Font size in pixels" /></div></div>
     <div class="field"><span>Smooth</span><div class="ctl"><label><input type="checkbox" id="fontAA" checked /> anti-aliased (mono4)</label></div></div>
-    <div class="field" style="grid-column:1/-1"><span>Extra glyphs</span><div class="ctl"><input type="text" id="fontGlyphs" placeholder="paste icons/accented letters (e.g. Nerd Font icons)" style="flex:1" /></div></div>
+    <div class="field" style="grid-column:1/-1"><span>Extra glyphs</span><div class="ctl"><input type="text" id="fontGlyphs" aria-label="Extra glyphs" placeholder="paste icons/accented letters (e.g. Nerd Font icons)" style="flex:1" /></div></div>
   </div>
   <datalist id="sysFontList"></datalist>
   <div class="row" style="margin-top:12px;justify-content:flex-end">
@@ -248,7 +260,7 @@
 <dialog id="layoutsDlg">
   <h2>Saved layouts</h2>
   <div class="row" style="margin-bottom:12px">
-    <input type="text" id="layoutName" placeholder="Name for the current layout" maxlength="60" style="flex:1" />
+    <input type="text" id="layoutName" aria-label="Layout name" placeholder="Name for the current layout" maxlength="60" style="flex:1" />
     <button id="layoutSave" class="primary" title="Saving under an existing name replaces it">Save current</button>
   </div>
   <div id="layoutGrid" class="cards"></div>
@@ -1440,7 +1452,9 @@ function renderList() {
     const sel = isSelected(S.side, el.id);
     const masked = Array.isArray(el.layers) && el.layers.length;
     list.append(h("div", {
-      class: `elrow${sel ? " sel" : ""}${el.hidden ? " hidden" : ""}`, onclick: (e) => select({ side: S.side, id: el.id }, { toggle: e.shiftKey || e.ctrlKey }),
+      class: `elrow${sel ? " sel" : ""}${el.hidden ? " hidden" : ""}`, tabindex: "0", role: "button", "aria-pressed": String(sel),
+      onclick: (e) => select({ side: S.side, id: el.id }, { toggle: e.shiftKey || e.ctrlKey }),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select({ side: S.side, id: el.id }, { toggle: e.shiftKey || e.ctrlKey }); } },
       onmouseenter: () => { S.hover = { side: S.side, id: el.id }; drawOverlay(S.side); },
       onmouseleave: () => { S.hover = null; drawOverlay(S.side); },
     },
@@ -1492,7 +1506,20 @@ const FIELDS = {
   image: [["scale"]],
 };
 
-function field(label, ...ctl) { return h("div", { class: "field" }, h("span", {}, label), h("div", { class: "ctl" }, ...ctl)); }
+let _rafRender = 0;
+function scheduleRenderScreens() {
+  if (_rafRender) return;
+  _rafRender = requestAnimationFrame(() => { _rafRender = 0; renderScreens(); });
+}
+
+function field(label, ...ctl) {
+  const row = h("div", { class: "field" }, h("span", {}, label), h("div", { class: "ctl" }, ...ctl));
+  if (typeof label === "string" && label) {
+    const first = row.querySelector("input, select, textarea");
+    if (first && !first.hasAttribute("aria-label") && !first.id) first.setAttribute("aria-label", label);
+  }
+  return row;
+}
 
 function renderInspector() {
   const box = $("#inspector"); box.innerHTML = "";
@@ -1766,9 +1793,9 @@ function renderSim() {
   p.append(h("h3", {}, "Simulate keyboard state"));
   const slider = (k, label, max, fmt = (v) => v) => {
     const out = h("output", {}, fmt(S.sim[k]));
-    return h("div", { class: "field" }, h("span", {}, label), h("input", { type: "range", min: 0, max, value: S.sim[k], oninput: (e) => { S.sim[k] = +e.target.value; out.textContent = fmt(S.sim[k]); if (k === "hue" || k === "sat") $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); renderScreens(); } }), out);
+    return h("div", { class: "field" }, h("span", {}, label), h("input", { type: "range", min: 0, max, value: S.sim[k], "aria-label": label, oninput: (e) => { S.sim[k] = +e.target.value; out.textContent = fmt(S.sim[k]); if (k === "hue" || k === "sat") $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); scheduleRenderScreens(); } }), out);
   };
-  const layerSel = h("select", { onchange: (e) => { S.sim.layer = +e.target.value; renderAll(); } }, ...Array.from({ length: 8 }, (_, i) => h("option", { value: i, selected: S.sim.layer === i }, `Layer ${i + 1}`)));
+  const layerSel = h("select", { "aria-label": "Layer", onchange: (e) => { S.sim.layer = +e.target.value; renderAll(); } }, ...Array.from({ length: 8 }, (_, i) => h("option", { value: i, selected: S.sim.layer === i }, `Layer ${i + 1}`)));
   p.append(h("div", { class: "field" }, h("span", {}, "Layer"), layerSel, h("span")));
   p.append(h("div", { class: "row" }, ...["caps", "num", "scroll"].map((k) => h("label", {}, h("input", { type: "checkbox", checked: S.sim[k], onchange: (e) => { S.sim[k] = e.target.checked; renderScreens(); } }), ` ${k[0].toUpperCase() + k.slice(1)}`))));
   const check = (k, label) => h("label", {}, h("input", { type: "checkbox", checked: S.sim[k], onchange: (e) => { S.sim[k] = e.target.checked; renderScreens(); renderInspector(); } }), ` ${label}`);
@@ -1787,7 +1814,7 @@ function renderSim() {
     p.append(h("div", { class: "field" }, h("span", {}, `Text slot ${i}`), h("input", { type: "text", value: S.sim.slots[i], maxlength: 28, placeholder: "what the companion sends",
       oninput: (e) => { S.sim.slots[i] = e.target.value; renderScreens(); } }), h("span")));
   }
-  p.append(h("div", { class: "field" }, h("span", {}, "Accent ", h("span", { class: "swatch", id: "accSw", style: `background:${acc}` })), h("input", { type: "range", min: 0, max: 255, value: S.sim.hue, oninput: (e) => { S.sim.hue = +e.target.value; $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); renderScreens(); } }), h("output", {}, "hue")));
+  p.append(h("div", { class: "field" }, h("span", {}, "Accent ", h("span", { class: "swatch", id: "accSw", style: `background:${acc}` })), h("input", { type: "range", min: 0, max: 255, value: S.sim.hue, "aria-label": "Accent hue", oninput: (e) => { S.sim.hue = +e.target.value; $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); scheduleRenderScreens(); } }), h("output", {}, "hue")));
   p.append(slider("sat", "Sat", 255), slider("val", "Bright", 255), slider("speed", "Speed", 255), slider("bl", "Backlight", S.meta.backlightLevels));
   p.append(h("div", { class: "field" }, h("span", {}, "OS"), h("select", { onchange: (e) => { S.sim.os = e.target.value; renderScreens(); } }, ...Object.entries(OS_DEFAULT).map(([k, v]) => h("option", { value: k, selected: S.sim.os === k }, v))), h("span")));
   p.append(h("div", { class: "field" }, h("span", {}, "Effect"), h("select", { onchange: (e) => { S.sim.mode = e.target.value; renderScreens(); } }, ...S.meta.rgbModes.map((m) => h("option", { value: m, selected: S.sim.mode === m }, m))), h("span")));
@@ -1845,7 +1872,7 @@ function renderWarnings() {
   for (const side of SIDES) for (const el of S.doc.screens[side].elements) if (el.type === "image" && !el.hidden && S.images[el.asset]) { const v = visibleRect(el); flash += v.w * v.h * bpp * S.images[el.asset].frames; }
   if (flash > 1.4 * 1024 * 1024) items.push({ msg: `Images need ≈${(flash / 1048576).toFixed(1)} MB before compression: may not fit in flash. Try pal16, fewer frames or smaller scale.` });
   if (!items.length) p.append(h("div", { class: "okline" }, "✓ No problems found"));
-  for (const it of items.slice(0, 30)) p.append(h("div", { class: "warn", title: it.side ? `On the ${it.side} screen` : "", onclick: () => it.id && select({ side: it.side, id: it.id }) }, `${it.side ? it.side[0].toUpperCase() + ": " : ""}${it.msg}`));
+  for (const it of items.slice(0, 30)) p.append(h("div", { class: "warn", tabindex: "0", role: "button", title: it.side ? `On the ${it.side} screen` : "", onclick: () => it.id && select({ side: it.side, id: it.id }), onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && it.id) { e.preventDefault(); select({ side: it.side, id: it.id }); } } }, `${it.side ? it.side[0].toUpperCase() + ": " : ""}${it.msg}`));
 }
 
 // ---- build panel
@@ -2237,7 +2264,7 @@ function pixSync() { // refresh every part of the dialog
   const strip = $("#pixFrames"); strip.innerHTML = "";
   P.frames.forEach((c, i) => {
     const t = pixNewFrame(); t.width = P.w; t.height = P.h; t.getContext("2d").drawImage(c, 0, 0);
-    strip.append(h("div", { class: `fr${i === P.cur ? " on" : ""}`, onclick: () => { P.cur = i; pixSync(); } }, t, `${i + 1} · ${P.delays[i]}ms`));
+    strip.append(h("div", { class: `fr${i === P.cur ? " on" : ""}`, tabindex: "0", role: "button", "aria-pressed": String(i === P.cur), onclick: () => { P.cur = i; pixSync(); }, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); P.cur = i; pixSync(); } } }, t, `${i + 1} · ${P.delays[i]}ms`));
   });
   const bar = $("#pixBar"); bar.innerHTML = "";
   const btn = (label, tip, fn, cls = "") => h("button", { class: cls, title: tip, onclick: fn }, label);
