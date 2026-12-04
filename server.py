@@ -782,7 +782,7 @@ def find_rp2_drive(timeout: float = 60) -> Path | None:
                     return drive
             if label_dev.exists():
                 subprocess.run(["udisksctl", "mount", "-b", str(label_dev)], capture_output=True)
-        time.sleep(0.5)
+        flash_cancel.wait(0.5)
     return None
 
 
