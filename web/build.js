@@ -144,6 +144,9 @@ async function openFlash(buildId = null, meta = null) {
   $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "Builds (or uses a cached build for) the layout currently on screen, then flashes it. ",
     h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in (or press Bootloader in Vial) until RPI-RP2 mounts.");
   $("#flashProgress").hidden = true; $("#flashProgress").className = "flashbox";
+  $("#flashMsg").textContent = "";
+  $("#flashBoth").disabled = $("#flashOne").disabled = false;
+  $("#flashCancel").hidden = true;
   $("#flashDlg").showModal();
   const st = await api("GET", "/api/flash/status").catch(() => null);
   if (st && (st.state === "waiting" || st.state === "copying")) trackFlash(); // a flash is already running
