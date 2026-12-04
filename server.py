@@ -454,7 +454,21 @@ def companion_check(action: str = "check") -> dict:
         running = r.returncode == 0
     xfer, close = _open_kb_hid()
     if xfer is None:
-        return {"ok": True, "running": running, "connected": False, "firmware": False, "message": "Keyboard not connected (or HID busy)."}
+        usb_present = False
+        if sys.platform == "darwin":
+            r = subprocess.run(["ioreg", "-p", "IOUSB", "-l", "-w", "0"], capture_output=True, text=True)
+            usb_present = "29041" in r.stdout and "Lily58" in r.stdout
+            log = Path.home() / "Library/Logs/lily58-lcd-companion.log"
+            tail = log.read_text(errors="replace").splitlines()[-8:] if log.exists() else []
+            if usb_present and running:
+                stock_msg = any("doesn't use the companion yet" in ln for ln in tail)
+                conn_msg = any("connected: IOHID" in ln for ln in tail)
+                return {
+                    "ok": True, "running": True, "connected": True, "firmware": not stock_msg and conn_msg,
+                    "message": "Stock firmware (Build & Flash to enable companion)." if stock_msg else "Connected (HID held by companion service).",
+                }
+        return {"ok": True, "running": running, "connected": usb_present, "firmware": False,
+                "message": "Keyboard HID busy (close Vial.app or stop companion to probe)." if usb_present else "Keyboard not connected."}
     try:
         s = comp.Stats.__new__(comp.Stats)
         for k in ("cpu", "ram", "temp", "vol", "media", "media_pos", "net_down", "net_up"):
