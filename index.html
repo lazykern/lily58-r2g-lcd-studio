@@ -58,6 +58,8 @@
   #presetSel { max-width: 148px; }
   #undoBtn, #redoBtn { font-family: system-ui, -apple-system, sans-serif; font-size: 13px; }
   #status { margin-left: auto; color: var(--muted); max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #liveBadge { font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  #liveBadge.live { color: var(--ok); } #liveBadge.flash { color: var(--warn); }
   #status.ok { color: var(--ok); } #status.err { color: var(--danger); } #status.busy { color: var(--warn); }
 
   main { flex: 1; display: grid; grid-template-columns: 292px 1fr 316px; min-height: 0; background: #000; }
@@ -198,6 +200,7 @@
   <div class="sep"></div>
   <button id="buildBtn" title="Compile firmware (or use cached build) without flashing (Ctrl+Enter)">Build</button>
   <button id="pushBtn" title="Push live layout to keyboard RAM (instant, no reflash)">Push live</button>
+  <span id="liveBadge" role="button" tabindex="0">Live ?</span>
   <button class="primary" id="flashBtn" title="Build current layout (instant if cached) and flash to keyboard">Build &amp; Flash…</button>
   <button id="companionBtn" title="PC companion setup &amp; status">Companion</button>
   <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
@@ -459,13 +462,13 @@ const cssRgb = (rgb) => `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
 const S = {
   doc: null, fonts: {}, fontList: [], images: {}, presets: {}, meta: { rgbModes: [], backlightLevels: 10 },
   side: "left", sel: null, extra: [], band: null, grid: { on: false, size: 5 }, alignTo: "selection", zoom: 3, clipboard: null,
-  undo: [], redo: [], lastCommit: { key: null, t: 0 },
+  undo: [], redo: [], lastCommit: { key: null, t: 0 }, fw: null, layoutHashes: null,
   sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
     capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true,
     temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0,
     slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""], down: new Set(), keyUp: {}, hold: false },
   graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
-  building: false, lastBuild: null, simOpen: false,
+  building: false, lastBuild: null, simOpen: false, liveMusic: true, npCover: null, npCoverUrl: null, npAccent: "#ffc600",
 };
 
 // accent colour: the RGB lighting (default), one fixed colour, or one per layer (mirrors codegen._accent)
@@ -473,7 +476,9 @@ function accentHsv() {
   const a = S.doc && S.doc.accent;
   if (a && a.mode === "fixed") { const [hh, ss] = hexToHsv(/^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8"); return [hh, ss, 255]; }
   if (a && a.mode === "cover") {
-    if (S.sim.host && (S.sim.playing || S.sim.paused)) return [142, 220, 255];
+    if (S.sim.host && (S.sim.playing || S.sim.paused)) {
+      const [hh, ss] = hexToHsv(S.npAccent || "#ffc600"); return [hh, ss, 255];
+    }
     const [hh, ss] = hexToHsv(/^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8"); return [hh, ss, 255];
   }
   if (a && a.mode === "layer") {
@@ -1039,11 +1044,21 @@ function drawEl(R, el, scr) {
       const bdr = hsvOf(el.border || "#232a38"), sc = clampI(el.scale, 1, 4, 2);
       const pw = Math.max(1, Math.floor(el.w / sc)), ph = Math.max(1, Math.floor(el.h / sc));
       if (S.sim.host && (S.sim.playing || S.sim.paused)) {
-        for (let py = 0; py < ph; py++) for (let px = 0; px < pw; px++) {
-          const r = Math.round(30 + (px / pw) * 180), g = Math.round(60 + (py / ph) * 120), b = 180;
-          const d = Math.hypot(px - pw / 2, py - ph / 2);
-          const v = d < pw * 0.14 ? 20 : d < pw * 0.34 ? 40 : 255;
-          R.fillRgb(el.x + px * sc, el.y + py * sc, sc, sc, v === 255 ? [r, g, b] : [v, v, v]);
+        if (S.npCover && S.npCover.complete && S.npCover.naturalWidth > 0) {
+          const tmp = document.createElement("canvas"); tmp.width = pw; tmp.height = ph;
+          const tc = tmp.getContext("2d"); tc.drawImage(S.npCover, 0, 0, pw, ph);
+          const d = tc.getImageData(0, 0, pw, ph).data;
+          for (let py = 0; py < ph; py++) for (let px = 0; px < pw; px++) {
+            const i = (py * pw + px) * 4;
+            R.fillRgb(el.x + px * sc, el.y + py * sc, sc, sc, [d[i], d[i + 1], d[i + 2]]);
+          }
+        } else {
+          for (let py = 0; py < ph; py++) for (let px = 0; px < pw; px++) {
+            const r = Math.round(30 + (px / pw) * 180), g = Math.round(60 + (py / ph) * 120), b = 180;
+            const d = Math.hypot(px - pw / 2, py - ph / 2);
+            const v = d < pw * 0.14 ? 20 : d < pw * 0.34 ? 40 : 255;
+            R.fillRgb(el.x + px * sc, el.y + py * sc, sc, sc, v === 255 ? [r, g, b] : [v, v, v]);
+          }
         }
       } else {
         R.fill(el.x, el.y, el.w, el.h, bg);
@@ -1418,7 +1433,28 @@ function updateUndoButtons() { $("#undoBtn").disabled = !S.undo.length; $("#redo
 
 let saveTimer = null;
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
-async function saveNow() { clearTimeout(saveTimer); try { await api("PUT", "/api/layout", S.doc); } catch (e) { status("Autosave failed: " + e.message, "err"); } }
+async function saveNow() {
+  clearTimeout(saveTimer);
+  try { const r = await api("PUT", "/api/layout", S.doc); S.layoutHashes = { hash: r.hash, content: r.content }; renderLiveBadge(); }
+  catch (e) { status("Autosave failed: " + e.message, "err"); }
+}
+
+async function pingFw(quiet = true) {
+  try { const r = await api("POST", "/api/live", { action: "ping" }); S.fw = { hash: r.hash, content: r.content }; }
+  catch (e) { S.fw = null; if (!quiet) status(e.message, "err"); }
+  renderLiveBadge();
+}
+function renderLiveBadge() {
+  const L = S.layoutHashes, F = S.fw;
+  const [cls, txt, tip] =
+    !F ? ["", "Live ?", "Keyboard not checked, not connected, or its firmware has no live support. Click to check."]
+    : !L?.hash ? ["", "Live ?", "This layout can't be checked (it doesn't validate yet)."]
+    : L.hash !== F.hash ? ["flash", "▲ Flash", "Elements were added, removed or reordered since the flashed build. Push live can't apply this: Build & Flash."]
+    : !F.content ? ["", "Live ~", "The flashed firmware predates change tracking. Push live applies positions, sizes, colors, fonts, align, visibility, background, dim and sleep only; Build & Flash once for an exact check."]
+    : L.content !== F.content ? ["flash", "▲ Flash", "Some edits (text, formats, conditions, images, gauges/clocks geometry…) are compiled into the firmware. Push live won't apply them: Build & Flash."]
+    : ["live", "● Live", "Everything changed since the flash can be applied with Push live."];
+  const b = $("#liveBadge"); b.className = cls; b.textContent = txt; b.title = tip;
+}
 
 function addElement(type, side = S.side, extra = {}) {
   const el = { id: uid(), type, ...TYPES[type].make(), ...extra };
@@ -2078,7 +2114,8 @@ function renderBuildPanel() {
     try {
       status(action === "save" ? "Saving live layout to EEPROM…" : "Pushing live layout…", "busy");
       const res = await api("POST", "/api/live", { action, layout: S.doc });
-      status(res.saved ? `Saved ${res.count} element(s) to keyboard EEPROM.` : `Live updated ${res.count} element(s) (RAM preview).`, "ok");
+      const msg = res.saved ? `Saved ${res.count} element(s) to keyboard EEPROM.` : `Live updated ${res.count} element(s) (RAM preview).`;
+      status(res.partial ? msg + " Some edits need Build & Flash." : msg, res.partial ? "busy" : "ok");
     } catch (err) { status(err.message, "err"); }
   };
   window._liveAct = liveAct;
@@ -2280,7 +2317,7 @@ function trackFlash() {
     box.className = "flashbox" + (st.state === "done" ? " ok" : st.state === "error" ? " err" : "");
     const running = st.state === "waiting" || st.state === "copying";
     busy(running);
-    if (!running) { clearInterval(flashPoll); status(st.state === "done" ? st.message : "Flash failed: " + st.message, st.state === "done" ? "ok" : "err"); }
+    if (!running) { clearInterval(flashPoll); if (st.state === "done") setTimeout(pingFw, 4000); status(st.state === "done" ? st.message : "Flash failed: " + st.message, st.state === "done" ? "ok" : "err"); }
   };
   tick(); flashPoll = setInterval(tick, 400);
 }
@@ -2608,7 +2645,8 @@ function wire() {
   $("#undoBtn").onclick = undo; $("#redoBtn").onclick = redo;
   $("#gridOn").onchange = (e) => { S.grid.on = e.target.checked; saveGrid(); SIDES.forEach(drawOverlay); };
   $("#gridSize").onchange = (e) => { S.grid.size = +e.target.value; saveGrid(); SIDES.forEach(drawOverlay); };
-  $("#buildBtn").onclick = doBuild; $("#pushBtn").onclick = () => window._liveAct?.("push"); $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
+  $("#buildBtn").onclick = doBuild; $("#pushBtn").onclick = () => window._liveAct?.("push");
+  $("#liveBadge").onclick = () => pingFw(false); $("#liveBadge").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pingFw(false); } }; $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
   $("#fileBtn").onclick = (e) => { e.stopPropagation(); $("#ctxMenu") ? closeMenu() : fileMenu(); };
   $("#layoutsClose").onclick = () => $("#layoutsDlg").close(); $("#layoutSave").onclick = saveLayoutAs;
   $("#layoutName").onkeydown = (e) => { if (e.key === "Enter") saveLayoutAs(); };
@@ -2691,10 +2729,38 @@ function setDoc(layout) {
     await loadFonts();
     S.meta = meta; S.presets = presets; S.images = images; S.keys = meta.keys || [];
     for (const [k, p] of Object.entries(presets)) $("#presetSel").append(h("option", { value: k, title: p.description }, p.name));
+    const pollNowPlaying = async () => {
+      if (!S.liveMusic || document.hidden) return;
+      try {
+        const np = await api("GET", "/api/nowplaying");
+        if (np.state > 0) {
+          S.sim.host = true;
+          S.sim.playing = np.state === 1;
+          S.sim.paused = np.state === 2;
+          S.sim.mediapos = np.pos || 0;
+          if (np.title) S.sim.slots[0] = np.title;
+          S.npAccent = np.accent || "#ffc600";
+          if (np.cover !== S.npCoverUrl) {
+            S.npCoverUrl = np.cover;
+            if (np.cover) {
+              const im = new Image();
+              im.onload = () => { S.npCover = im; scheduleRenderScreens(); };
+              im.src = np.cover;
+            } else { S.npCover = null; }
+          }
+        } else {
+          S.sim.playing = false; S.sim.paused = false; S.sim.mediapos = 0;
+          S.npCover = null; S.npCoverUrl = null; S.npAccent = "#ffc600";
+        }
+        scheduleRenderScreens();
+      } catch {}
+    };
+    pollNowPlaying();
+    setInterval(pollNowPlaying, 3000);
     buildScreens(); renderPalette();
     setDoc(layout);
     S.current = JSON.stringify(S.doc);
-    if (!layout) scheduleSave();
+    saveNow(); pingFw();
     renderSim();
     // keep clock elements ticking in the preview (the live demo already re-renders every 100ms)
     const timeDriven = (e) => !e.hidden && (["clock", "aclock"].includes(e.type) || (e.type === "value" && e.source === "uptime") || e.marquee || (e.when && (e.when.blink || clampI(e.when.cycleN, 0, 8, 0) >= 2)) ||

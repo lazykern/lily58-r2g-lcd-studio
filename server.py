@@ -529,6 +529,15 @@ def companion_check(action: str = "check") -> dict:
         close()
 
 
+def layout_hashes(layout) -> dict:
+    try:
+        fonts = load_fonts()
+        norm = codegen.normalize(layout, fonts, load_images())
+        return {"hash": f"{codegen.layout_hash(norm):08x}", "content": f"{codegen.content_hash(norm, fonts):08x}"}
+    except Exception:
+        return {"hash": None, "content": None}
+
+
 def live_hid(body: dict) -> dict:
     from companion import lily58_lcd_companion as comp
     action = (body or {}).get("action", "ping")
@@ -540,8 +549,10 @@ def live_hid(body: dict) -> dict:
         if not ping or len(ping) < 8 or ping[0] != 0xFD or ping[1] != 0xAC:
             return {"ok": False, "error": "Flashed firmware doesn't support live updates yet — Build & Flash once first."}
         fw_hash = int.from_bytes(ping[2:6], "little")
+        fw_content = int.from_bytes(ping[8:12], "little") if len(ping) >= 12 else 0
         if action == "ping":
-            return {"ok": True, "hash": f"{fw_hash:08x}", "els": ping[6], "fonts": ping[7]}
+            return {"ok": True, "hash": f"{fw_hash:08x}", "content": f"{fw_content:08x}" if fw_content else None,
+                    "els": ping[6], "fonts": ping[7]}
         if action == "reset":
             rep = xfer(b"\xFD\x05" + b"\x00" * 30)
             return {"ok": bool(rep) and len(rep) >= 2 and rep[1] == 0xAC}
@@ -550,8 +561,7 @@ def live_hid(body: dict) -> dict:
             if not isinstance(layout, dict):
                 raise ValueError("missing layout")
             fonts = load_fonts()
-            images = {p.stem: image_info(p.stem) for p in IMAGES_DIR.glob("*.png")}
-            norm = codegen.normalize(layout, fonts, images)
+            norm = codegen.normalize(layout, fonts, load_images())
             lhash = codegen.layout_hash(norm)
             if lhash != fw_hash:
                 return {"ok": False, "mismatch": True, "error": "Layout structure changed (added/removed/reordered elements) — Build & Flash to update."}
@@ -564,7 +574,8 @@ def live_hid(body: dict) -> dict:
                     idx += 1
             if action == "save":
                 xfer(b"\xFD\x04" + b"\x00" * 30)
-            return {"ok": True, "saved": action == "save", "count": idx}
+            partial = bool(fw_content) and codegen.content_hash(norm, fonts) != fw_content
+            return {"ok": True, "saved": action == "save", "count": idx, "partial": partial}
         raise ValueError(f"unknown live action {action!r}")
     finally:
         close()
@@ -840,6 +851,62 @@ def rgb_mode_names() -> list:
     return sorted(names)
 
 
+_NP_CACHE: dict = {"ts": 0.0, "raw": "", "cover": None, "accent": "#ffc600", "res": None}
+
+
+def now_playing_info() -> dict:
+    now = time.monotonic()
+    if _NP_CACHE["res"] is not None and now - _NP_CACHE["ts"] < 2.0:
+        return _NP_CACHE["res"]
+    from companion import lily58_lcd_companion as comp
+    title, state, pos = comp.media_info()
+    if state and title and title != _NP_CACHE["raw"]:
+        _NP_CACHE["raw"] = title
+        raw_img = comp.fetch_cover_art()
+        _NP_CACHE["cover"] = None
+        _NP_CACHE["accent"] = "#ffc600"
+        if raw_img:
+            try:
+                import io
+                from PIL import Image
+                im = Image.open(io.BytesIO(raw_img)).convert("RGB")
+                im.thumbnail((135, 135), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, format="PNG")
+                _NP_CACHE["cover"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+                q = im.resize((45, 45), Image.Resampling.LANCZOS).quantize(colors=64, method=Image.Quantize.MEDIANCUT)
+                pal = q.getpalette() or []
+                used = {idx for idx in q.getdata() if idx * 3 + 2 < len(pal)}
+                best = (0.0, (255, 198, 0))
+                for idx in used:
+                    r, g, b = pal[idx * 3], pal[idx * 3 + 1], pal[idx * 3 + 2]
+                    mx, mn = max(r, g, b), min(r, g, b)
+                    if mx < 45:
+                        continue
+                    sat = (mx - mn) / mx
+                    score = sat * (0.4 + 0.6 * (mx / 255.0))
+                    if score > best[0]:
+                        best = (score, (r, g, b))
+                r, g, b = best[1]
+                _NP_CACHE["accent"] = f"#{r:02x}{g:02x}{b:02x}"
+            except Exception:
+                pass
+    elif not state:
+        _NP_CACHE["raw"] = ""
+        _NP_CACHE["cover"] = None
+    res = {
+        "title": comp.ascii_text(title).decode() if title else "",
+        "rawTitle": title,
+        "state": state,
+        "pos": pos,
+        "cover": _NP_CACHE["cover"] if state else None,
+        "accent": _NP_CACHE["accent"] if state else "#ffc600",
+    }
+    _NP_CACHE["ts"] = now
+    _NP_CACHE["res"] = res
+    return res
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # quiet
         pass
@@ -912,6 +979,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, flash_state)
             if p == "/api/companion":
                 return self._json(200, companion_check("check"))
+            if p == "/api/nowplaying":
+                return self._json(200, now_playing_info())
             if p == "/api/download":
                 if not UF2_PATH.exists():
                     return self._json(404, {"error": "not built"})
@@ -949,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
                 tmp = LAYOUT_FILE.with_suffix(".tmp")
                 tmp.write_text(json.dumps(body))
                 tmp.replace(LAYOUT_FILE)
-                return self._json(200, {"ok": True})
+                return self._json(200, {"ok": True, **layout_hashes(body)})
             if method == "POST" and p == "/api/images":
                 return self._json(200, store_image(body["dataUrl"]))
             if method == "POST" and p == "/api/images/compose":
