@@ -1503,6 +1503,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "        data[7] = STUDIO_N_FONTS;",
         "        uint32_t c = STUDIO_CONTENT_HASH;",
         "        memcpy(data + 8, &c, 4);",
+        "        data[12] = is_keyboard_left() ? 'L' : 'R';",
         "        return true;",
         "    }",
         "    if (cmd == 0x02 && len >= 13) {",

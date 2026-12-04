@@ -498,6 +498,7 @@ def qmk_eeprom_fingerprint(home: Path | None = None) -> int:
     h = hashlib.sha1()
     head = subprocess.run(["git", "-C", str(home), "rev-parse", "HEAD"], capture_output=True, text=True)
     h.update(head.stdout.strip().encode())
+    h.update(json.dumps(VIAL_KEYCODES, sort_keys=True).encode())  # their order is what the stored keycodes point at
     for rel in QMK_EEPROM_SOURCES:
         p = home / rel
         h.update(rel.encode() + b"\0" + (p.read_bytes() if p.exists() else b"-") + b"\0")
@@ -916,7 +917,7 @@ def vial_restore(name: str | None = None, unlock: bool = False, on_wait=None) ->
             res["remaining"] = vialkeep.diff(after, want)["changed"]
         else:
             res["remaining"] = list(res["skipped"])
-        return {"ok": True, "name": path.name, **res}
+        return {"ok": True, "name": path.name, "half": cur.get("half"), "backupHalf": want.get("half"), **res}
     finally:
         close()
 
@@ -927,14 +928,26 @@ def vial_status() -> dict:
 
 
 def _vial_after_flash(backup: dict) -> str:
-    """Wait for the keyboard to come back, then put back whatever the new firmware reset."""
-    _fs(state="verifying", message="Waiting for the keyboard to reconnect to check the Vial keymap...")
+    """Wait for the half the backup came from to be back on USB, then put back whatever the new firmware reset.
+    Both halves report the same Vial UID, so the half comes from the studio ping; a backup taken from firmware that
+    can't report it is never restored automatically (it could land on the other half)."""
+    want = backup.get("half")
+    if want is None:
+        return (" The firmware that was on the keyboard couldn't say which half it was, so the Vial keymap wasn't "
+                "restored automatically: plug the cable into the half you normally use, then Firmware → Vial keymap → "
+                "Restore (it only writes what differs).")
+    name = vialkeep.HALF_NAME[want]
+    _fs(state="verifying", message=f"Waiting for the {name} half on USB to check the Vial keymap...")
     deadline, busy = time.monotonic() + VIAL_RECONNECT, False
     while time.monotonic() < deadline and not flash_cancel.is_set():
         try:
             cur = vial_read()
         except OSError as exc:
             cur, busy = None, VIAL_BUSY in str(exc)
+        if cur is not None and cur.get("half") != want:
+            _fs(state="verifying", message=f"Plug the USB cable into the {name} half to check its Vial keymap "
+                                           f"(the backup came from it)...")
+            cur = None
         if cur is not None:
             try:
                 d = vialkeep.diff(cur, backup)
@@ -947,19 +960,23 @@ def _vial_after_flash(backup: dict) -> str:
                 res = vial_restore()
             except Exception as exc:  # noqa: BLE001 -- the flash itself worked
                 return f" Restoring the Vial backup failed ({exc}); use Vial keymap → Restore to retry."
+            msg = " Vial keymap restored from the backup."
             if res["skipped"]:
                 flash_state["vialUnlock"] = True
-                return (f" Vial keymap restored, except {', '.join(res['skipped'])}: those need Vial unlocked. "
-                        f"Click Restore with unlock and {vialkeep.UNLOCK_HINT}.")
-            return " Vial keymap restored from the backup."
+                msg = (f" Vial keymap restored, except {', '.join(res['skipped'])}: those need Vial unlocked. "
+                       f"Click Restore with unlock and {vialkeep.UNLOCK_HINT}.")
+            if res["dropped"]:
+                msg += f" Not restorable: {', '.join(res['dropped'])}."
+            return msg
         time.sleep(1.0)
     if busy:
         return (" Vial.app grabbed the keyboard after it rebooted, so the Vial keymap wasn't checked: quit Vial and use "
                 "Vial keymap → Restore (it only writes what differs).")
-    return " Keyboard didn't reconnect, so the Vial keymap wasn't checked. Plug it in and use Vial keymap → Restore if anything changed."
+    return (f" The {name} half didn't come back on USB, so its Vial keymap wasn't checked. Plug it in and use "
+            "Vial keymap → Restore if anything changed.")
 
 
-VIAL_RECONNECT = float(os.environ.get("LCDSTUDIO_VIAL_RECONNECT", "60"))
+VIAL_RECONNECT = float(os.environ.get("LCDSTUDIO_VIAL_RECONNECT", "120"))
 FLASH_TIMEOUT = float(os.environ.get("LCDSTUDIO_FLASH_TIMEOUT", "120"))
 flash_state = {"state": "idle", "step": 0, "steps": 0, "message": ""}
 flash_lock = threading.Lock()

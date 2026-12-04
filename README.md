@@ -31,7 +31,10 @@ studio build N boots ─► via_init_kb(): fingerprint stored by build N-1 == th
   feature change, and *Restore stock* still reset it.
 - **Backup over HID**: *Build & Flash* reads the plugged-in half first (data/vial-backups, newest 30 kept), and after
   flashing puts back whatever differs. Macros and Bootloader keys in combos/encoders/etc. can only be written while
-  Vial is unlocked; the flash dialog then offers *Restore with unlock* (hold the two top-left keys of the left half).
+  Vial is unlocked; the flash dialog then offers *Restore with unlock* (hold the 4 and 5 keys: left half, top row, the two inner keys).
+  Both halves share one Vial ID, so the firmware's studio ping reports which half is on USB; the check after a
+  flash waits for the half the backup came from. A backup taken from firmware without that report (the first flash
+  with this feature, or stock) is not restored automatically: plug into your usual half and click *Restore*.
   Vial.app holds the keyboard exclusively on macOS: quit it before flashing, or untick the backup option.
   *Firmware → Vial keymap* has manual Back up / Restore.
 

@@ -143,7 +143,7 @@ async function openFlash(buildId = null, meta = null) {
   $("#flashTitle").textContent = buildId ? "Flash an older build" : "Build & Flash current layout";
   $("#flashBody").innerHTML = "";
   $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "Builds the layout currently on screen, then flashes it. ",
-    h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in (or press Bootloader in Vial) until RPI-RP2 mounts.");
+    h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in until RPI-RP2 mounts. Quit Vial.app first: it locks the keyboard, so the keymap backup can't read it.");
   $("#flashProgress").hidden = true; $("#flashProgress").className = "flashbox";
   $("#flashMsg").textContent = "";
   $("#flashBoth").disabled = $("#flashOne").disabled = false;
@@ -197,13 +197,15 @@ async function vialAct(kind, unlock = false) {
     if (kind === "backup") { const r = await api("POST", "/api/vial/backup"); status(`Vial keymap backed up (${r.name}).`, "ok"); return; }
     let r = await api("POST", "/api/vial/restore", { unlock });
     if (!unlock && r.skipped.length) {
-      if (!await confirmDlg("Unlock Vial to finish?", `${r.skipped.join(", ")} can only be written while Vial is unlocked. After clicking OK, hold the two top-left keys of the left half until it finishes (up to 30 s).`)) {
+      if (!await confirmDlg("Unlock Vial to finish?", `${r.skipped.join(", ")} can only be written while Vial is unlocked. After clicking OK, hold the 4 and 5 keys (left half, top row, the two inner keys) until it finishes (up to 30 s).`)) {
         status(`Vial keymap restored except ${r.skipped.join(", ")}.`, "err"); return;
       }
-      status("Hold the two top-left keys of the left half…", "");
+      status("Hold the 4 and 5 keys on the left half…", "");
       r = await api("POST", "/api/vial/restore", { unlock: true });
     }
-    status(r.changed.length ? (r.remaining.length ? `Restored, but still different: ${r.remaining.join(", ")}.` : `Vial keymap restored (${r.changed.join(", ")}).`) : "Vial keymap already matches the backup.", r.remaining.length ? "err" : "ok");
+    const half = { L: "left", R: "right" }, where = r.half && r.backupHalf && r.half !== r.backupHalf ? ` Written to the ${half[r.half]} half; the backup came from the ${half[r.backupHalf]} half.` : "";
+    const lost = r.dropped.length ? ` Not restorable: ${r.dropped.join(", ")}.` : "";
+    status((r.changed.length ? (r.remaining.length ? `Restored, but still different: ${r.remaining.join(", ")}.` : `Vial keymap restored (${r.changed.join(", ")}).`) : "Vial keymap already matches the backup.") + where + lost, r.remaining.length || lost ? "err" : "ok");
   } catch (e) { status("Vial " + kind + " failed: " + e.message, "err"); }
 }
 async function doStock() {

@@ -25,8 +25,8 @@ SIZES = {"tapDance": (10, 4), "combos": (10, 4), "keyOverrides": (10, 2), "altRe
 class FakeVial:
     """Raw-HID side of vial-qmk's via.c / vial.c for the commands vialkeep uses."""
 
-    def __init__(self, uid=b"\x61\xa3\x70\xea\xd8\xf2\x6f\x5b"):
-        self.uid, self.unlocked, self.polls, self.cmds = uid, False, 0, []
+    def __init__(self, uid=b"\x61\xa3\x70\xea\xd8\xf2\x6f\x5b", half="L"):
+        self.uid, self.half, self.unlocked, self.polls, self.cmds = uid, half, False, 0, []
         self.factory()
 
     def factory(self):  # what eeconfig_init_via() + qmk_settings_reset() leave behind
@@ -67,6 +67,8 @@ class FakeVial:
             m[1:3] = len(self.macros).to_bytes(2, "big")
         elif c == 0xFE:
             return self.vial(m)
+        elif c == 0xFD and self.half:  # studio ping: byte 12 = which half (absent on stock/older firmware)
+            m[1], m[12] = 0xAC, ord(self.half)
         else:
             m[0] = 0xFF
         return bytes(m)
@@ -138,6 +140,10 @@ class FakeVial:
         self.qs[1][:] = b"\x2c\x01"
 
 
+def is_write(c: bytes) -> bool:
+    return c[0] in (0x03, 0x0F, 0x13) or (c[0] == 0xFE and (c[1] in (0x04, 0x0B) or (c[1] == 0x0D and c[2] in (2, 4, 6, 8))))
+
+
 def state(dev):
     return vialkeep.read_all(vialkeep.Vial(dev), ROWS, COLS, ENC)
 
@@ -149,7 +155,8 @@ dev.customise()
 saved = state(dev)
 assert saved["uid"] == dev.uid.hex() and saved["layers"] == LAYERS and len(saved["keymap"]) == LAYERS * ROWS * COLS * 4
 assert sorted(saved["qmkSettings"]) == ["1", "2", "7"] and saved["qmkSettings"]["1"].startswith("2c01")
-assert vialkeep.diff(state(dev), saved) == {"changed": [], "needsUnlock": False}
+d = vialkeep.diff(state(dev), saved)
+assert (d["changed"], d["needsUnlock"], d["dropped"]) == ([], False, [])
 
 dev.factory()  # what a fresh build's first boot does today
 d = vialkeep.diff(state(dev), saved)
@@ -166,7 +173,7 @@ assert res["skipped"] == [] and waited and not dev.unlocked, (res, "relocks afte
 assert vialkeep.diff(state(dev), saved)["changed"] == []
 n = len(dev.cmds)
 assert vialkeep.restore(vialkeep.Vial(dev), state(dev), saved)["writes"] == 0
-assert not any(c[0] in (0x13, 0x0F, 0x03) or (c[0] == 0xFE and c[1] in (0x04, 0x0B)) for c in dev.cmds[n:]), "no writes when equal"
+assert not any(is_write(c) for c in dev.cmds[n:]), "no writes when equal"
 
 other = FakeVial(uid=b"\x00" * 8)
 try:
@@ -180,55 +187,51 @@ tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-vial-"))
 server.DATA_DIR, server.BUILDS_DIR, server.LAYOUTS_DIR = tmp, tmp / "builds", tmp / "layouts"
 server.UF2_PATH = tmp / "fw.uf2"
 server.UF2_PATH.write_bytes(b"FW")
-server.VIAL_RECONNECT = 5
+server.VIAL_RECONNECT = 8
 drive = tmp / "RPI-RP2"
-online = threading.Event()
-online.set()
-kb = FakeVial()
-kb.customise()
-server._open_vial = lambda: ((kb, lambda: None) if online.is_set() else (None, None))
+left, right = FakeVial(half="L"), FakeVial(half="R")  # same Vial UID, separate EEPROMs
+left.customise()
+right_before = state(right)
+usb = {"dev": left}
+server._open_vial = lambda: ((usb["dev"], lambda: None) if usb["dev"] else (None, None))
+server._kb_on_usb = lambda: usb["dev"] is not None
+server.find_rp2_drive = lambda timeout: next((drive for _ in range(int(timeout / 0.05)) if (drive / "INFO_UF2.TXT").exists() or time.sleep(0.05)), None)
 
 
-def wait_drive(timeout):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if (drive / "INFO_UF2.TXT").exists():
-            return drive
-        time.sleep(0.05)
-    return None
+def bootloader(halves, reset: bool, back=None):  # each half: off USB, takes the file, reboots onto USB (reset or not)
+    for dev in halves:
+        time.sleep(0.2)
+        usb["dev"] = None
+        drive.mkdir(exist_ok=True)
+        (drive / "INFO_UF2.TXT").write_text("UF2")
+        while not list(drive.glob("*.uf2")):
+            time.sleep(0.05)
+        shutil.rmtree(drive)
+        if reset:
+            dev.factory()
+        time.sleep(0.3)
+        usb["dev"] = dev
+    if back:  # the user moves the cable back to their usual half
+        time.sleep(1.5)
+        usb["dev"] = back
 
 
-def bootloader(reset: bool):  # the half drops off USB, takes the file, reboots (Vial reset or not), reconnects
-    time.sleep(0.2)
-    online.clear()
-    drive.mkdir(exist_ok=True)
-    (drive / "INFO_UF2.TXT").write_text("UF2")
-    while not list(drive.glob("*.uf2")):
-        time.sleep(0.05)
-    shutil.rmtree(drive)
-    if reset:
-        kb.factory()
-    time.sleep(0.5)
-    online.set()
-
-
-def flash(reset: bool, **body) -> dict:
-    threading.Thread(target=bootloader, args=(reset,), daemon=True).start()
-    server.start_flash(None, 1, **body)
-    end = time.monotonic() + 20
+def flash(halves, reset: bool, back=None, **body) -> tuple[dict, set]:
+    threading.Thread(target=bootloader, args=(halves, reset, back), daemon=True).start()
+    server.start_flash(None, len(halves), **body)
+    msgs, end = set(), time.monotonic() + 20
     while server.flash_state["state"] not in ("done", "error") and time.monotonic() < end:
+        msgs.add(server.flash_state["message"])
         time.sleep(0.05)
-    return dict(server.flash_state)
+    return dict(server.flash_state), msgs
 
 
-server.find_rp2_drive = wait_drive
-server._kb_on_usb = lambda: online.is_set()
-st = flash(reset=False)
+st, _ = flash([left], reset=False)
 assert st["state"] == "done" and "Vial keymap kept" in st["message"], st
 assert len(server.vial_store().list()) == 1
-st = flash(reset=True)
+st, _ = flash([left], reset=True)
 assert st["state"] == "done" and "restored, except" in st["message"] and st.get("vialUnlock"), st
-assert vialkeep.diff(state(kb), saved)["changed"] == ["combos", "macros"]
+assert vialkeep.diff(state(left), saved)["changed"] == ["combos", "macros"]
 
 httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -236,32 +239,55 @@ req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/api/vi
                              data=json.dumps({"unlock": True}).encode(), headers={"X-Studio": "1", "Content-Type": "application/json"})
 with urllib.request.urlopen(req, timeout=20) as r:
     out = json.loads(r.read())
-assert out["ok"] and out["remaining"] == [] and set(out["changed"]) == {"combos", "macros"}, out
-assert vialkeep.diff(state(kb), saved)["changed"] == []
+assert out["ok"] and out["remaining"] == [] and set(out["changed"]) == {"combos", "macros"} and out["half"] == "L", out
+assert vialkeep.diff(state(left), saved)["changed"] == []
+httpd.shutdown()
 
-online.clear()
-st = flash(reset=False)
+# both halves: the right half reboots last and is on USB first; it must not be compared or written to
+right.half = "R"
+st, msgs = flash([left, right], reset=False, back=left)
+assert st["state"] == "done" and "Vial keymap kept" in st["message"], st
+assert any("Plug the USB cable into the left half" in m for m in msgs), msgs
+assert vialkeep.diff(state(right), right_before)["changed"] == [] and not any(is_write(c) for c in right.cmds), "the other half is left alone"
+st, msgs = flash([left, right], reset=True, back=left)
+assert st["state"] == "done" and "restored" in st["message"], st
+assert vialkeep.diff(state(left), saved)["changed"] == ["combos", "macros"] and vialkeep.diff(state(right), right_before)["changed"] == []
+
+# a backup from firmware that can't report its half (first flash with this feature, or stock): never auto-restored
+left.half = None
+before = len(left.cmds)
+st, _ = flash([left], reset=True)
+assert st["state"] == "done" and "couldn't say which half" in st["message"], st
+assert not any(is_write(c) for c in left.cmds[before:]), "nothing written"
+left.half = "L"
+
+# stock firmware has a bigger macro buffer (no studio user datablock): macros still come back if they fit
+small = dict(saved)
+small["macros"] = vialkeep.fit_macros(saved["macros"], 120, saved["macroCount"])
+d = vialkeep.diff(small, saved)
+assert d["dropped"] == [] and d["want"]["macros"][:12] == saved["macros"][:12] and len(d["want"]["macros"]) == 240
+assert vialkeep.diff(dict(small, macros="00" * 3), saved)["dropped"], "too big for the buffer: dropped, not refused"
+
+usb["dev"] = None
+st, _ = flash([left], reset=False)
 assert st["state"] == "done" and "No Vial backup" in st["message"], st
-online.set()
 real_open = server._open_vial
 server._open_vial = lambda: (None, None)  # plugged in, but Vial.app holds it exclusively
+usb["dev"] = left
 server.start_flash(None, 1)
 end = time.monotonic() + 5
 while server.flash_state["state"] not in ("done", "error") and time.monotonic() < end:
     time.sleep(0.05)
 assert server.flash_state["state"] == "error" and "Vial.app" in server.flash_state["message"], server.flash_state
-server._open_vial = real_open
-kb_err = server._open_vial
 server._open_vial = lambda: ((lambda pkt: None), lambda: None)
 server.start_flash(None, 1)
 end = time.monotonic() + 5
 while server.flash_state["state"] not in ("done", "error") and time.monotonic() < end:
     time.sleep(0.05)
 assert server.flash_state["state"] == "error" and "Nothing was flashed" in server.flash_state["message"], server.flash_state
-server._open_vial = kb_err
-st = flash(reset=True, vial_backup=False)
+server._open_vial = real_open
+st, _ = flash([left], reset=True, vial_backup=False)
 assert st["state"] == "done" and "Vial" not in st["message"], st
-httpd.shutdown()
 
 # ---- generated via_init_kb(): keep Vial data only for a matching studio build -----------------------------------------
 cc = shutil.which("cc") or shutil.which("gcc")

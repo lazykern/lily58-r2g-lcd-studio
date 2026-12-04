@@ -9,7 +9,8 @@ from pathlib import Path
 
 REPORT = 32
 QK_BOOT = 0x7C00
-UNLOCK_HINT = "hold the two top-left keys of the left half"
+UNLOCK_HINT = "hold the 4 and 5 keys (left half, top row, the two inner keys)"
+HALF_NAME = {"L": "left", "R": "right"}
 # Vial dynamic-entry kinds: (get op, set op, entry size, offsets of keycodes Vial's firewall turns QK_BOOT into KC_NO)
 ENTRIES = {
     "tapDance": (0x01, 0x02, 10, (0, 2, 4, 6)),
@@ -79,6 +80,12 @@ class Vial:
         self.vial(0x08)
 
 
+def which_half(v: Vial) -> str | None:
+    """'L'/'R' from a studio firmware's ping (byte 12); None for stock or older studio firmware."""
+    r = v.raw(0xFD, 0x01)
+    return chr(r[12]) if r[0] == 0xFD and r[1] == 0xAC and r[12] in b"LR" else None
+
+
 def read_all(v: Vial, rows: int, cols: int, encoders: int) -> dict:
     kid = v.vial(0x00)
     layers = v.via(0x11)[1]
@@ -88,6 +95,7 @@ def read_all(v: Vial, rows: int, cols: int, encoders: int) -> dict:
         "vialProtocol": int.from_bytes(kid[0:4], "little"),
         "uid": kid[4:12].hex(),
         "viaProtocol": int.from_bytes(v.via(0x01)[1:3], "big"),
+        "half": which_half(v),
         "layers": layers, "rows": rows, "cols": cols, "encoders": encoders,
         "keymap": v.read_chunks(0x12, layers * rows * cols * 2).hex(),
         "encoderMap": [[v.vial(0x03, layer, i)[0:4].hex() for i in range(encoders)] for layer in range(layers)],
@@ -125,13 +133,30 @@ def _has_boot(data: bytes, offsets, big_endian=False) -> bool:
     return any(int.from_bytes(data[o:o + 2], "big" if big_endian else "little") == QK_BOOT for o in offsets)
 
 
+def fit_macros(want_hex: str, size: int, count: int) -> str | None:
+    """The backup's macros resized to this firmware's buffer (stock and studio builds differ), or None if they don't fit.
+    Only the first `count` NUL-terminated macros matter; whatever follows them is stale."""
+    data, end = bytes.fromhex(want_hex), 0
+    for _ in range(count):
+        nul = data.find(b"\0", end)
+        end = len(data) if nul < 0 else nul + 1
+    used = data[:end].rstrip(b"\0")
+    return (used + bytes(size - len(used))).hex() if len(used) <= size else None
+
+
 def diff(cur: dict, want: dict) -> dict:
-    """Sections that differ, and whether writing them back needs Vial unlocked."""
+    """Sections that differ (`want` adjusted to this firmware), and whether writing them back needs Vial unlocked."""
     for k in ("uid", "vialProtocol", "viaProtocol", "layers", "rows", "cols", "encoders", "macroCount"):
         if cur.get(k) != want.get(k):
             raise VialError(f"backup doesn't match this keyboard/firmware ({k}: {want.get(k)} vs {cur.get(k)})")
+    want, dropped = dict(want), []
     if len(cur["macros"]) != len(want["macros"]):
-        raise VialError("backup doesn't match this firmware (macro buffer size)")
+        fitted = fit_macros(want["macros"], len(cur["macros"]) // 2, want["macroCount"])
+        if fitted is None:
+            want["macros"] = cur["macros"]
+            dropped.append("macros (too big for this firmware's macro buffer)")
+        else:
+            want["macros"] = fitted
     changed, locked = [], False
     for k in ("keymap", "layoutOptions", "encoderMap", "qmkSettings", *ENTRIES):
         if cur.get(k) != want.get(k):
@@ -147,15 +172,16 @@ def diff(cur: dict, want: dict) -> dict:
         for idx, h in enumerate(want.get(kind) or []):
             if h and h != (cur.get(kind) or [None] * (idx + 1))[idx] and _has_boot(bytes.fromhex(h), fw):
                 locked = True
-    return {"changed": changed, "needsUnlock": locked}
+    return {"changed": changed, "needsUnlock": locked, "want": want, "dropped": dropped}
 
 
 def restore(v: Vial, cur: dict, want: dict, allow_unlock: bool = False, on_wait=None) -> dict:
     """Write back every section of `want` that differs from `cur`. Sections that need Vial unlocked are skipped unless
     `allow_unlock` (then the user must hold the unlock keys while we poll)."""
     d = diff(cur, want)
+    want = d["want"]
     if not d["changed"]:
-        return {"changed": [], "skipped": [], "writes": 0}
+        return {"changed": [], "skipped": [], "dropped": d["dropped"], "writes": 0}
     unlocked_here = False
     can_locked = not d["needsUnlock"] or v.unlocked()
     if not can_locked and allow_unlock:
@@ -207,7 +233,7 @@ def restore(v: Vial, cur: dict, want: dict, allow_unlock: bool = False, on_wait=
     finally:
         if unlocked_here:
             v.lock()
-    return {"changed": d["changed"], "skipped": skipped, "writes": writes}
+    return {"changed": d["changed"], "skipped": skipped, "dropped": d["dropped"], "writes": writes}
 
 
 def geometry(keyboard_json: Path) -> tuple[int, int, int]:
