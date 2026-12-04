@@ -414,9 +414,49 @@ def flatten_image(key: tuple, out_stem: Path) -> Path:
 # ---------------------------------------------------------------------------------------------------------------------
 # build
 
-def build(layout: dict, wait: bool = True) -> dict:
+def _layout_cache_key(layout: dict) -> str:
+    cg = (STUDIO_DIR / "codegen.py").read_bytes()
+    h = hashlib.sha1()
+    h.update(json.dumps(layout, sort_keys=True, separators=(",", ":")).encode())
+    h.update(cg)
+    h.update(json.dumps(VIAL_KEYCODES, sort_keys=True).encode())
+    return h.hexdigest()
+
+
+def _find_cached_build(cache_key: str) -> dict | None:
+    if not BUILDS_DIR.exists():
+        return None
+    for f in sorted(BUILDS_DIR.glob("b*.json"), reverse=True):
+        try:
+            meta = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        bid = meta.get("id", "")
+        uf2 = BUILDS_DIR / f"{bid}.uf2"
+        if meta.get("cacheKey") == cache_key and ID_BUILD.match(bid) and uf2.exists():
+            return {"meta": meta, "uf2": uf2}
+    return None
+
+
+def build(layout: dict, wait: bool = True, force: bool = False) -> dict:
+    key = _layout_cache_key(layout)
+    if not force:
+        hit = _find_cached_build(key)
+        if hit:
+            uf2, meta = hit["uf2"], hit["meta"]
+            shutil.copy2(uf2, UF2_PATH)
+            return {
+                "ok": True,
+                "cached": True,
+                "buildId": meta["id"],
+                "log": f"Cached build {meta['id']} (exact layout match, 0s).",
+                "assets": meta.get("assets", []),
+                "sizeLine": meta.get("sizeLine", ""),
+                "uf2Bytes": uf2.stat().st_size,
+            }
     with qmk_lock(wait):
-        return _build(layout)
+        res = _build(layout, cache_key=key)
+        return res
 
 
 def _live_hid_xfer(dev, payload: bytes) -> bytes:
@@ -528,7 +568,7 @@ def live_hid(body: dict) -> dict:
         close()
 
 
-def _build(layout: dict) -> dict:
+def _build(layout: dict, cache_key: str | None = None) -> dict:
     fonts = load_fonts()
     images = load_images()
     norm = codegen.normalize(layout, fonts, images)
@@ -584,7 +624,7 @@ def _build(layout: dict) -> dict:
         "uf2Bytes": UF2_PATH.stat().st_size if proc.returncode == 0 and UF2_PATH.exists() else 0,
     }
     if result["ok"]:
-        result["buildId"] = record_build(layout, result)
+        result["buildId"] = record_build(layout, result, cache_key=cache_key)
     return result
 
 
@@ -595,7 +635,7 @@ ID_BUILD = re.compile(r"^b\d{17}-[0-9a-f]{8}$")
 ID_LAYOUT = re.compile(r"^l[0-9a-f]{10}$")
 
 
-def record_build(layout: dict, result: dict) -> str:
+def record_build(layout: dict, result: dict, cache_key: str | None = None) -> str:
     """Keep every successful .uf2 with the layout it was built from so any build can be flashed or restored later."""
     data = UF2_PATH.read_bytes()
     now = time.time()
@@ -603,7 +643,8 @@ def record_build(layout: dict, result: dict) -> str:
     BUILDS_DIR.mkdir(parents=True, exist_ok=True)
     (BUILDS_DIR / f"{bid}.uf2").write_bytes(data)
     (BUILDS_DIR / f"{bid}.json").write_text(json.dumps({
-        "id": bid, "time": time.time(), "bytes": len(data), "assets": result["assets"], "sizeLine": result["sizeLine"], "layout": layout}))
+        "id": bid, "time": time.time(), "bytes": len(data), "assets": result["assets"], "sizeLine": result["sizeLine"],
+        "cacheKey": cache_key or _layout_cache_key(layout), "layout": layout}))
     for old in sorted(BUILDS_DIR.glob("b*.json"))[:-MAX_BUILDS]:
         old.unlink(missing_ok=True)
         old.with_suffix(".uf2").unlink(missing_ok=True)
@@ -920,7 +961,7 @@ class Handler(BaseHTTPRequestHandler):
                 _font_cache.pop(m[1], None)
                 return self._json(200, {"ok": True})
             if method == "POST" and p == "/api/build":
-                result = build(body, wait=False)
+                result = build(body, wait=False, force=bool(isinstance(body, dict) and body.pop("_force", False)))
                 return self._json(200 if result["ok"] else 500, result)
             if method == "POST" and p == "/api/live":
                 res = live_hid(body or {})
@@ -934,8 +975,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200 if ok else 500, {"ok": ok, "message": "Stock Mechboards display restored and rebuilt."
                                                        if ok else "Restore failed", "log": proc.stdout[-2000:] + proc.stderr[-2000:]})
             if method == "POST" and p == "/api/flash":
-                start_flash((body or {}).get("build"), 1 if (body or {}).get("halves") == 1 else 2)
-                return self._json(200, {"ok": True})
+                b = body or {}
+                bid = b.get("build")
+                halves = 1 if b.get("halves") == 1 else 2
+                if not bid and isinstance(b.get("layout"), dict):
+                    res = build(b["layout"], wait=False)
+                    if not res["ok"]:
+                        return self._json(500, res)
+                    bid = res.get("buildId")
+                start_flash(bid, halves)
+                return self._json(200, {"ok": True, "buildId": bid})
             if method == "POST" and p == "/api/layouts":
                 return self._json(200, save_layout(body))
             m = re.fullmatch(r"/api/layouts/(l[0-9a-f]{10})", p)
