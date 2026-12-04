@@ -8,6 +8,7 @@ requires-python = ">=3.11"
 dependencies = [
     "milc>=1.9.0",
     "pillow>=11.0.0",
+    "unidecode>=1.3",
 ]
 
 [project.scripts]

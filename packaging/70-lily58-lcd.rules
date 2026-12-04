@@ -1,0 +1,4 @@
+# Lets the logged-in user open the keyboard's raw HID interface and its USB serial port (no root, no group changes).
+# Install with packaging/install.sh --udev, then replug the keyboard.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="7171", ATTRS{idProduct}=="0012", TAG+="uaccess"
+KERNEL=="ttyACM*", SUBSYSTEM=="tty", ATTRS{idVendor}=="7171", ATTRS{idProduct}=="0012", TAG+="uaccess"

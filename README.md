@@ -31,12 +31,15 @@ uv run studio --open     # http://127.0.0.1:8765
 ```
 
 Pick a preset or design your own, then **Build & Flash…** and follow the steps (hold BOOT on one half, then the
-other). Quit Vial.app first. **Restore stock** puts the factory screens back.
+other). On macOS quit Vial.app first. **Restore stock** puts the factory screens back.
+
+On Linux, run `packaging/install.sh --udev` once (needs sudo) so the keyboard opens without root; flashing needs
+udisks2, or mount `RPI-RP2` yourself.
 
 For the clock, stats and now playing, run the companion on your computer:
 
 ```sh
-uv run companion --install   # macOS: start at login (--uninstall to remove)
+uv run companion --install   # start at login: systemd user unit on Linux, LaunchAgent on macOS (--uninstall removes it)
 uv run companion --once      # check the keyboard answers
 ```
 

@@ -13,10 +13,10 @@ id = 1
 cmd = "git -C ~/code branch --show-current"
 every = 30
 
-# Battery (macOS)
+# Battery (works on Linux and macOS; prints nothing on a desktop without one)
 [[slot]]
 id = 2
-cmd = "pmset -g batt | grep -Eo '[0-9]+%' | head -1"
+cmd = "b=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1); if [ -n \"$b\" ]; then echo \"$b%\"; else pmset -g batt 2>/dev/null | grep -Eo '[0-9]+%' | head -1; fi"
 every = 60
 
 # Weather from wttr.in (sends a request to wttr.in; set your city instead of relying on IP location)
@@ -27,7 +27,7 @@ every = 900
 
 # --- alternatives (each needs a free id) ---
 
-# Next calendar event (macOS, needs `brew install ical-buddy`)
+# Next calendar event (macOS, needs `brew install ical-buddy`; Linux: `khal list now eod --format '{start-time} {title}' | head -1`)
 # cmd = "icalBuddy -n -nc -nrd -ea -iep title,datetime -df '' -tf '%H:%M' -li 1 eventsToday+1 | head -1"
 # every = 120
 
@@ -39,6 +39,6 @@ every = 900
 # cmd = "osascript -e 'tell application \"Mail\" to unread count of inbox'"
 # every = 120
 
-# Pomodoro: minutes left on a timer you start with `date -v+25M +%s > ~/.pomo`
+# Pomodoro: minutes left on a timer you start with `date -d '+25 min' +%s > ~/.pomo` (macOS: `date -v+25M +%s`)
 # cmd = "[ -f ~/.pomo ] && echo \"pomo $(( ($(cat ~/.pomo) - $(date +%s)) / 60 ))m\""
 # every = 15

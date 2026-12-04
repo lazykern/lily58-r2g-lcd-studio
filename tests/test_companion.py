@@ -31,8 +31,25 @@ NET = """Inter-|   Receive                                                |  Tra
   eth0: 10 5 0 0 0 0 0 0 20 6 0 0 0 0 0 0
 """
 assert comp.parse_net_dev(NET) == (1010, 2020)
+assert comp.parse_pactl_volume("Volume: front-left: 36044 /  55% / -15.00 dB,   front-right: 36044 /  55% / -15.00 dB") == 55
+assert comp.parse_pactl_mute("Mute: yes") is True and comp.parse_pactl_mute("Mute: no") is False and comp.parse_pactl_mute("") is None
+assert comp.parse_amixer("  Front Left: Playback 40 [61%] [on]\n") == (61, False)
+assert comp.parse_amixer("  Mono: Capture 0 [0%] [off]") == (0, True)
+import tempfile as _tf
+with _tf.TemporaryDirectory() as _d:
+    _img = Path(_d) / "a b.png"
+    _img.write_bytes(b"PNG")
+    assert comp._read_art_url("file://" + str(_img).replace(" ", "%20")) == b"PNG"
+    assert comp._read_art_url("ftp://x") is None
 assert comp.ascii_text("  café\n  ☃ song  by   me  ") == b"cafe song by me"
 assert comp.ascii_text("A・B 【MV】 ★ +25°C \u200b🎵 €5") == b"A B [MV] * +25C EUR5"
+assert comp.ascii_text("Ørsted Straße Łódź") == b"Orsted Strasse Lodz"
+if sys.platform == "darwin" or comp._unidecode:
+    assert b"?" not in comp.ascii_text("YOASOBI - 夜に駆ける")
+    assert b"?" not in comp.ascii_text("สวัสดีครับ")
+    assert comp.ascii_text("한국어") != b""
+else:
+    assert b"?" in comp.ascii_text("สวัสดี")  # no transliterator: marked, not silently blank
 if sys.platform == "darwin":
     assert b"?" not in comp.ascii_text("YOASOBI - 夜に駆ける")
     assert b"?" not in comp.ascii_text("สวัสดีครับ")

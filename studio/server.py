@@ -82,7 +82,7 @@ try:  # physical key positions for the key-map element (bit i of the key mask = 
     codegen.load_keys(QMK_HOME / "keyboards" / KEYBOARD / "keyboard.json")
 except (OSError, KeyError, ValueError) as exc:
     print(f"warning: key layout not loaded ({exc}); the key map element is unavailable", file=sys.stderr)
-PORT = 8765
+PORT = int(os.environ.get("LILY58_PORT", 8765))
 MAX_BODY = 64 * 1024 * 1024
 MAX_FRAMES = 200
 BACKLIGHT_LEVELS = 10  # keyboards/mechboards/lily58/r2g/keyboard.json
@@ -586,14 +586,14 @@ def _open_kb_hid():
 def companion_check(action: str = "check") -> dict:
     from companion import lily58_lcd_companion as comp
     if action == "install":
-        if sys.platform != "darwin":
-            return {"ok": False, "error": "One-click install is macOS only; on Linux use systemctl --user enable --now."}
-        rc = comp._install_launchagent()
-        if rc != 0:
-            return {"ok": False, "error": "LaunchAgent install failed."}
+        if comp.install_service() != 0:
+            return {"ok": False, "error": "Service install failed (see the studio's terminal output)."}
     running = False
     if sys.platform == "darwin":
         r = subprocess.run(["launchctl", "list", "com.lily58.lcd-companion"], capture_output=True, text=True)
+        running = r.returncode == 0
+    elif shutil.which("systemctl"):
+        r = subprocess.run(["systemctl", "--user", "is-active", "--quiet", comp.UNIT], capture_output=True)
         running = r.returncode == 0
     if not running:
         r = subprocess.run(["pgrep", "-f", "lily58_lcd_companion"], capture_output=True)
@@ -884,11 +884,26 @@ def _c_array_len(path: Path) -> int:
 # ---------------------------------------------------------------------------------------------------------------------
 # flashing
 
+def _mount_point(dev: Path) -> Path | None:
+    """Where `dev` is mounted according to /proc/mounts, wherever the desktop put it."""
+    try:
+        real = os.path.realpath(dev)
+        for line in Path("/proc/mounts").read_text().splitlines():
+            src, mnt, *_ = line.split()
+            if src == real:
+                return Path(mnt.replace("\\040", " "))
+    except OSError:
+        pass
+    return None
+
+
 def find_rp2_drive(timeout: float = 60) -> Path | None:
-    """Wait for the RP2040 bootloader drive; mount it with udisksctl on Linux if it appears unmounted."""
+    """Wait for the RP2040 bootloader drive. On Linux: any place it is mounted, else mount it with udisksctl
+    (without udisks2 you have to mount it yourself)."""
     user = os.environ.get("USER", "")
     label_dev = Path("/dev/disk/by-label/RPI-RP2")
     deadline = time.monotonic() + timeout
+    next_mount = 0.0
     while time.monotonic() < deadline and not flash_cancel.is_set():
         if sys.platform == "darwin":
             volumes = Path("/Volumes")
@@ -902,7 +917,15 @@ def find_rp2_drive(timeout: float = 60) -> Path | None:
                 if (drive / "INFO_UF2.TXT").exists():
                     return drive
             if label_dev.exists():
-                subprocess.run(["udisksctl", "mount", "-b", str(label_dev)], capture_output=True)
+                mnt = _mount_point(label_dev)
+                if mnt and (mnt / "INFO_UF2.TXT").exists():
+                    return mnt
+                if not mnt and time.monotonic() >= next_mount:
+                    next_mount = time.monotonic() + 3
+                    try:
+                        subprocess.run(["udisksctl", "mount", "-b", str(label_dev)], capture_output=True, timeout=15)
+                    except (OSError, subprocess.SubprocessError):
+                        pass  # no udisks2: the user mounts it
         flash_cancel.wait(0.5)
     return None
 
@@ -1194,7 +1217,7 @@ def _flash_job(uf2: Path, halves: int, vial_backup: bool = True) -> None:
                 _fs(state="cancelled", message="Flash cancelled.")
                 return
             if not drive:
-                raise RuntimeError(f"RPI-RP2 drive not found after {int(FLASH_TIMEOUT)} s. Hold BOOT (or double-tap reset) and try again.")
+                raise RuntimeError(f"RPI-RP2 drive not found after {int(FLASH_TIMEOUT)} s. Hold BOOT (or double-tap reset) and try again. On Linux the drive must be mounted: install udisks2 or mount RPI-RP2 yourself.")
             _fs(state="copying", message=f"Half {i} of {halves}: copying {uf2.name}...")
             try:
                 shutil.copyfile(uf2, drive / "lily58-lcd-studio.uf2")

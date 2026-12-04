@@ -203,6 +203,9 @@ def find_serial(vid: int = VID, pid: int = PID) -> str | None:
     return None
 
 
+_SERIAL_HINT = False
+
+
 def open_serial(vid: int = VID, pid: int = PID):
     port = find_serial(vid, pid)
     if not port:
@@ -211,6 +214,12 @@ def open_serial(vid: int = VID, pid: int = PID):
     import tty
     try:
         fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except PermissionError:
+        global _SERIAL_HINT
+        if not _SERIAL_HINT:
+            _SERIAL_HINT = True
+            print(f"no permission for {port}, using raw HID instead (packaging/install.sh --udev grants access)", file=sys.stderr)
+        return None
     except OSError:
         return None
     try:
@@ -340,8 +349,30 @@ def _to_latin(text: str) -> str:
                     cf.CFRelease(src)
         except OSError:
             pass
+    return "".join(_latin_char(c) for c in text)
+
+
+_LATIN_EXTRA = {"Ø": "O", "ø": "o", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe", "ß": "ss", "Đ": "D", "đ": "d", "Ł": "L", "ł": "l",
+                "Þ": "TH", "þ": "th", "Ð": "D", "ð": "d", "ı": "i"}
+try:
+    from unidecode import unidecode as _unidecode  # optional: kana, hangul, thai, kanji (pinyin), cyrillic, greek...
+except ImportError:
+    _unidecode = None
+
+
+def _latin_char(c: str) -> str:
+    """Latin-ish spelling of one letter (symbols, spaces and ASCII are left for _ascii_char)."""
     import unicodedata
-    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode() or text
+    if c.isascii() or c in _SYMBOLS or not unicodedata.category(c).startswith("L"):
+        return c
+    if c in _LATIN_EXTRA:
+        return _LATIN_EXTRA[c]
+    if _unidecode:
+        out = _unidecode(c)
+        if out and out != "[?]":
+            return out
+    out = unicodedata.normalize("NFKD", c).encode("ascii", "ignore").decode()
+    return out or c  # unknown letters stay and become "?" in _ascii_char
 
 
 _SYMBOLS = {
@@ -422,6 +453,43 @@ def parse_wpctl(out: str) -> tuple[int, bool] | None:
     """`wpctl get-volume @DEFAULT_AUDIO_SINK@` -> 'Volume: 0.45 [MUTED]' -> (45, True)."""
     m = re.search(r"Volume:\s*([0-9.]+)(\s*\[MUTED\])?", out)
     return (max(0, min(255, round(float(m.group(1)) * 100))), bool(m.group(2))) if m else None
+
+
+def parse_pactl_volume(out: str) -> int | None:
+    """`pactl get-sink-volume @DEFAULT_SINK@` -> 'Volume: front-left: 36044 /  55% / -15.0 dB, ...' -> 55."""
+    m = re.search(r"(\d+)%", out)
+    return max(0, min(255, int(m.group(1)))) if m else None
+
+
+def parse_pactl_mute(out: str) -> bool | None:
+    """`pactl get-sink-mute ...` -> 'Mute: yes'."""
+    m = re.search(r"Mute:\s*(yes|no)", out)
+    return m.group(1) == "yes" if m else None
+
+
+def parse_amixer(out: str) -> tuple[int | None, bool | None]:
+    """`amixer get Master` -> '... [55%] [on]' -> (55, False muted); capture controls show [on]/[off] only."""
+    vol = re.search(r"\[(\d+)%\]", out)
+    sw = re.search(r"\[(on|off)\]", out)
+    return (int(vol.group(1)) if vol else None, (sw.group(1) == "off") if sw else None)
+
+
+def read_audio_linux() -> tuple[int | None, bool | None]:
+    """(output volume %, input muted) from wpctl (PipeWire), else pactl (PulseAudio), else amixer (ALSA); None = unknown."""
+    if shutil.which("wpctl"):
+        out, inp = parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])), parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]))
+        if out or inp:
+            return (out[0] if out else None), (inp[1] if inp else None)
+    if shutil.which("pactl"):
+        vol = parse_pactl_volume(sh(["pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
+        mic = parse_pactl_mute(sh(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"]))
+        if vol is not None or mic is not None:
+            return vol, mic
+    if shutil.which("amixer"):
+        vol, _ = parse_amixer(sh(["amixer", "get", "Master"]))
+        _, mic = parse_amixer(sh(["amixer", "get", "Capture"]))
+        return vol, mic
+    return None, None
 
 
 def parse_net_dev(text: str) -> tuple[int, int]:
@@ -589,10 +657,29 @@ def media_info() -> tuple[str, int, int]:
     return text, 1 if status == "Playing" else 2, pos
 
 
+def _read_art_url(url: str) -> bytes | None:
+    """Bytes of an http(s):// or file:// image URL (at most 8 MB)."""
+    import urllib.parse
+    import urllib.request
+    try:
+        if url.startswith("file://"):
+            path = Path(urllib.parse.unquote(urllib.parse.urlparse(url).path))
+            return path.read_bytes() if path.stat().st_size <= 8 << 20 else None
+        if url.startswith(("http://", "https://")):
+            with urllib.request.urlopen(url, timeout=3.0) as r:
+                return r.read(8 << 20)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def fetch_cover_bytes() -> bytes | None:
-    """Fetch current track album art bytes on macOS (Spotify URL or Apple Music raw artwork)."""
+    """Current track's album art: MPRIS `mpris:artUrl` via playerctl on Linux, Spotify / Apple Music on macOS."""
     if sys.platform != "darwin":
-        return None
+        if sh(["playerctl", "status"]) not in ("Playing", "Paused"):
+            return None
+        url = sh(["playerctl", "metadata", "mpris:artUrl"])
+        return _read_art_url(url) if url else None
     for app in ("Spotify", "Music"):
         if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode != 0:
             continue
@@ -770,11 +857,12 @@ class Stats:
                     changed = True
             elif now >= next_audio:
                 next_audio = now + 2.0
-                if (v := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))) is not None and v[0] != self.vol:
-                    self.vol = v[0]
+                v, m = read_audio_linux()
+                if v is not None and v != self.vol:
+                    self.vol = v
                     changed = True
-                if (m := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]))) is not None and m[1] != self.mic_muted:
-                    self.mic_muted = m[1]
+                if m is not None and m != self.mic_muted:
+                    self.mic_muted = m
                     changed = True
             if now >= next_media:
                 next_media = now + 2.0
@@ -825,10 +913,51 @@ def load_slots(path: Path = CONFIG) -> list[dict]:
 
 # --------------------------------------------------------------------------------------------------------------------
 
+UNIT = "lily58-lcd-companion.service"
+
+
+def _install_systemd() -> int:
+    """Write ~/.config/systemd/user/lily58-lcd-companion.service for this interpreter and script, enable and start it."""
+    unit = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd/user" / UNIT
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(f"""[Unit]
+Description=Lily58 LCD companion (clock, CPU and RAM for the keyboard screens)
+
+[Service]
+ExecStart={sys.executable} {Path(__file__).resolve()}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+""")
+    for cmd in (["daemon-reload"], ["enable", UNIT], ["restart", UNIT]):
+        res = subprocess.run(["systemctl", "--user", *cmd], capture_output=True, text=True)
+        if res.returncode != 0:
+            print(f"systemctl --user {' '.join(cmd)} failed: {res.stderr.strip()}", file=sys.stderr)
+            return 1
+    print(f"installed and started {UNIT} ({unit})\nlogs: journalctl --user -u {UNIT}")
+    return 0
+
+
+def _uninstall_systemd() -> int:
+    unit = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd/user" / UNIT
+    subprocess.run(["systemctl", "--user", "disable", "--now", UNIT], capture_output=True)
+    unit.unlink(missing_ok=True)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+    print(f"stopped and removed {UNIT}")
+    return 0
+
+
+def install_service() -> int:
+    return _install_launchagent() if sys.platform == "darwin" else _install_systemd()
+
+
+def uninstall_service() -> int:
+    return _uninstall_launchagent() if sys.platform == "darwin" else _uninstall_systemd()
+
+
 def _install_launchagent() -> int:
-    if sys.platform != "darwin":
-        print("--install is for macOS LaunchAgent; on Linux use companion/lily58-lcd-companion.service", file=sys.stderr)
-        return 1
     label = "com.lily58.lcd-companion"
     plist = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
     log = Path.home() / "Library/Logs/lily58-lcd-companion.log"
@@ -863,9 +992,6 @@ def _install_launchagent() -> int:
 
 
 def _uninstall_launchagent() -> int:
-    if sys.platform != "darwin":
-        print("--uninstall is for macOS LaunchAgent", file=sys.stderr)
-        return 1
     label = "com.lily58.lcd-companion"
     plist = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
@@ -878,16 +1004,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--once", action="store_true", help="send one packet, print the reply and exit")
     ap.add_argument("--dump", action="store_true", help="print what would be sent and exit (no keyboard needed)")
-    ap.add_argument("--install", action="store_true", help="install/restart macOS LaunchAgent (run at login)")
-    ap.add_argument("--uninstall", action="store_true", help="stop and remove macOS LaunchAgent")
+    ap.add_argument("--install", action="store_true", help="install/restart the login service (systemd user unit on Linux, LaunchAgent on macOS)")
+    ap.add_argument("--uninstall", action="store_true", help="stop and remove the login service")
     ap.add_argument("--vid", type=lambda s: int(s, 0), default=VID)
     ap.add_argument("--pid", type=lambda s: int(s, 0), default=PID)
     args = ap.parse_args()
 
     if args.install:
-        return _install_launchagent()
+        return install_service()
     if args.uninstall:
-        return _uninstall_launchagent()
+        return uninstall_service()
 
     slots = load_slots()
     stats = Stats(slots)

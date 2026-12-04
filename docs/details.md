@@ -23,7 +23,7 @@ studio build N boots ─► via_init_kb(): fingerprint stored by build N-1 == th
   inner keys). Both halves share one Vial ID, so the firmware reports which half is on USB and the restore waits for
   the half the backup came from. A backup from firmware without that report isn't restored automatically: plug into
   your usual half and click *Restore*.
-- Vial.app holds the keyboard exclusively on macOS: quit it before flashing. *Firmware → Vial keymap* has manual
+- Vial.app holds the keyboard exclusively on macOS: quit it before flashing (Linux has no such lock). *Firmware → Vial keymap* has manual
   Back up / Restore.
 
 ## Live push (no reflash)
@@ -92,6 +92,12 @@ every = 30
 
 More recipes (battery, weather, calendar, Docker, mail, Pomodoro) are in `companion/slots.example.toml`.
 
+Linux notes: volume and mic mute come from `wpctl` (PipeWire), else `pactl`, else `amixer`; now playing and the cover
+art (`mpris:artUrl`) from `playerctl`. Non-Latin titles are transliterated with `unidecode` (installed by `uv sync`);
+without it they show as `?`. `companion --install` writes and enables the systemd user unit. The keyboard's
+hidraw and serial nodes need `packaging/70-lily58-lcd.rules` (`packaging/install.sh --udev`) unless your distro's Vial
+rule already covers hidraw; without serial access the companion uses raw HID.
+
 Layouts using the clock, stats, text, knob feedback, Caps Word, held modifiers or legends add
 `raw_hid_receive_kb`, `process_record_user`, `housekeeping_task_user` and `keyboard_post_init_user` to the generated
 code. Don't define them in `keymap.c`.
@@ -112,7 +118,7 @@ Newer Pillow crashes QMK's image converter (trimmed palettes, float APNG delays)
 | `studio/vialkeep.py` | Vial keymap backup/restore over HID |
 | `companion/` | PC companion and the shared image pipeline |
 | `tests/` | the test suites below |
-| `packaging/` | Linux app-menu launcher and systemd user services |
+| `packaging/` | Linux app-menu launcher, systemd user services, udev rule |
 | `data/` | your layout, images, fonts, builds and Vial backups (not in git) |
 
 ## Tests

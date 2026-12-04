@@ -143,7 +143,7 @@ async function openFlash(buildId = null, meta = null) {
   $("#flashTitle").textContent = buildId ? "Flash an older build" : "Build & Flash current layout";
   $("#flashBody").innerHTML = "";
   $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "Builds the layout currently on screen, then flashes it. ",
-    h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in until RPI-RP2 mounts. Quit Vial.app first: it locks the keyboard, so the keymap backup can't read it.");
+    h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in until RPI-RP2 mounts. On macOS quit Vial.app first: it locks the keyboard, so the keymap backup can't read it.");
   $("#flashProgress").hidden = true; $("#flashProgress").className = "flashbox";
   $("#flashMsg").textContent = "";
   $("#flashBoth").disabled = $("#flashOne").disabled = false;

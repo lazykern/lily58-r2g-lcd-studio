@@ -188,10 +188,8 @@
     </div>
     <div class="stepbox">
       <b>3. Run automatically at login</b>
-      <div class="muted">macOS (LaunchAgent):</div>
+      <div class="muted">Linux (systemd user service) or macOS (LaunchAgent):</div>
       <div class="cmdbox">uv run companion --install</div>
-      <div class="muted">Linux (systemd user service):</div>
-      <div class="cmdbox">systemctl --user enable --now "$PWD/companion/lily58-lcd-companion.service"</div>
     </div>
   </div>
   <div class="row" style="justify-content:flex-end;margin-top:12px">
