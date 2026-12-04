@@ -429,15 +429,12 @@ def _open_kb_hid():
     from companion import lily58_lcd_companion as comp
     if sys.platform == "darwin":
         dev = comp._open_mac_hid(comp.VID, comp.PID)
-        return (dev.xfer, dev.close) if dev else (None, None)
-    path = comp.find_hidraw(comp.VID, comp.PID)
+        return (dev.exchange, dev.close) if dev else (None, None)
+    path = comp.find_device(comp.VID, comp.PID)
     if not path:
         return None, None
     fd = os.open(path, os.O_RDWR)
-    def xfer(pkt):
-        os.write(fd, b"\x00" + pkt)
-        return os.read(fd, 32)
-    return xfer, lambda: os.close(fd)
+    return (lambda pkt: comp.exchange(fd, pkt)), lambda: os.close(fd)
 
 
 def companion_check(action: str = "check") -> dict:
