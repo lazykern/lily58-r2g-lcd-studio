@@ -663,7 +663,7 @@ const TYPES = {
   bar: { label: "Bar", ic: "▬", make: () => ({ source: "wpm", max: 150, x: 10, y: 100, w: 115, h: 12, color: "accent", outline: true, direction: "right" }) },
   graph: { label: "Graph", ic: "∿", make: () => ({ source: "wpm", max: 150, x: 0, y: 100, w: 135, h: 50, color: "accent", every: 1 }) },
   rect: { label: "Shape", ic: "□", make: () => ({ x: 10, y: 100, w: 115, h: 2, color: "#ffffff", filled: true }) },
-  cover: { label: "Cover art", ic: "♫", make: () => ({ x: 35, y: 80, w: 65, h: 65, border: "#232a38" }) },
+  cover: { label: "Cover art", ic: "♫", make: () => ({ x: 22, y: 70, w: 90, h: 90, scale: 2, border: "#232a38" }) },
   image: { label: "Image / GIF", ic: "▣", make: null },
 };
 
@@ -715,7 +715,8 @@ function clampEl(el) {
       el.x = clampI(el.x, 0, W - g.w, Math.floor((W - g.w) / 2)); el.y = clampI(el.y, 0, H - g.h, 0); break;
     }
     case "cover":
-      el.w = clampI(el.w, 16, W, 65); el.h = clampI(el.h, 16, W, el.w);
+      el.w = clampI(el.w, 16, W, 90); el.h = clampI(el.h, 16, W, el.w);
+      el.scale = clampI(el.scale, 1, 4, 2);
       el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0); break;
     case "ring": case "aclock": {
       const w0 = clampI(el.w, 8, W, 60), h0 = clampI(el.h, 8, W, w0);
@@ -1031,13 +1032,14 @@ function drawEl(R, el, scr) {
       return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
     }
     case "cover": {
-      const bdr = hsvOf(el.border || "#232a38");
+      const bdr = hsvOf(el.border || "#232a38"), sc = clampI(el.scale, 1, 4, 2);
+      const pw = Math.max(1, Math.floor(el.w / sc)), ph = Math.max(1, Math.floor(el.h / sc));
       if (S.sim.host && (S.sim.playing || S.sim.paused)) {
-        for (let py = 0; py < el.h; py++) for (let px = 0; px < el.w; px++) {
-          const r = Math.round(30 + (px / el.w) * 180), g = Math.round(60 + (py / el.h) * 120), b = 180;
-          const d = Math.hypot(px - el.w / 2, py - el.h / 2);
-          const v = d < el.w * 0.14 ? 20 : d < el.w * 0.34 ? 40 : 255;
-          R.fillRgb(el.x + px, el.y + py, 1, 1, v === 255 ? [r, g, b] : [v, v, v]);
+        for (let py = 0; py < ph; py++) for (let px = 0; px < pw; px++) {
+          const r = Math.round(30 + (px / pw) * 180), g = Math.round(60 + (py / ph) * 120), b = 180;
+          const d = Math.hypot(px - pw / 2, py - ph / 2);
+          const v = d < pw * 0.14 ? 20 : d < pw * 0.34 ? 40 : 255;
+          R.fillRgb(el.x + px * sc, el.y + py * sc, sc, sc, v === 255 ? [r, g, b] : [v, v, v]);
         }
       } else {
         R.fill(el.x, el.y, el.w, el.h, bg);
@@ -1612,7 +1614,7 @@ const FIELDS = {
     ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
     ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color", "color"], ["track", "Track", "color"]],
   aclock: [["diam"], ["seconds", "Second hand", "bool"], ["color", "Hands", "color"], ["secColor", "Seconds", "color"], ["tickColor", "Face", "color"]],
-  cover: [["border", "Border", "color"]],
+  cover: [["scale", "Pixel size", "select", { options: { 1: "1× (native)", 2: "2× (pixel art)", 3: "3× (chunky)", 4: "4× (retro)" } }], ["border", "Border", "color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
     ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color", "color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],

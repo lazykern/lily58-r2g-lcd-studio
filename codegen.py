@@ -580,8 +580,9 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         else:
             n["filled"] = bool(el.get("filled", True))
     elif t == "cover":
-        n["w"] = _int(el.get("w"), 16, LCD_W, 65)
+        n["w"] = _int(el.get("w"), 16, LCD_W, 90)
         n["h"] = _int(el.get("h"), 16, LCD_W, n["w"])
+        n["scale"] = _int(el.get("scale"), 1, 4, 2)
         n["x"] = _int(el.get("x"), 0, LCD_W - n["w"], 0)
         n["y"] = _int(el.get("y"), 0, LCD_H - n["h"], 0)
         n["border"] = _color(el.get("border"), "#232a38")
@@ -1280,10 +1281,13 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
 
     cover_els = [el for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "cover"]
     if cover_els:
+        ce = cover_els[0]
+        c_sc = ce["scale"]
         L += [
             "#define STUDIO_COVER_ENABLE 1",
-            f"#define STUDIO_COVER_W {cover_els[0]['w']}",
-            f"#define STUDIO_COVER_H {cover_els[0]['h']}",
+            f"#define STUDIO_COVER_W {max(1, ce['w'] // c_sc)}",
+            f"#define STUDIO_COVER_H {max(1, ce['h'] // c_sc)}",
+            f"#define STUDIO_COVER_SCALE {c_sc}",
         ]
     L += [
         "#define STUDIO_LIVE_ENABLE 1",
@@ -1663,13 +1667,16 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "        drawn_ready = cover_ready;",
             "        drawn_gen   = cover_gen;",
             "        if (cover_ready && cover_w > 0 && cover_h > 0) {",
-            "            uint16_t cw = E->w < cover_w ? E->w : cover_w;",
-            "            uint16_t ch = E->h < cover_h ? E->h : cover_h;",
-            "            qp_viewport(surface, E->x, E->y, E->x + cw - 1, E->y + ch - 1);",
-            "            for (uint16_t row = 0; row < ch; row++) {",
-            "                uint16_t line[STUDIO_COVER_W];",
-            "                for (uint16_t col = 0; col < cw; col++) line[col] = cover_pal[cover_pix[row * cover_w + col]];",
-            "                qp_pixdata(surface, line, cw);",
+            "            uint16_t dw = (uint16_t)cover_w * STUDIO_COVER_SCALE;",
+            "            uint16_t dh = (uint16_t)cover_h * STUDIO_COVER_SCALE;",
+            "            if (dw > E->w) dw = E->w;",
+            "            if (dh > E->h) dh = E->h;",
+            "            qp_viewport(surface, E->x, E->y, E->x + dw - 1, E->y + dh - 1);",
+            "            for (uint16_t row = 0; row < dh; row++) {",
+            "                uint16_t srow = row / STUDIO_COVER_SCALE;",
+            "                uint16_t line[135];",
+            "                for (uint16_t col = 0; col < dw; col++) line[col] = cover_pal[cover_pix[srow * cover_w + (col / STUDIO_COVER_SCALE)]];",
+            "                qp_pixdata(surface, line, dw);",
             "            }",
             "        } else {",
             f"            fill(E->x, E->y, E->w, E->h, {bg});",
