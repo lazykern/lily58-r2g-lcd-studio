@@ -44,3 +44,8 @@ uv run companion --once      # check the keyboard answers
 
 [docs/details.md](docs/details.md) covers how your Vial keymap is kept, live push, legends, the image pipeline,
 companion text slots, the build, and the tests.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled Departure Mono font keeps its own licence
+([assets/DepartureMono-LICENSE.txt](assets/DepartureMono-LICENSE.txt)).
