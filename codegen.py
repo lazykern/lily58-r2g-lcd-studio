@@ -347,7 +347,7 @@ def _layers_mask(v) -> int:
 def _accent(v) -> dict:
     """Where the 'accent' colour comes from: the RGB lighting (default), one fixed colour, or a colour per layer."""
     v = v if isinstance(v, dict) else {}
-    mode = _choice(v.get("mode"), ("rgb", "fixed", "layer"), "rgb")
+    mode = _choice(v.get("mode"), ("rgb", "fixed", "layer", "cover"), "rgb")
     fixed = _color(v.get("fixed"), "#38bdf8")
     fixed = fixed if fixed != "accent" else "#38bdf8"
     layers = v.get("layers") if isinstance(v.get("layers"), dict) else {}
@@ -718,8 +718,8 @@ typedef struct {{
 }} studio_cover_t;
 static uint16_t cover_pal[256];
 static uint8_t  cover_pix[STUDIO_COVER_W * STUDIO_COVER_H];
-static uint8_t  cover_w, cover_h, cover_gen;
-static bool     cover_ready;
+static uint8_t  cover_w, cover_h, cover_gen, cover_h_acc, cover_s_acc;
+static bool     cover_ready, cover_acc_ok;
 static bool     cover_dirty_slave;
 static uint16_t cover_slave_off;
 static uint8_t  cover_slave_phase;
@@ -753,8 +753,13 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
     }}
     if (data[1] == 4 && length >= 3) {{
         cover_gen = data[2];
+        if (length >= 6 && data[5]) {{
+            cover_h_acc = data[3];
+            cover_s_acc = data[4];
+            cover_acc_ok = true;
+        }}
         cover_ready = (cover_w > 0 && cover_h > 0);
-        cover_dirty_slave = cover_ready;
+        cover_dirty_slave = true;
         cover_slave_phase = 0;
         cover_slave_off = 0;
         return true;
@@ -776,6 +781,11 @@ static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, 
         memcpy(cover_pix + p->off, p->data, p->len);
     }} else if (p->kind == 3) {{
         cover_gen = p->data[0];
+        if (p->data[3]) {{
+            cover_h_acc = p->data[1];
+            cover_s_acc = p->data[2];
+            cover_acc_ok = true;
+        }}
         cover_ready = (cover_w > 0 && cover_h > 0);
     }}
 }}
@@ -808,6 +818,7 @@ static bool studio_cover_send(void) {{
         }}
     }} else {{
         pkt.kind = 3; pkt.data[0] = cover_gen;
+        pkt.data[1] = cover_h_acc; pkt.data[2] = cover_s_acc; pkt.data[3] = cover_acc_ok ? 1 : 0;
         if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) cover_dirty_slave = false;
     }}
     return true;
@@ -1211,8 +1222,13 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         ]
 
     acc = norm["accent"]
-    acc_h, acc_s = {"rgb": ("rgb_matrix_get_hue()", "rgb_matrix_get_sat()"), "fixed": (acc["fixed"][0], acc["fixed"][1]),
-                    "layer": ("acc_tbl[cur_layer][0]", "acc_tbl[cur_layer][1]")}[acc["mode"]]
+    acc_h, acc_s = {
+        "rgb": ("rgb_matrix_get_hue()", "rgb_matrix_get_sat()"),
+        "fixed": (acc["fixed"][0], acc["fixed"][1]),
+        "layer": ("acc_tbl[cur_layer][0]", "acc_tbl[cur_layer][1]"),
+        "cover": (f"((cover_acc_ok && st.host_ok && st.media) ? cover_h_acc : {acc['fixed'][0]})",
+                  f"((cover_acc_ok && st.host_ok && st.media) ? cover_s_acc : {acc['fixed'][1]})"),
+    }[acc["mode"]]
     if acc["mode"] == "layer":
         L.append("static const uint8_t acc_tbl[16][2] = {" + ",".join("{%s,%s}" % tuple(r) for r in acc["table"]) + "};  // accent hue/sat per layer")
 
@@ -1280,8 +1296,9 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         el_inits.append("{0}")
 
     cover_els = [el for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "cover"]
-    if cover_els:
-        ce = cover_els[0]
+    has_cover = bool(cover_els) or norm["accent"]["mode"] == "cover"
+    if has_cover:
+        ce = cover_els[0] if cover_els else {"w": 16, "h": 16, "scale": 1}
         c_sc = ce["scale"]
         L += [
             "#define STUDIO_COVER_ENABLE 1",
@@ -1534,7 +1551,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define EECONFIG_USER_DATA_SIZE {live_cfg_size}",
         "#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT, STUDIO_LIVE"
         + (", STUDIO_KEYS" if uses_keymap else "")
-        + (", STUDIO_COVER" if cover_els else ""),
+        + (", STUDIO_COVER" if has_cover else ""),
     ]
     return "\n".join(L), "\n".join(cfg) + "\n"
 

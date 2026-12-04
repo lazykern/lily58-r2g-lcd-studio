@@ -547,6 +547,23 @@ def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int) -> list[byt
         rgb565 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
         struct.pack_into(">H", pal_bytes, i * 2, rgb565)
     pix = bytes(q.getdata())
+    # Pick most vibrant non-dark color from the quantized palette for cover-art accent
+    best_score, best_rgb = -1.0, (255, 198, 0)
+    used_idx = set(pix)
+    for idx in used_idx:
+        if idx * 3 + 2 >= len(raw_pal):
+            continue
+        r, g, b = raw_pal[idx * 3], raw_pal[idx * 3 + 1], raw_pal[idx * 3 + 2]
+        mx, mn = max(r, g, b), min(r, g, b)
+        if mx < 45:
+            continue
+        sat = (mx - mn) / mx if mx else 0.0
+        score = sat * (0.4 + 0.6 * (mx / 255.0))
+        if score > best_score:
+            best_score, best_rgb = score, (r, g, b)
+    import colorsys
+    hf, sf, _ = colorsys.rgb_to_hsv(best_rgb[0] / 255.0, best_rgb[1] / 255.0, best_rgb[2] / 255.0)
+    ch, cs = round(hf * 255) & 0xFF, round(sf * 255) & 0xFF
     pkts = []
     pkts.append(struct.pack("<BBBBHHB", 0xFC, 0x01, w, h, len(pal_bytes), len(pix), gen & 0xFF).ljust(REPORT, b"\x00"))
     for off in range(0, len(pal_bytes), 27):
@@ -555,7 +572,7 @@ def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int) -> list[byt
     for off in range(0, len(pix), 27):
         chunk = pix[off:off + 27]
         pkts.append(struct.pack("<BBHB", 0xFC, 0x03, off, len(chunk)) + chunk.ljust(27, b"\x00"))
-    pkts.append(struct.pack("<BBB", 0xFC, 0x04, gen & 0xFF).ljust(REPORT, b"\x00"))
+    pkts.append(struct.pack("<BBBBBB", 0xFC, 0x04, gen & 0xFF, ch, cs, 1).ljust(REPORT, b"\x00"))
     return pkts
 
 

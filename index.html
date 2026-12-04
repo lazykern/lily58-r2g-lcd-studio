@@ -472,6 +472,10 @@ const S = {
 function accentHsv() {
   const a = S.doc && S.doc.accent;
   if (a && a.mode === "fixed") { const [hh, ss] = hexToHsv(/^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8"); return [hh, ss, 255]; }
+  if (a && a.mode === "cover") {
+    if (S.sim.host && (S.sim.playing || S.sim.paused)) return [142, 220, 255];
+    const [hh, ss] = hexToHsv(/^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8"); return [hh, ss, 255];
+  }
   if (a && a.mode === "layer") {
     const fixed = /^#[0-9a-f]{6}$/i.test(a.fixed) ? a.fixed : "#38bdf8", c = a.layers && /^#[0-9a-f]{6}$/i.test(a.layers[S.sim.layer]) ? a.layers[S.sim.layer] : fixed;
     const [hh, ss] = hexToHsv(c); return [hh, ss, 255];
@@ -2048,10 +2052,10 @@ function renderBuildPanel() {
   }
   const acc = (S.doc.accent ||= { mode: "rgb" });
   p.append(field("Accent color", h("select", { title: "What the 'RGB accent' color follows on the keyboard", onchange: (e) => { acc.mode = e.target.value; commit(); renderAll(); } },
-    ...[["rgb", "Follow RGB lighting"], ["fixed", "One fixed color"], ["layer", "A color per layer"]].map(([v, t]) => h("option", { value: v, selected: acc.mode === v }, t)))));
+    ...[["rgb", "Follow RGB lighting"], ["fixed", "One fixed color"], ["layer", "A color per layer"], ["cover", "Cover art (companion)"]].map(([v, t]) => h("option", { value: v, selected: acc.mode === v }, t)))));
   if (acc.mode !== "rgb") {
     acc.fixed ||= "#38bdf8";
-    p.append(field(acc.mode === "layer" ? "Default" : "Color", colorCtl(acc, "fixed", "accfixed", true)));
+    p.append(field(acc.mode === "layer" ? "Default" : acc.mode === "cover" ? "Fallback" : "Color", colorCtl(acc, "fixed", "accfixed", true)));
     if (acc.mode === "layer") {
       acc.layers ||= {};
       for (let i = 0; i < 8; i++) { acc.layers[i] ||= acc.fixed; p.append(field(`Layer ${i + 1}`, colorCtl(acc.layers, String(i), "acclayer" + i, true))); }
