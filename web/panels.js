@@ -225,7 +225,7 @@ function renderInspector() {
       box.append(field(label, h("input", { type: "checkbox", checked: !!el[k], onchange: (e) => set(k, e.target.checked) })));
     } else if (kind === "select" || kind === "source") {
       const opts = kind === "source" ? SOURCES : opt.options;
-      box.append(field(label, h("select", { onchange: (e) => { set(k, e.target.value); renderInspector(); } }, ...Object.entries(opts).map(([v, t]) => h("option", { value: v, selected: el[k] === v }, t)))));
+      box.append(field(label, h("select", { onchange: (e) => { set(k, e.target.value); renderInspector(); } }, ...Object.entries(opts).map(([v, t]) => h("option", { value: v, selected: String(el[k]) === v }, t)))));
     } else if (kind === "color") {
       box.append(field(label, colorCtl(el, k, el.id + k)));
     } else if (kind === "list") {
