@@ -601,7 +601,8 @@ function renderBuildPanel() {
   window._liveAct = liveAct;
   p.append(field("Live HID", h("div", { class: "row" },
     h("button", { title: "Update positions, colors, compiled fonts, dim & sleep on the keyboard without reflashing", onclick: () => liveAct("push") }, "Push live"),
-    h("button", { title: "Save live layout to keyboard EEPROM so it persists across reboots", onclick: () => liveAct("save") }, "Save EEPROM"))));
+    h("button", { title: "Save live layout to keyboard EEPROM so it persists across reboots", onclick: () => liveAct("save") }, "Save EEPROM"),
+    h("button", { title: "Read the flashed layout (plus any live EEPROM tweaks) from the keyboard into Studio", onclick: () => loadFromKeyboard(false) }, "Load"))));
   p.append(h("div", { class: "muted" }, "Vial User tab includes LCD On/Off & LCD Dim keycodes."));
   p.append(field("Vial keymap", h("div", { class: "row" },
     h("button", { title: "Save the keymap, macros, combos, tap dance, key overrides and QMK settings of the plugged-in half to data/vial-backups (done automatically before each flash)", onclick: () => vialAct("backup") }, "Back up"),

@@ -1376,7 +1376,70 @@ def pack_live_element(el: dict, font_ids: list[str]) -> bytes:
     return x.to_bytes(2, "little", signed=True) + y.to_bytes(2, "little", signed=True) + bytes([w, h, *col, *off, fidx, al, hid])
 
 
-def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
+def hsv_to_hex(h: int, s: int, v: int, orig: str | None = None) -> str:
+    """Convert QMK HSV888 (0..255) to '#rrggbb', preserving `orig` when it maps to the same HSV."""
+    if isinstance(orig, str) and len(orig) == 7 and orig.startswith("#"):
+        try:
+            if hex_to_hsv(orig) == (h, s, v):
+                return orig
+        except ValueError:
+            pass
+    r, g, b = colorsys.hsv_to_rgb(h / 255.0, s / 255.0, v / 255.0)
+    return f"#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}"
+
+
+def _unpack_hsv4(buf: bytes, orig: str | None = None) -> str:
+    if buf[3]:
+        return "accent"
+    return hsv_to_hex(buf[0], buf[1], buf[2], orig if orig != "accent" else None)
+
+
+def apply_live_cfg(layout: dict, fonts: dict, images: dict, screen_pkt: bytes, el_pkts: list[bytes]) -> dict:
+    """Overlay live_cfg packets read from the keyboard onto a recovered layout dict."""
+    norm = normalize(layout, fonts, images)
+    font_ids = live_font_list(norm, fonts)
+    layout["sleepMins"] = int.from_bytes(screen_pkt[2:4], "little")
+    layout["dimSecs"] = int.from_bytes(screen_pkt[4:6], "little")
+    layout["dimLevel"] = screen_pkt[6] or 1
+    screens = layout.setdefault("screens", {})
+    for side, off in (("left", 7), ("right", 10)):
+        scr = screens.setdefault(side, {"bg": "#000000", "elements": []})
+        scr["bg"] = hsv_to_hex(screen_pkt[off], screen_pkt[off + 1], screen_pkt[off + 2], scr.get("bg"))
+    align_rev = {v: k for k, v in ALIGN.items()}
+    idx = 0
+    for side in SIDES:
+        for el in (screens.get(side) or {}).get("elements") or []:
+            if idx >= len(el_pkts):
+                break
+            p = el_pkts[idx]
+            el["x"] = int.from_bytes(p[0:2], "little", signed=True)
+            el["y"] = int.from_bytes(p[2:4], "little", signed=True)
+            if "w" in el:
+                el["w"] = p[4]
+            if "h" in el:
+                el["h"] = p[5]
+            col = _unpack_hsv4(p[6:10], el.get("color", "#ffffff"))
+            if "color" in el or col != "#ffffff":
+                el["color"] = col
+            if "offColor" in el or el.get("type") in ("lock", "layer"):
+                el["offColor"] = _unpack_hsv4(p[10:14], el.get("offColor", "#505050"))
+            elif "idleColor" in el or el.get("type") == "keymap":
+                el["idleColor"] = _unpack_hsv4(p[10:14], el.get("idleColor", "#505050"))
+            fidx = p[14]
+            if fidx < len(font_ids) and ("font" in el or el.get("type") in ("text", "ptext", "clock", "value", "layer", "rgbmode")):
+                el["font"] = font_ids[fidx]
+            al = align_rev.get(p[15], "center")
+            if "align" in el or al != "center":
+                el["align"] = al
+            if p[16]:
+                el["hidden"] = True
+            else:
+                el.pop("hidden", None)
+            idx += 1
+    return layout
+
+
+def generate(norm: dict, fonts: dict, image_syms: dict, bundle_gz: bytes = b"") -> tuple[str, str]:
     """Return (custom_display.c source, config.h block).
 
     fonts:      id -> {"handle": C handle expr or None, "symbol": gfx symbol for custom, "header": rel include}
@@ -1642,7 +1705,13 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "static inline uint8_t live_bg_v(bool left) { return left ? live_cfg.bg_l[2] : live_cfg.bg_r[2]; }",
         "static painter_font_handle_t studio_fonts[STUDIO_N_FONTS];",
         "static inline painter_font_handle_t live_font(uint8_t idx) { return studio_fonts[idx < STUDIO_N_FONTS ? idx : 0]; }",
+        f"#define STUDIO_BUNDLE_LEN {len(bundle_gz)}UL",
     ]
+    if bundle_gz:
+        L.append("static const uint8_t studio_bundle[STUDIO_BUNDLE_LEN] = {")
+        for i in range(0, len(bundle_gz), 24):
+            L.append("    " + ",".join(f"0x{b:02x}" for b in bundle_gz[i:i + 24]) + ",")
+        L.append("};")
     L += VIA_KEEP_C
     L += STATE_C
     L += [
@@ -1663,6 +1732,8 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "        uint32_t c = STUDIO_CONTENT_HASH;",
         "        memcpy(data + 8, &c, 4);",
         "        data[12] = is_keyboard_left() ? 'L' : 'R';",
+        "        uint32_t blen = STUDIO_BUNDLE_LEN;",
+        "        memcpy(data + 13, &blen, 4);",
         "        return true;",
         "    }",
         "    if (cmd == 0x02 && len >= 13) {",
@@ -1691,6 +1762,41 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "        eeconfig_update_user_datablock(&live_cfg, 0, STUDIO_LIVE_EE_SIZE);",
         "        live_force = true; live_dirty = true;",
         "        return true;",
+        "    }",
+        "    if (cmd == 0x06 && len >= 6) {",
+        "#if STUDIO_BUNDLE_LEN > 0",
+        "        uint32_t off;",
+        "        memcpy(&off, data + 2, 4);",
+        "        uint8_t n = 0;",
+        "        if (off < STUDIO_BUNDLE_LEN) {",
+        "            uint32_t rem = STUDIO_BUNDLE_LEN - off;",
+        "            n = rem > 29 ? 29 : (uint8_t)rem;",
+        "            memcpy(data + 3, studio_bundle + off, n);",
+        "        }",
+        "        data[2] = n;",
+        "#else",
+        "        data[2] = 0;",
+        "#endif",
+        "        return true;",
+        "    }",
+        "    if (cmd == 0x07 && len >= 4) {",
+        "        if (data[2] == 0) {",
+        "            memcpy(data + 2, &live_cfg.sleep_mins, 2);",
+        "            memcpy(data + 4, &live_cfg.dim_secs, 2);",
+        "            data[6] = live_cfg.dim_level;",
+        "            memcpy(data + 7, live_cfg.bg_l, 3);",
+        "            memcpy(data + 10, live_cfg.bg_r, 3);",
+        "            data[13] = STUDIO_N_ELS;",
+        "            data[14] = memcmp(&live_cfg, &live_defaults, sizeof(live_cfg)) != 0 ? 1 : 0;",
+        "            return true;",
+        "        }",
+        "        if (data[2] == 1 && data[3] < STUDIO_N_ELS) {",
+        "            uint8_t idx = data[3];",
+        "            data[2] = idx;",
+        "            memcpy(data + 3, &live_cfg.els[idx], sizeof(live_el_t));",
+        "            return true;",
+        "        }",
+        "        return false;",
         "    }",
         "    return false;",
         "}",

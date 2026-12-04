@@ -55,7 +55,7 @@ async function saveNow() {
 }
 
 async function pingFw(quiet = true) {
-  try { const r = await api("POST", "/api/live", { action: "ping" }); S.fw = { hash: r.hash, content: r.content }; }
+  try { const r = await api("POST", "/api/live", { action: "ping" }); S.fw = { hash: r.hash, content: r.content, hasBundle: !!r.hasBundle }; }
   catch (e) { S.fw = null; if (!quiet) status(e.message, "err"); }
   renderLiveBadge();
 }

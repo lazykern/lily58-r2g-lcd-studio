@@ -75,12 +75,30 @@ async function doBuild() {
     else { status(r.error || "Build failed — see log", "err"); showLog(r.error || "Build failed", r.log); }
   } finally { S.building = false; $("#buildBtn").disabled = false; renderBuildPanel(); }
 }
+async function loadFromKeyboard(quiet = false) {
+  if (!quiet) status("Reading layout from keyboard…", "busy");
+  try {
+    const r = await api("POST", "/api/live", { action: "pull" });
+    await loadFonts();
+    S.images = await api("GET", "/api/images");
+    if (quiet) return r;
+    setDoc(r.layout);
+    commit();
+    status(r.liveModified ? "Loaded layout + live EEPROM settings from keyboard" : "Loaded layout from keyboard", "ok");
+    return r;
+  } catch (e) {
+    if (!quiet) status("Load from keyboard failed: " + e.message, "err");
+    return null;
+  }
+}
+
 // ---- File menu, saved layouts, firmware history, guided flashing ----------------------------------------------------------------
 function fileMenu() {
   closeMenu();
   const item = (label, fn, keys = "") => h("button", { onclick: () => { closeMenu(); fn(); } }, h("span", {}, label), h("span", { class: "k" }, keys));
   const m = h("div", { id: "ctxMenu", class: "ctx" },
-    item("Saved layouts…", openLayouts), item("Firmware history…", openBuilds), h("hr"),
+    item("Saved layouts…", openLayouts), item("Firmware history…", openBuilds),
+    item("Load from keyboard", () => loadFromKeyboard(false)), h("hr"),
     item("Import layout file…", () => $("#importFile").click()), item("Export layout file", async () => { await saveNow(); location.href = "/api/export"; }),
     item("Save PNG mockup", exportPng), item("Download last .uf2", () => { location.href = "/api/download"; }));
   document.body.append(m);

@@ -89,10 +89,15 @@ function setDoc(layout) {
   S.zoomPref = "auto";
   try { const z = localStorage.getItem("lcdZoom"); if (["auto", "2", "3", "4"].includes(z)) { S.zoomPref = z; $("#zoomSel").value = z; } } catch {}
   try {
-    const [meta, presets, layout, images] = await Promise.all([api("GET", "/api/meta"), api("GET", "/api/presets"), api("GET", "/api/layout"), api("GET", "/api/images")]);
+    let [meta, presets, layout, images] = await Promise.all([api("GET", "/api/meta"), api("GET", "/api/presets"), api("GET", "/api/layout"), api("GET", "/api/images")]);
     await loadFonts();
     S.meta = meta; S.presets = presets; S.images = images; S.keys = meta.keys || [];
     for (const [k, p] of Object.entries(presets)) $("#presetSel").append(h("option", { value: k, title: p.description }, p.name));
+    let loadedFromKb = false;
+    if (!layout) {
+      const r = await loadFromKeyboard(true);
+      if (r?.layout) { layout = r.layout; loadedFromKb = true; }
+    }
     const pollNowPlaying = async () => {
       if (!S.liveMusic || document.hidden) return;
       try {
@@ -136,6 +141,6 @@ function setDoc(layout) {
       const fast = els.some((e) => e.marquee || (e.when && e.when.blink));
       if (els.length && (fast || Date.now() - lastTick >= 1000)) { lastTick = Date.now(); renderScreens(); }
     }, 250);
-    status(meta.customActive ? "Ready · keymap currently has a custom display" : "Ready · keymap currently stock", "");
+    status(loadedFromKb ? "Loaded your layout from the keyboard" : meta.customActive ? "Ready · keymap currently has a custom display" : "Ready · keymap currently stock", loadedFromKb ? "ok" : "");
   } catch (e) { status("Failed to load: " + e.message, "err"); }
 })();

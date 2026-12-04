@@ -232,10 +232,54 @@ try:
     fake_kb(legacy=True)
     assert call("POST", "/api/live", {"action": "ping"})[1]["content"] is None, "old firmware without content hash"
     assert call("POST", "/api/live", {"action": "push", "layout": retext})[1]["partial"] is False
+    assert call("POST", "/api/live", {"action": "pull"})[0] == 400, "firmware without embedded bundle"
+
+    # ---- keyboard persistence: pull embedded bundle + live EEPROM overrides -----------------------------------------
+    bundle_gz = server.compressed_bundle(lay)
+    live_scr = codegen.pack_live_screen(codegen.normalize(moved, fonts, {}))
+    live_el = codegen.pack_live_element(codegen.normalize(moved, fonts, {})["screens"]["left"]["elements"][0], ["px18"])
+
+    def fake_kb_bundle(modified=False):
+        def xfer(pkt):
+            rep = bytearray(pkt.ljust(32, b"\0")); rep[1] = 0xAC
+            cmd = pkt[1]
+            if cmd == 0x01:
+                rep[2:6] = int(flashed["hash"], 16).to_bytes(4, "little"); rep[6] = 1; rep[7] = 1
+                rep[8:12] = int(flashed["content"], 16).to_bytes(4, "little")
+                rep[13:17] = len(bundle_gz).to_bytes(4, "little")
+            elif cmd == 0x06:
+                off = int.from_bytes(pkt[2:6], "little")
+                chunk = bundle_gz[off:off + 29]
+                rep[2] = len(chunk)
+                rep[3:3 + len(chunk)] = chunk
+            elif cmd == 0x07:
+                if pkt[2] == 0:
+                    rep[2:2 + len(live_scr)] = live_scr
+                    rep[13] = 1
+                    rep[14] = 1 if modified else 0
+                elif pkt[2] == 1 and pkt[3] == 0:
+                    rep[2] = 0
+                    rep[3:3 + len(live_el)] = live_el
+            return bytes(rep)
+        server._open_kb_hid = lambda: (xfer, lambda: None)
+
+    fake_kb_bundle(modified=False)
+    st, p_info = call("POST", "/api/live", {"action": "ping"})
+    assert st == 200 and p_info["hasBundle"] is True and p_info["bundleBytes"] == len(bundle_gz), p_info
+    st, pulled = call("POST", "/api/live", {"action": "pull"})
+    assert st == 200 and pulled["liveModified"] is False and pulled["layout"] == lay, pulled
+
+    fake_kb_bundle(modified=True)
+    st, pulled_mod = call("POST", "/api/live", {"action": "pull"})
+    assert st == 200 and pulled_mod["liveModified"] is True
+    assert pulled_mod["layout"]["screens"]["left"]["elements"][0]["x"] == 40
+    assert pulled_mod["layout"]["screens"]["left"]["elements"][0]["color"] == "#ff0000"
+    assert call("GET", "/api/layout")[1]["screens"]["left"]["elements"][0]["x"] == 40
+
     server._open_kb_hid = lambda: (None, None)
     assert call("POST", "/api/live", {"action": "ping"})[0] == 400
 
-    print("OK  server API: pixel editor compose/frames, live push hashes, saved layouts, build history (prune/download/layout/delete), guided 2-half flash, error + lock release")
+    print("OK  server API: pixel editor compose/frames, live push hashes, keyboard persistence (bundle + live EEPROM), saved layouts, build history, guided 2-half flash")
 finally:
     httpd.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

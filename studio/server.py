@@ -5,7 +5,9 @@ Run:  python3 server.py   (re-launches itself with qmk's Python, which has Pillo
 Open: http://127.0.0.1:8765
 """
 import base64
+import copy
 import errno
+import gzip
 import hashlib
 import io
 import json
@@ -654,8 +656,47 @@ def live_hid(body: dict) -> dict:
         fw_hash = int.from_bytes(ping[2:6], "little")
         fw_content = int.from_bytes(ping[8:12], "little") if len(ping) >= 12 else 0
         if action == "ping":
+            bundle_len = int.from_bytes(ping[13:17], "little") if len(ping) >= 17 else 0
             return {"ok": True, "hash": f"{fw_hash:08x}", "content": f"{fw_content:08x}" if fw_content else None,
-                    "els": ping[6], "fonts": ping[7]}
+                    "els": ping[6], "fonts": ping[7], "hasBundle": bundle_len > 0, "bundleBytes": bundle_len}
+        if action == "pull":
+            bundle_len = int.from_bytes(ping[13:17], "little") if len(ping) >= 17 else 0
+            if bundle_len == 0:
+                return {"ok": False, "noBundle": True, "error": "This firmware has no embedded layout — Build & Flash once with the updated Studio first."}
+            if bundle_len > 2 * 1024 * 1024:
+                return {"ok": False, "error": "Invalid layout size reported by keyboard."}
+            buf = bytearray()
+            off = 0
+            while off < bundle_len:
+                rep = xfer(b"\xFD\x06" + off.to_bytes(4, "little") + b"\x00" * 26)
+                if not rep or len(rep) < 3 or rep[0] != 0xFD or rep[1] != 0xAC:
+                    return {"ok": False, "error": "Failed reading layout from keyboard."}
+                n = rep[2]
+                if n == 0 or n > 29:
+                    return {"ok": False, "error": "Incomplete layout data on keyboard."}
+                buf.extend(rep[3:3 + n])
+                off += n
+            bundle = json.loads(gzip.decompress(bytes(buf[:bundle_len])).decode())
+            scr_rep = xfer(b"\xFD\x07\x00\x00" + b"\x00" * 28)
+            live_modified = bool(scr_rep and len(scr_rep) >= 15 and scr_rep[0] == 0xFD and scr_rep[1] == 0xAC and scr_rep[14] == 1)
+            el_pkts = []
+            if live_modified:
+                n_els = scr_rep[13]
+                for idx in range(n_els):
+                    er = xfer(bytes([0xFD, 0x07, 0x01, idx]) + b"\x00" * 28)
+                    if not er or len(er) < 20 or er[0] != 0xFD or er[1] != 0xAC:
+                        live_modified = False
+                        break
+                    el_pkts.append(er[3:20])
+            layout = import_bundle(bundle)
+            if live_modified:
+                layout = codegen.apply_live_cfg(layout, load_fonts(), load_images(), scr_rep, el_pkts)
+            if body.get("save", True):
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = LAYOUT_FILE.with_suffix(".tmp")
+                tmp.write_text(json.dumps(layout))
+                tmp.replace(LAYOUT_FILE)
+            return {"ok": True, "layout": layout, "liveModified": live_modified, **layout_hashes(layout)}
         if action == "reset":
             rep = xfer(b"\xFD\x05" + b"\x00" * 30)
             return {"ok": bool(rep) and len(rep) >= 2 and rep[1] == 0xAC}
@@ -769,7 +810,10 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
             path.unlink()
     manifest_path.write_text(json.dumps(new_manifest, sort_keys=True))
 
-    c_src, cfg_block = codegen.generate(norm, fonts, image_syms)
+    bundle_gz = compressed_bundle(layout)
+    if len(bundle_gz) > 1536 * 1024:
+        bundle_gz = b""
+    c_src, cfg_block = codegen.generate(norm, fonts, image_syms, bundle_gz=bundle_gz)
     cfg_block += f"\n#define STUDIO_QMK_FP 0x{qmk_eeprom_fingerprint():08X}UL\n"
     ensure_backups()
 
@@ -789,6 +833,13 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
 
     proc = compile_firmware()
     out = (proc.stdout + "\n" + proc.stderr).strip()
+    if proc.returncode != 0 and bundle_gz and re.search(r"region [`']flash\d' overflowed", out):
+        c_src, cfg_block = codegen.generate(norm, fonts, image_syms, bundle_gz=b"")
+        cfg_block += f"\n#define STUDIO_QMK_FP 0x{qmk_eeprom_fingerprint():08X}UL\n"
+        _write_if_changed(KEYMAP_DIR / "custom_display.c", c_src)
+        _write_if_changed(KEYMAP_DIR / "config.h", (KEYMAP_DIR / "config.h.orig").read_text().rstrip() + "\n\n" + cfg_block)
+        proc = compile_firmware()
+        out = (proc.stdout + "\n" + proc.stderr).strip()
     size_line = next((ln.strip() for ln in out.splitlines() if "firmware size" in ln.lower()), "")
     result = {
         "ok": proc.returncode == 0,
@@ -1260,26 +1311,52 @@ def start_flash(build_id: str | None = None, halves: int = 2, vial_backup: bool 
 # ---------------------------------------------------------------------------------------------------------------------
 # export / import (layout + images + font sources in one JSON file)
 
-def export_bundle() -> dict:
-    layout = json.loads(LAYOUT_FILE.read_text()) if LAYOUT_FILE.exists() else {}
+def export_bundle(layout: dict | None = None) -> dict:
+    if layout is None:
+        layout = json.loads(LAYOUT_FILE.read_text()) if LAYOUT_FILE.exists() else {}
     used_imgs, used_fonts = set(), set()
     for scr in (layout.get("screens") or {}).values():
+        if not isinstance(scr, dict):
+            continue
         for el in scr.get("elements") or []:
+            if not isinstance(el, dict):
+                continue
             if el.get("asset"):
                 used_imgs.add(el["asset"])
+            for sid in el.get("slides") or []:
+                if sid:
+                    used_imgs.add(sid)
             if el.get("font"):
                 used_fonts.add(el["font"])
+    boot = layout.get("boot") or {}
+    if isinstance(boot, dict):
+        if boot.get("asset"):
+            used_imgs.add(boot["asset"])
+        if boot.get("font"):
+            used_fonts.add(boot["font"])
     imgs = {i: base64.b64encode((IMAGES_DIR / f"{i}.bin").read_bytes()).decode()
-            for i in used_imgs if ID_IMAGE.match(i) and (IMAGES_DIR / f"{i}.bin").exists()}
+            for i in sorted(used_imgs) if ID_IMAGE.match(i) and (IMAGES_DIR / f"{i}.bin").exists()}
     fonts = {}
-    for fid in used_fonts:
+    seen_font_src: dict[str, str] = {}
+    for fid in sorted(used_fonts):
         d = FONTS_DIR / fid
         if ID_FONT.match(fid) and (d / "meta.json").exists():
             meta = json.loads((d / "meta.json").read_text())
             src = next(d.glob("source.*"), None)
             if src:
-                fonts[fid] = {"meta": meta, "data": base64.b64encode(src.read_bytes()).decode()}
+                raw = src.read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
+                if digest in seen_font_src:
+                    fonts[fid] = {"meta": meta, "sameAs": seen_font_src[digest]}
+                else:
+                    seen_font_src[digest] = fid
+                    fonts[fid] = {"meta": meta, "data": base64.b64encode(raw).decode()}
     return {"studio": "lily58-lcd-studio", "version": 1, "layout": layout, "images": imgs, "fonts": fonts}
+
+
+def compressed_bundle(layout: dict | None = None) -> bytes:
+    bundle = export_bundle(layout)
+    return gzip.compress(json.dumps(bundle, separators=(",", ":"), sort_keys=True).encode(), compresslevel=9, mtime=0)
 
 
 def import_bundle(bundle: dict) -> dict:
@@ -1288,16 +1365,29 @@ def import_bundle(bundle: dict) -> dict:
     remap = {}
     for old_id, data in (bundle.get("images") or {}).items():
         remap[old_id] = store_image("data:;base64," + data)["id"]
-    for old_id, f in (bundle.get("fonts") or {}).items():
+    raw_fonts = bundle.get("fonts") or {}
+    for old_id, f in raw_fonts.items():
         m = f["meta"]
-        remap[old_id] = create_font({"data": f["data"], "filename": "imported" + m.get("ext", ".ttf"), "size": m["size"],
+        data = f.get("data")
+        if data is None and f.get("sameAs") in raw_fonts:
+            data = raw_fonts[f["sameAs"]].get("data")
+        if not data:
+            continue
+        remap[old_id] = create_font({"data": data, "filename": "imported" + m.get("ext", ".ttf"), "size": m["size"],
                                      "aa": m["aa"], "glyphs": m.get("glyphs", ""), "label": m.get("label") or m.get("family", "")})
-    layout = bundle.get("layout") or {}
+    layout = copy.deepcopy(bundle.get("layout") or {})
     for scr in (layout.get("screens") or {}).values():
         for el in scr.get("elements") or []:
             for k in ("asset", "font"):
                 if el.get(k) in remap:
                     el[k] = remap[el[k]]
+            if isinstance(el.get("slides"), list):
+                el["slides"] = [remap.get(sid, sid) for sid in el["slides"]]
+    boot = layout.get("boot")
+    if isinstance(boot, dict):
+        for k in ("asset", "font"):
+            if boot.get(k) in remap:
+                boot[k] = remap[boot[k]]
     return layout
 
 
