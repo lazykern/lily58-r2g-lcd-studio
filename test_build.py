@@ -106,6 +106,8 @@ KITCHEN = {
             E(type="aclock", x=40, y=150, w=51, seconds=True),
             *[E(type="value", source=src, template="{}", font="px18", x=20, y=20 + 10 * i) for i, src in enumerate(("temp", "vol", "mediapos", "netdown", "netup", "uptime"))],
             *[E(type="lock", lock=k, font="px18", x=10, y=170 + 10 * i) for i, k in enumerate(("micmute", "playing", "paused"))],
+            E(type="lock", lock="music", labelPaused="||", pausedColor="#ff8800", font="px18", x=60, y=170, when={"music": "active"}),
+            E(type="text", text="idle", font="px18", x=60, y=190, when={"music": "stopped"}),
             E(type="keymap", x=2, y=100, pitch=5, gap=1, mode="heat", decay=40, idle="#101820", hot="accent"),
             E(type="keymap", x=2, y=130, pitch=8, mode="press", hot="#ff8800", when={"layers": [1]}),
         ]},
@@ -171,6 +173,7 @@ assert (fmt, ph) == ("at %u:%02u %s 5%%", "at -:-- -- 5%") and args[0] == "st.ho
 assert codegen._conditions({"layers": [1], "when": {"activity": "idle", "activitySecs": 3, "mods": ["ctrl"], "host": "off"}}) == \
     "((0x0002 >> cur_layer) & 1) && (last_input_activity_elapsed() >= 3000UL) && (!st.host_ok) && (st.mods & (MOD_MASK_CTRL))"
 assert codegen._conditions({}) == ""
+assert codegen._conditions({"when": {"music": "paused"}}) == "(st.host_ok && st.media == 2)"
 
 with server.qmk_lock():  # a second build must not run while one holds the lock (other processes too)
     try:

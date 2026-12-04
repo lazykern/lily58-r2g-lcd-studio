@@ -61,6 +61,19 @@ function modeLines(name, lines) {
 
 const imgCache = {};   // asset id -> {img, ready}
 const frameCache = {}; // id|w|h|bg -> ImageData pixels
+const coverCache = new WeakMap();
+function coverPixels(image, w, h) {
+  let frames = coverCache.get(image);
+  if (!frames) { frames = new Map(); coverCache.set(image, frames); }
+  const key = `${w}x${h}`;
+  if (!frames.has(key)) {
+    const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d"); ctx.drawImage(image, 0, 0, w, h);
+    if (frames.size >= 16) frames.delete(frames.keys().next().value);
+    frames.set(key, ctx.getImageData(0, 0, w, h).data);
+  }
+  return frames.get(key);
+}
 function assetImg(id) {
   if (!imgCache[id]) {
     const img = new Image();
@@ -107,6 +120,7 @@ function visible(el) {
     if (w[k] === "on" && !v) return false;
     if (w[k] === "off" && v) return false;
   }
+  if (MUSIC_WHEN[w.music] && !MUSIC_WHEN[w.music](musicState())) return false;
   if (Array.isArray(w.mods) && w.mods.length && !w.mods.some((m) => sim[m])) return false;
   if (w.blink && Math.floor(simNow() / clampI(w.blinkMs, 100, 10000, 500)) % 2 !== 0) return false;
   const cn = clampI(w.cycleN, 0, 8, 0);
@@ -114,7 +128,7 @@ function visible(el) {
   return true;
 }
 const hasWhen = (el) => { const w = el.when || {}; return (w.activity && w.activity !== "any") || w.wpmMin > 0 || (w.wpmMax != null && w.wpmMax < 255) ||
-  ["caps", "capsWord", "host"].some((k) => w[k] && w[k] !== "any") || (Array.isArray(w.mods) && w.mods.length > 0) || !!w.blink || clampI(w.cycleN, 0, 8, 0) >= 2; };
+  ["caps", "capsWord", "host", "music"].some((k) => w[k] && w[k] !== "any") || (Array.isArray(w.mods) && w.mods.length > 0) || !!w.blink || clampI(w.cycleN, 0, 8, 0) >= 2; };
 
 // draws one element; returns {box: selection box, drawn: true if pixels drawn, notes:[...]}
 function drawEl(R, el, scr) {
@@ -194,6 +208,11 @@ function drawEl(R, el, scr) {
       return { box: { x: Math.max(0, Math.min(W - widest, x)), y: el.y, w: Math.min(W, widest), h: font.lineHeight }, notes };
     }
     case "lock": {
+      if (el.lock === "music") {
+        const m = musicState(), k = ["labelOff", "label", "labelPaused"][m];
+        const b = textEl(san(el[k] || MUSIC_LABELS[k]), [el.offColor || "#505050", el.color, el.pausedColor || "#f59e0b"][m]);
+        return { box: b || anchorBox(el.y, font.lineHeight), notes };
+      }
       const on = !!S.sim[el.lock], label = san(el.label ?? LOCK_LABEL[el.lock] ?? "CAP"), off = el.labelOff ? san(el.labelOff) : label;
       const b = textEl(on ? label : off, on ? el.color : el.offColor || "#505050");
       return { box: b || anchorBox(el.y, font.lineHeight), notes };
@@ -282,9 +301,7 @@ function drawEl(R, el, scr) {
       const pw = Math.max(1, Math.floor(el.w / sc)), ph = Math.max(1, Math.floor(el.h / sc));
       if (S.sim.host && (S.sim.playing || S.sim.paused)) {
         if (S.npCover && S.npCover.complete && S.npCover.naturalWidth > 0) {
-          const tmp = document.createElement("canvas"); tmp.width = pw; tmp.height = ph;
-          const tc = tmp.getContext("2d"); tc.drawImage(S.npCover, 0, 0, pw, ph);
-          const d = tc.getImageData(0, 0, pw, ph).data;
+          const d = coverPixels(S.npCover, pw, ph);
           for (let py = 0; py < ph; py++) for (let px = 0; px < pw; px++) {
             const i = (py * pw + px) * 4;
             R.fillRgb(el.x + px * sc, el.y + py * sc, sc, sc, [d[i], d[i + 1], d[i + 2]]);

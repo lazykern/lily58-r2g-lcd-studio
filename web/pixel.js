@@ -8,19 +8,28 @@ const P = { w: 32, h: 32, frames: [], delays: [], cur: 0, tool: "pencil", color:
 const parseHex = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const pixCtx = (i = P.cur) => P.frames[i].getContext("2d", { willReadFrequently: true });
 function pixNewFrame() { const c = document.createElement("canvas"); c.width = P.w; c.height = P.h; return c; }
-function pixSnap() { return { w: P.w, h: P.h, cur: P.cur, delays: [...P.delays], frames: P.frames.map((c, i) => pixCtx(i).getImageData(0, 0, P.w, P.h)) }; }
+function pixSnap(frame = null) {
+  if (frame !== null) return { frame, cur: P.cur, image: pixCtx(frame).getImageData(0, 0, P.w, P.h) };
+  return { w: P.w, h: P.h, cur: P.cur, delays: [...P.delays], frames: P.frames.map((c, i) => pixCtx(i).getImageData(0, 0, P.w, P.h)) };
+}
 function pixRestore(sn) {
-  P.w = sn.w; P.h = sn.h; P.cur = sn.cur; P.delays = [...sn.delays];
-  P.frames = sn.frames.map((d) => { const c = pixNewFrame(); c.getContext("2d").putImageData(d, 0, 0); return c; });
+  if (sn.image) {
+    P.cur = sn.cur;
+    pixCtx(sn.frame).putImageData(sn.image, 0, 0);
+  } else {
+    P.w = sn.w; P.h = sn.h; P.cur = sn.cur; P.delays = [...sn.delays];
+    P.frames = sn.frames.map((d) => { const c = pixNewFrame(); c.getContext("2d").putImageData(d, 0, 0); return c; });
+  }
   pixSync();
 }
-function pixPush() { // snapshot before a change (depth limited by memory)
-  P.undo.push(pixSnap()); P.redo = [];
-  while (P.undo.length > 2 && P.undo.length * P.w * P.h * 4 * P.frames.length > 60e6) P.undo.shift();
-  while (P.undo.length > 80) P.undo.shift();
+function pixPush(frame = null) {
+  P.undo.push(pixSnap(frame)); P.redo = [];
+  const bytes = (s) => s.image ? s.image.data.byteLength : s.frames.reduce((n, d) => n + d.data.byteLength, 0);
+  let total = P.undo.reduce((n, s) => n + bytes(s), 0);
+  while (P.undo.length > 2 && (total > 60e6 || P.undo.length > 80)) total -= bytes(P.undo.shift());
 }
-function pixUndo() { const sn = P.undo.pop(); if (!sn) return; P.redo.push(pixSnap()); pixRestore(sn); }
-function pixRedo() { const sn = P.redo.pop(); if (!sn) return; P.undo.push(pixSnap()); pixRestore(sn); }
+function pixUndo() { const sn = P.undo.pop(); if (!sn) return; P.redo.push(pixSnap(sn.image ? sn.frame : null)); pixRestore(sn); }
+function pixRedo() { const sn = P.redo.pop(); if (!sn) return; P.undo.push(pixSnap(sn.image ? sn.frame : null)); pixRestore(sn); }
 const pixZoom = () => Math.max(2, Math.min(48, Math.floor(Math.min(600 / P.w, 460 / P.h))));
 
 function pixOpen({ w = 32, h = 32, frames = null, delays = null, target = null, label = "" } = {}) {
@@ -40,7 +49,7 @@ function pixSync() { // refresh every part of the dialog
   const fx = $("#pixFx"); fx.innerHTML = "";
   for (const [label, fn, tip] of [["⇋ Flip H", () => pixFlip(true), "Flip this frame horizontally"], ["⥮ Flip V", () => pixFlip(false), "Flip this frame vertically"],
     ["◀", () => pixShift(-1, 0), "Shift the drawing left"], ["▲", () => pixShift(0, -1), "Shift up"], ["▼", () => pixShift(0, 1), "Shift down"], ["▶", () => pixShift(1, 0), "Shift right"],
-    ["Clear", () => { pixPush(); pixCtx().clearRect(0, 0, P.w, P.h); pixSync(); }, "Clear this frame"]])
+    ["Clear", () => { pixPush(P.cur); pixCtx().clearRect(0, 0, P.w, P.h); pixSync(); }, "Clear this frame"]])
     fx.append(h("button", { title: tip, onclick: fn }, label));
   // frames strip
   const strip = $("#pixFrames"); strip.innerHTML = "";
@@ -65,7 +74,16 @@ function pixSync() { // refresh every part of the dialog
 }
 function pixPlay() {
   if (P.timer) { clearTimeout(P.timer); P.timer = null; pixSync(); return; }
-  const step = () => { P.cur = (P.cur + 1) % P.frames.length; pixSync(); P.timer = setTimeout(step, P.delays[P.cur]); };
+  const step = () => {
+    const strip = $("#pixFrames");
+    strip.children[P.cur]?.classList.remove("on");
+    strip.children[P.cur]?.setAttribute("aria-pressed", "false");
+    P.cur = (P.cur + 1) % P.frames.length;
+    strip.children[P.cur]?.classList.add("on");
+    strip.children[P.cur]?.setAttribute("aria-pressed", "true");
+    $("#pixBar input").value = P.delays[P.cur];
+    pixRender(); P.timer = setTimeout(step, P.delays[P.cur]);
+  };
   if (P.frames.length < 2) return;
   P.timer = setTimeout(step, P.delays[P.cur]); pixSync();
 }
@@ -107,12 +125,12 @@ function pixShape(tool, a, b) { // pixel list of a line / rectangle between two 
   return out;
 }
 function pixFlip(horizontal) {
-  pixPush(); const c = pixNewFrame(), ctx = c.getContext("2d");
+  pixPush(P.cur); const c = pixNewFrame(), ctx = c.getContext("2d");
   ctx.translate(horizontal ? P.w : 0, horizontal ? 0 : P.h); ctx.scale(horizontal ? -1 : 1, horizontal ? 1 : -1); ctx.drawImage(P.frames[P.cur], 0, 0);
   P.frames[P.cur] = c; pixSync();
 }
 function pixShift(dx, dy) {
-  pixPush(); const c = pixNewFrame(); c.getContext("2d").drawImage(P.frames[P.cur], dx, dy); P.frames[P.cur] = c; pixSync();
+  pixPush(P.cur); const c = pixNewFrame(); c.getContext("2d").drawImage(P.frames[P.cur], dx, dy); P.frames[P.cur] = c; pixSync();
 }
 function pixResize() {
   const w = Math.max(1, Math.min(135, +$("#pixW").value || P.w)), hh = Math.max(1, Math.min(240, +$("#pixH").value || P.h));
@@ -148,7 +166,7 @@ function pixWire() {
     if (e.button !== 0 || P.timer) return;
     const c = cell(e); cv.setPointerCapture(e.pointerId);
     if (P.tool === "picker") { const d = pixCtx().getImageData(c[0], c[1], 1, 1).data; if (d[3] === 0) P.tool = "eraser"; else { P.color = "#" + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, "0")).join(""); P.tool = "pencil"; } pixSync(); return; }
-    pixPush();
+    pixPush(P.cur);
     if (P.tool === "fill") { pixFill(...c); pixSync(); return; }
     P.drag = { start: c, last: c, preview: P.tool === "line" || P.tool === "rect" ? pixShape(P.tool, c, c) : null };
     if (P.tool === "pencil" || P.tool === "eraser") pixSet(c[0], c[1], P.tool === "eraser");

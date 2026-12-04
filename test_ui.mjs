@@ -378,6 +378,23 @@ try {
     const el = getEl({ side: 'left', id: '${pixSaved.id}' }); return { loaded, replaced: el.asset !== '${pixSaved.asset}', frames: S.images[el.asset].frames, count: S.doc.screens.left.elements.length }`);
   ok(again.loaded.frames === 2 && again.loaded.red === "255,0,0,255" && again.loaded.green === "0,255,0,255" && again.replaced && again.frames === 2 && again.count === 1, "Edit pixels reloads every frame and saving swaps the element's image in place");
 
+  const pixelHistory = await ev(`
+    pixOpen({w: 4, h: 4}); P.color = '#ff0000';
+    pixPush(P.cur); pixSet(0, 0, false);
+    pixPush(); P.frames.push(pixNewFrame()); P.delays.push(20); P.cur = 1; pixSync();
+    pixPush(P.cur); pixSet(1, 1, false);
+    pixUndo(); const erased = pixCtx(1).getImageData(1, 1, 1, 1).data[3] === 0;
+    pixUndo(); const one = P.frames.length === 1;
+    pixUndo(); const blank = pixCtx(0).getImageData(0, 0, 1, 1).data[3] === 0;
+    pixRedo(); pixRedo(); pixRedo();
+    const restored = P.frames.length === 2 && pixCtx(0).getImageData(0, 0, 1, 1).data[3] && pixCtx(1).getImageData(1, 1, 1, 1).data[3];
+    P.delays = [20, 20]; pixPlay(); const node = document.querySelector('#pixFrames').firstElementChild;
+    await new Promise((r) => setTimeout(r, 80));
+    const sameNode = node === document.querySelector('#pixFrames').firstElementChild;
+    pixPlay(); document.querySelector('#pixDlg').close();
+    return { erased, one, blank, restored: !!restored, sameNode }`);
+  ok(Object.values(pixelHistory).every(Boolean), `frame undo/redo and incremental playback (${JSON.stringify(pixelHistory)})`);
+
   // File menu, saved layouts (save -> change -> load -> delete), firmware history dialog, guided flash dialog
   const fm = await ev(`
     document.querySelector('#fileBtn').click(); const items = [...document.querySelectorAll('#ctxMenu button')].map((b) => b.textContent);
@@ -396,16 +413,21 @@ try {
     const gone = !card(); document.querySelector('#layoutsDlg').close();
     return { saved, thumb, blankCount, loaded, gone }`);
   ok(lib.saved && lib.thumb && lib.blankCount === 0 && lib.loaded === 8 && lib.gone, `saved layout round trip with thumbnail (${JSON.stringify(lib)})`);
-  const fl = await ev(`
+  const dialogs = await ev(`
     await openBuilds(); const buildsOk = document.querySelector('#buildsDlg').open; document.querySelector('#buildsDlg').close();
     await openFlash(null); const two = [...document.querySelectorAll('#flashDlg button')].map((b) => b.textContent);
-    document.querySelector('#flashBoth').click(); await new Promise((r) => setTimeout(r, 900));
-    const first = document.querySelector('#flashMsg').textContent; const shown = !document.querySelector('#flashProgress').hidden;
+    document.querySelector('#flashDlg').close(); return { buildsOk, two }`);
+  ok(dialogs.buildsOk && dialogs.two.includes('Flash both halves') && dialogs.two.includes('One half only'), 'builds and flash dialogs open');
+  if (doBuild) {
+    const fl = await ev(`
+    await openFlash(null); document.querySelector('#flashBoth').click();
+    let first = ''; for (let i = 0; i < 600 && !/Half 1 of 2|error|failed/i.test(first); i++) { await new Promise((r) => setTimeout(r, 300)); first = document.querySelector('#flashMsg').textContent; }
+    const shown = !document.querySelector('#flashProgress').hidden;
     let last = first; for (let i = 0; i < 40 && !/not found/.test(last); i++) { await new Promise((r) => setTimeout(r, 300)); last = document.querySelector('#flashMsg').textContent; }
     const cls = document.querySelector('#flashProgress').className, enabled = !document.querySelector('#flashBoth').disabled;
-    document.querySelector('#flashDlg').close(); return { buildsOk, two, first, shown, last, cls, enabled }`);
-  ok(fl.buildsOk && fl.two.includes("Flash both halves") && fl.two.includes("One half only"), "builds and flash dialogs open");
-  ok(fl.shown && /Half 1 of 2/.test(fl.first) && /not found/.test(fl.last) && /err/.test(fl.cls) && fl.enabled, `guided flash reports progress, then a clear error without a board ("${fl.first.slice(0, 40)}…" → "${fl.last.slice(0, 40)}…")`);
+    document.querySelector('#flashDlg').close(); return { first, shown, last, cls, enabled }`);
+    ok(fl.shown && /Half 1 of 2/.test(fl.first) && /not found/.test(fl.last) && /err/.test(fl.cls) && fl.enabled, `guided flash reports progress, then a clear error without a board ("${fl.first.slice(0, 40)}…" → "${fl.last.slice(0, 40)}…")`);
+  }
 
   // inspector edits text live + layer masks hide elements in preview
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.dashboard.layout))); commit(); select({side:'left', id: S.doc.screens.left.elements[0].id}); return 1`);

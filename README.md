@@ -41,7 +41,8 @@ The firmware reports two hashes: one for the element list and one for everything
 - `data/`: your layout, uploaded images and generated fonts.
 
 The build writes `custom_display.c`, `assets/` and generated blocks in `rules.mk` / `config.h`
-(originals kept as `*.orig`) inside the keymap folder.
+(originals kept as `*.orig`) inside the keymap folder. Image conversions are reused when their inputs match;
+QMK is still invoked for every build so changes to the keymap or toolchain cannot return stale firmware.
 
 ## PC companion (clock, stats, now playing, your own text)
 The keyboard has no real-time clock and doesn't know what your PC is doing. `companion/lily58_lcd_companion.py`
@@ -103,6 +104,7 @@ python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK colo
 python3 test_geometry.py                    # firmware line/polar/marquee helpers (compiled C) == python reference
 python3 test_companion.py                   # companion parsers + packets (stats, text, cover art) vs the compiled receiver
 python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, live push vs a simulated keyboard, guided flash
+python3 test_optimization.py                # asset reuse/invalidation and companion cover transfer
 node test_ui.mjs [--build]                  # headless Chromium drives the running editor (LCDSTUDIO_URL, CHROME env)
 ```
 

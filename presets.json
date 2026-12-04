@@ -1097,7 +1097,7 @@
             { "id": "np_cov", "type": "cover", "x": 22, "y": 34, "w": 90, "h": 90, "scale": 2, "border": "#262626" },
             { "id": "np_trk", "type": "ptext", "slot": 0, "placeholder": "NO MEDIA", "font": "px18", "align": "center", "x": 5, "y": 134, "color": "#ffffff", "marquee": true, "width": 125, "speed": 4 },
             { "id": "np_bar", "type": "bar", "source": "mediapos", "max": 100, "x": 10, "y": 164, "w": 115, "h": 6, "color": "accent", "outline": false, "direction": "right" },
-            { "id": "np_ply", "type": "lock", "lock": "playing", "label": "PLAY", "labelOff": "IDLE", "font": "px18", "align": "center", "x": 67, "y": 182, "color": "accent", "offColor": "#505050" },
+            { "id": "np_ply", "type": "lock", "lock": "music", "label": "PLAYING", "labelPaused": "PAUSED", "labelOff": "STOPPED", "font": "px18", "align": "center", "x": 67, "y": 182, "color": "accent", "pausedColor": "#f59e0b", "offColor": "#505050" },
             { "id": "np_vol", "type": "value", "source": "vol", "template": "VOL {}%", "percent": false, "max": 100, "font": "px14", "align": "center", "x": 67, "y": 212, "color": "#666666" }
           ]
         }

@@ -315,7 +315,7 @@ function setupStage(stage, side) {
         nb = { x: l, y: t, w: Math.min(W, nb.x + nb.w) - l, h: Math.min(H, nb.y + nb.h) - t };
       }
       Object.assign(el, nb); clampEl(el); d.moved = true;
-      renderScreens(); syncInspectorXY(); return;
+      scheduleRenderScreens(); syncInspectorXY(); return;
     }
     const over = !d.resize && pointOn(otherSide(side), e);
     if (over) { // dragging onto the other screen: preview there, move on release
@@ -339,7 +339,7 @@ function setupStage(stage, side) {
     if (ly <= hy) dy = Math.max(ly, Math.min(hy, dy));
     if (dx || dy) d.moved = true;
     for (const it of d.items) { const el = getEl({ side, id: it.id }); el.x = it.orig.x + dx; el.y = it.orig.y + dy; clampEl(el); }
-    renderScreens(); syncInspectorXY();
+    scheduleRenderScreens(); syncInspectorXY();
   });
   const end = () => {
     if (S.band) { const moved = S.band.moved; S.band = null; if (!moved && !S.sel) renderAll(); else renderAll(); return; }

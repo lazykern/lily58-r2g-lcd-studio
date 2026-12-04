@@ -54,9 +54,13 @@ LOCKS = {
     "micmute": "st.mic_mute",
     "playing": "(st.media == 1)",
     "paused": "(st.media == 2)",
+    "music": "(st.host_ok ? st.media : 0)",
 }
 LOCK_LABEL = {"caps": "CAP", "num": "NUM", "scroll": "SCR", "capsword": "WORD", "shift": "SFT", "ctrl": "CTL", "alt": "ALT", "gui": "GUI",
-              "micmute": "MUTE", "playing": "PLAY", "paused": "PAUSE"}
+              "micmute": "MUTE", "playing": "PLAY", "paused": "PAUSE", "music": "PLAYING"}
+MUSIC_LABELS = {"label": "PLAYING", "labelPaused": "PAUSED", "labelOff": "STOPPED"}
+MUSIC_WHEN = {"playing": "(st.host_ok && st.media == 1)", "paused": "(st.host_ok && st.media == 2)",
+              "active": "(st.host_ok && st.media)", "stopped": "(!st.host_ok || !st.media)"}
 MOD_MASKS = {"shift": "MOD_MASK_SHIFT", "ctrl": "MOD_MASK_CTRL", "alt": "MOD_MASK_ALT", "gui": "MOD_MASK_GUI"}
 OS_KEYS = ("macos", "ios", "windows", "linux", "unsure")
 OS_DEFAULT = {"macos": "MacOS", "ios": "Apple", "windows": "Windows", "linux": "Linux", "unsure": "Unsure"}
@@ -172,6 +176,9 @@ def _conditions(el: dict) -> str:
     if w.get("cycleN") and _int(w.get("cycleN"), 0, 8, 0) >= 2:
         n = _int(w.get("cycleN"), 2, 8, 2)
         c.append(f"((timer_read32() / ({_int(w.get('cycleSecs'), 1, 3600, 10)}000UL) % {n}) == {_int(w.get('cycleIdx'), 0, n - 1, 0)})")
+    music = _choice(w.get("music"), ("any", *MUSIC_WHEN), "any")
+    if music != "any":
+        c.append(MUSIC_WHEN[music])
     mods = [m for m in MOD_MASKS if isinstance(w.get("mods"), list) and m in w["mods"]]
     if mods:
         c.append(f"(st.mods & ({' | '.join(MOD_MASKS[m] for m in mods)}))")
@@ -491,6 +498,11 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         off = el.get("labelOff")
         n["labelOff"] = qff.sanitize(font, str(off)[:MAX_TEXT]) if off not in (None, "") else n["label"]
         n["offColor"] = _color(el.get("offColor"), "#505050")
+        if n["lock"] == "music":
+            for k, d in MUSIC_LABELS.items():
+                v = el.get(k)
+                n[k] = qff.sanitize(font, str(d if v in (None, "") else v)[:MAX_TEXT])
+            n["pausedColor"] = _color(el.get("pausedColor"), "#f59e0b")
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "os":
         names = el.get("names") if isinstance(el.get("names"), dict) else {}
@@ -1864,6 +1876,26 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "    if (force || cur_layer != last) {",
             "        last = cur_layer;",
             f"        text_at(&sp, {ax}, {y}, {al}, {font}, cur_layer < {len(el['names'])} ? names[cur_layer] : \"\", {fg}, {bg});",
+            "    }",
+            "}",
+        ]
+    elif t == "lock" and el["lock"] == "music":
+        off = "LIVE_H(E->off_color), LIVE_S(E->off_color), LIVE_V(E->off_color)"
+        B += [
+            "{",
+            "    static span_t  sp;",
+            "    static uint8_t last;",
+            f"    uint8_t        m = {LOCKS['music']};",
+            "    if (force) sp.w = 0;",
+            "    if (force || m != last) {",
+            "        last = m;",
+            "        if (m == 1) {",
+            f"            text_at(&sp, {ax}, {y}, {al}, {font}, {c_str(el['label'])}, {fg}, {bg});",
+            "        } else if (m == 2) {",
+            f"            text_at(&sp, {ax}, {y}, {al}, {font}, {c_str(el['labelPaused'])}, {qmk_hsv(el['pausedColor'])}, {bg});",
+            "        } else {",
+            f"            text_at(&sp, {ax}, {y}, {al}, {font}, {c_str(el['labelOff'])}, {off}, {bg});",
+            "        }",
             "    }",
             "}",
         ]

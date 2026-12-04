@@ -39,7 +39,7 @@ const SOURCES = { wpm: "WPM", peakwpm: "Peak WPM", keys: "Keys pressed", uptime:
   vol: "PC volume % (companion)", mediapos: "Song progress % (companion)", netdown: "Network down KB/s (companion)", netup: "Network up KB/s (companion)" };
 const MAXED = new Set(["wpm", "peakwpm", "keys", "netdown", "netup", "uptime"]); // sources whose 100% point is configurable
 const HOST_SOURCES = new Set(["cpu", "ram", "temp", "vol", "mediapos", "netdown", "netup"]);
-const HOST_LOCKS = new Set(["micmute", "playing", "paused"]);
+const HOST_LOCKS = new Set(["micmute", "playing", "paused", "music"]);
 const PALETTE_PC = new Set(["ptext", "clock", "aclock", "cover"]);
 function needsCompanion(el) {
   if (!el || el.hidden) return false;
@@ -47,7 +47,7 @@ function needsCompanion(el) {
   if (el.type === "clock" && el.clockSrc !== "uptime") return true;
   if (el.type === "lock" && HOST_LOCKS.has(el.lock)) return true;
   if (["value", "ring", "bar", "graph"].includes(el.type) && HOST_SOURCES.has(el.source)) return true;
-  if (el.when && ["host", "micmute", "playing", "paused"].some((k) => el.when[k] !== undefined)) return true;
+  if (el.when && ["host", "music"].some((k) => el.when[k] && el.when[k] !== "any")) return true;
   return false;
 }
 function companionElements() {
@@ -103,8 +103,11 @@ const T0 = performance.now();
 const simNow = () => performance.now() - T0 + (S.sim.uptimeOffset || 0);
 // indicators (mirror codegen.LOCKS); modifiers / Caps Word come from the USB half, synced to the other
 const LOCKS = { caps: "Caps Lock", num: "Num Lock", scroll: "Scroll Lock", capsword: "Caps Word", shift: "Shift held", ctrl: "Ctrl held", alt: "Alt held", gui: "GUI/Super held",
-  micmute: "Mic muted (companion)", playing: "Music playing (companion)", paused: "Music paused (companion)" };
-const LOCK_LABEL = { caps: "CAP", num: "NUM", scroll: "SCR", capsword: "WORD", shift: "SFT", ctrl: "CTL", alt: "ALT", gui: "GUI", micmute: "MUTE", playing: "PLAY", paused: "PAUSE" };
+  micmute: "Mic muted (companion)", music: "Music: playing / paused / stopped (companion)", playing: "Music playing (companion)", paused: "Music paused (companion)" };
+const LOCK_LABEL = { caps: "CAP", num: "NUM", scroll: "SCR", capsword: "WORD", shift: "SFT", ctrl: "CTL", alt: "ALT", gui: "GUI", micmute: "MUTE", playing: "PLAY", paused: "PAUSE", music: "PLAYING" };
+const MUSIC_LABELS = { label: "PLAYING", labelPaused: "PAUSED", labelOff: "STOPPED" };
+const musicState = () => (!S.sim.host ? 0 : S.sim.playing ? 1 : S.sim.paused ? 2 : 0);
+const MUSIC_WHEN = { playing: (m) => m === 1, paused: (m) => m === 2, active: (m) => m > 0, stopped: (m) => m === 0 };
 // clock (mirror codegen.CLOCK_TOKEN / CLOCK_C)
 const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

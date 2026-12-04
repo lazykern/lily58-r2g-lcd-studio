@@ -24,6 +24,7 @@ Text slots (shown by the studio's "Companion text" element) are configured in
 import argparse
 import ctypes
 import os
+import queue
 import re
 import select
 import shutil
@@ -138,7 +139,7 @@ def _open_mac_hid(vid: int, pid: int):
 
     def on_report(_ctx, _res, _sender, _rtype, _rid, report_ptr, report_len):
         data = bytes(report_ptr[:report_len])
-        if data[:1] in (bytes([HID_ID]), b"\xff"):
+        if data[:1] in (bytes([HID_ID]), b"\xfc", b"\xfd", b"\xff"):
             replies.append(data)
             cf.CFRunLoopStop(run_loop)
 
@@ -163,7 +164,7 @@ def _open_mac_hid(vid: int, pid: int):
             deadline = time.monotonic() + timeout
             while not replies and (left := deadline - time.monotonic()) > 0:
                 cf.CFRunLoopRunInMode(mode, min(left, 0.05), True)
-            return replies.pop(0) if replies else None
+            return next((reply for reply in replies if reply[:1] in (data[:1], b"\xff")), None)
 
         def close(self):
             iokit.IOHIDDeviceUnscheduleFromRunLoop(device, run_loop, mode)
@@ -277,7 +278,7 @@ def exchange(fd: int, data: bytes, timeout: float = 0.5) -> bytes | None:
         if not r:
             break
         reply = os.read(fd, 64)
-        if reply[:1] in (bytes([HID_ID]), b"\xff"):  # ignore unrelated VIA traffic
+        if reply[:1] in (data[:1], b"\xff"):  # ignore unrelated VIA traffic
             return reply
     return None
 
@@ -338,10 +339,35 @@ def _to_latin(text: str) -> str:
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode() or text
 
 
+_SYMBOLS = {
+    **dict.fromkeys("・･·•‧∙⋅", " "),
+    **dict.fromkeys("ー－‒", "-"),
+    **dict.fromkeys("〜～∼", "~"),
+    **dict.fromkeys("【〔［〖〘", "["), **dict.fromkeys("】〕］〗〙", "]"),
+    **dict.fromkeys("〈《", "<"), **dict.fromkeys("〉》", ">"),
+    **dict.fromkeys("★☆✩✪✦✧", "*"),
+    "↑": "^", "↓": "v", "⇒": "=>", "⇐": "<=", "♯": "#", "♭": "b", "‼": "!!", "⁉": "!?", "⁈": "?!",
+    "™": "TM", "℃": "C", "℉": "F", "№": "No.", "€": "EUR", "£": "GBP", "¥": "JPY", "￥": "JPY", "₩": "KRW", "฿": "THB",
+}
+_DROP = {"Cc", "Cf", "Cn", "Co", "Cs", "Mn", "Me", "Sk", "So"}
+
+
+def _ascii_char(c: str) -> str:
+    if 0x20 <= ord(c) < 0x7F:
+        return c
+    if c in _SYMBOLS:
+        return _SYMBOLS[c]
+    import unicodedata
+    if c.isspace():
+        return " "
+    return "" if c == "°" or unicodedata.category(c) in _DROP else "?"
+
+
 def ascii_text(text: str) -> bytes:
-    """Printable ASCII, one line, at most 28 bytes: transliterates non-ASCII (JP/TH/KR/accents) to Latin."""
-    text = " ".join(_to_latin(text).split())
-    return "".join(c if 0x20 <= ord(c) < 0x7F else "?" for c in text).encode()[:SLOT_CHARS]
+    """Printable ASCII, one line, at most 28 bytes: transliterates non-ASCII (JP/TH/KR/accents) to Latin,
+    maps common symbols, drops emoji/marks/invisible characters and leaves "?" only for unknown letters."""
+    text = "".join(_ascii_char(c) for c in _to_latin(text))
+    return " ".join(text.split()).encode()[:SLOT_CHARS]
 
 
 def text_packet(slot: int, text: str) -> bytes:
@@ -634,6 +660,58 @@ def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int) -> list[byt
     return pkts
 
 
+class CoverTransfer:
+    def __init__(self):
+        self.results = queue.SimpleQueue()
+        self.target = None
+        self.pending = None
+        self.sent = None
+        self.packets = []
+        self.index = 0
+        self.generation = 0
+        self.retry_at = 0.0
+
+    def update(self, title: str, size: tuple[int, int]):
+        target = (title, size) if title and size[0] > 0 else None
+        if target != self.target:
+            self.target, self.sent = target, None
+            self.packets, self.index, self.retry_at = [], 0, 0.0
+        while not self.results.empty():
+            job, packets = self.results.get_nowait()
+            self.pending = None
+            if job == self.target:
+                if packets:
+                    self.packets, self.index = packets, 0
+                else:
+                    self.retry_at = time.monotonic() + 10
+        if self.target and self.target != self.sent and not self.pending and not self.packets and time.monotonic() >= self.retry_at:
+            job = self.pending = self.target
+            self.generation = (self.generation + 1) & 0xFF
+            generation = self.generation
+            def prepare():
+                try:
+                    raw = fetch_cover_bytes()
+                    packets = encode_cover_packets(raw, *job[1], generation) if raw else []
+                except Exception:
+                    packets = []
+                self.results.put((job, packets))
+            threading.Thread(target=prepare, daemon=True).start()
+
+    def pump(self, xfer, limit=8):
+        for _ in range(limit):
+            if self.index >= len(self.packets):
+                break
+            reply = xfer(self.packets[self.index], timeout=0.2)
+            if not reply or reply[:2] != b"\xfc\xac":
+                self.packets, self.index = [], 0
+                self.retry_at = time.monotonic() + 10
+                return
+            self.index += 1
+        if self.packets and self.index == len(self.packets):
+            self.sent = self.target
+            self.packets, self.index = [], 0
+
+
 class Stats:
     """Latest values; slow sources are refreshed by a background thread so the 1 s packet loop never blocks."""
 
@@ -663,7 +741,7 @@ class Stats:
         self._net = (now, rx, tx)
 
     def _slow(self):
-        next_temp = next_media = 0.0
+        next_temp = next_media = next_audio = 0.0
         cur_media_text = ""
         while True:
             now = time.monotonic()
@@ -676,7 +754,8 @@ class Stats:
                 if v != self.vol or mm != self.mic_muted:
                     self.vol, self.mic_muted = v, mm
                     changed = True
-            else:
+            elif now >= next_audio:
+                next_audio = now + 2.0
                 if (v := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))) is not None and v[0] != self.vol:
                     self.vol = v[0]
                     changed = True
@@ -810,8 +889,7 @@ def main() -> int:
 
     fd, handle, dev, warned, last_text, sent_at = None, None, None, False, {}, {}
     cover_wh: tuple[int, int] = (0, 0)
-    cover_title = ""
-    cover_gen = 0
+    cover = CoverTransfer()
     while True:
         try:
             if fd is None and handle is None:
@@ -837,7 +915,7 @@ def main() -> int:
                         continue
                     fd = os.open(dev, os.O_RDWR)
                 last_text.clear()
-                cover_title = ""
+                cover = CoverTransfer()
                 cover_wh = (0, 0)
                 print(f"connected: {dev}", flush=True)
             stats.tick()
@@ -859,15 +937,7 @@ def main() -> int:
                         cover_wh = (crep[2], crep[3])
                     else:
                         cover_wh = (-1, -1)
-                if cover_wh[0] > 0 and stats.media == 0:
-                    cover_title = ""
-                if cover_wh[0] > 0 and stats.media and stats.media_title and stats.media_title != cover_title:
-                    cover_title = stats.media_title
-                    raw = fetch_cover_bytes()
-                    if raw:
-                        cover_gen = (cover_gen + 1) & 0xFF
-                        for cpkt in encode_cover_packets(raw, cover_wh[0], cover_wh[1], cover_gen):
-                            _xfer(cpkt, timeout=0.2)
+                cover.update(stats.media_title if stats.media else "", cover_wh)
                 for sid, text in list(stats.texts.items()):  # resend periodically so a rebooted half catches up
                     if text != last_text.get(sid) or now - sent_at.get(sid, 0) > 10:
                         _xfer(text_packet(sid, text), timeout=0.2)
@@ -876,7 +946,13 @@ def main() -> int:
                 print("keyboard firmware doesn't use the companion yet: add a Clock / PC stat / Companion text element in the studio, "
                       "build and flash", flush=True)
                 warned = True
-            stats._wake.wait(timeout=max(0.05, 1 - time.time() % 1))  # wake on delta or 1s clock boundary
+            deadline = time.monotonic() + max(0.05, 1 - time.time() % 1)
+            while supported and time.monotonic() < deadline and not stats._wake.is_set():
+                cover.update(stats.media_title if stats.media else "", cover_wh)
+                cover.pump(_xfer)
+                stats._wake.wait(timeout=min(0.05, max(0, deadline - time.monotonic())))
+            if not supported:
+                stats._wake.wait(timeout=max(0, deadline - time.monotonic()))
             stats._wake.clear()
         except OSError as exc:  # unplugged / permission
             print(f"lost keyboard ({exc}); retrying", flush=True)

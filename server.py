@@ -478,25 +478,10 @@ def _find_cached_build(cache_key: str) -> dict | None:
 
 
 def build(layout: dict, wait: bool = True, force: bool = False) -> dict:
-    key = _layout_cache_key(layout)
-    if not force:
-        hit = _find_cached_build(key)
-        if hit:
-            uf2, meta = hit["uf2"], hit["meta"]
-            shutil.copy2(uf2, UF2_PATH)
-            return {
-                "ok": True,
-                "cached": True,
-                "buildId": meta["id"],
-                "log": f"Cached build {meta['id']} (exact layout match, 0s).",
-                "assets": meta.get("assets", []),
-                "sizeLine": meta.get("sizeLine", ""),
-                "usage": meta.get("usage"),
-                "uf2Bytes": uf2.stat().st_size,
-            }
+    # Firmware also depends on the QMK tree, toolchain and keymap, not just the layout.
+    # Always invoke QMK until those inputs can be fingerprinted reliably.
     with qmk_lock(wait):
-        res = _build(layout, cache_key=key)
-        return res
+        return _build(layout, cache_key=_layout_cache_key(layout))
 
 
 def _open_kb_hid():
@@ -616,38 +601,88 @@ def live_hid(body: dict) -> dict:
         close()
 
 
+def _copy_if_changed(src: Path, dst: Path) -> None:
+    if not dst.exists() or src.read_bytes() != dst.read_bytes():
+        shutil.copy2(src, dst)
+
+
+def _image_converter_fingerprint() -> str:
+    h = hashlib.sha256()
+    import PIL
+    h.update(PIL.__version__.encode())
+    h.update(sys.version.encode())
+    h.update(os.environ.get("PYTHONPATH", "").encode())
+    for executable in qmk_painter_cmd():
+        path = Path(shutil.which(executable) or executable)
+        if path.is_file():
+            stat = path.stat()
+            h.update(f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}".encode())
+    for path in [STUDIO_DIR / "server.py", STUDIO_DIR / "qmk_shim.py", *sorted((QMK_HOME / "lib/python/qmk").rglob("*.py"))]:
+        if path.is_file():
+            h.update(str(path).encode())
+            h.update(path.read_bytes())
+    return h.hexdigest()
+
+
 def _build(layout: dict, cache_key: str | None = None) -> dict:
     fonts = load_fonts()
     images = load_images()
     norm = codegen.normalize(layout, fonts, images)
 
-    shutil.rmtree(ASSETS_DIR, ignore_errors=True)
-    ASSETS_DIR.mkdir(parents=True)
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    manifest_path = ASSETS_DIR / ".studio-assets.json"
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        if not isinstance(manifest, dict):
+            manifest = {}
+    except (OSError, ValueError):
+        manifest = {}
+    new_manifest = {}
+    keep = {manifest_path.name}
     srcs = ["custom_display.c"]
     sizes = []
 
     res = codegen.resource_counts(norm)
     for fid in sorted(res["fonts"]):
         for ext in (".qff.c", ".qff.h"):
-            shutil.copy2(fonts[fid]["dir"] / f"{fid}{ext}", ASSETS_DIR / f"{fid}{ext}")
+            _copy_if_changed(fonts[fid]["dir"] / f"{fid}{ext}", ASSETS_DIR / f"{fid}{ext}")
+            keep.add(f"{fid}{ext}")
         fonts[fid]["header"] = f"assets/{fid}.qff.h"
         srcs.append(f"assets/{fid}.qff.c")
         sizes.append({"name": fonts[fid]["name"], "bytes": _c_array_len(ASSETS_DIR / f"{fid}.qff.c")})
 
     image_syms = {}
+    converter = _image_converter_fingerprint() if res["images"] else ""
     for i, key in enumerate(sorted(res["images"])):
         iid, w, h = key[:3]
         stem = f"img{i}_{iid[:8]}"
-        src = flatten_image(key, ASSETS_DIR / stem)
-        r = subprocess.run([*qmk_painter_cmd(), "painter-convert-graphics", "-f", norm["format"], "-i", str(src), "-o", str(ASSETS_DIR)],
-                           cwd=QMK_HOME, capture_output=True, text=True)
-        cfile = ASSETS_DIR / f"{stem}.qgf.c"
-        if r.returncode != 0 or not cfile.exists():
-            raise RuntimeError(f"painter-convert-graphics failed for image {iid[:8]}:\n{r.stdout}\n{r.stderr}")
+        names = [f"{stem}.png", f"{stem}.qgf.c", f"{stem}.qgf.h"]
+        keep.update(names)
+        digest = hashlib.sha256(json.dumps([key, norm["format"], converter], sort_keys=True).encode() + (IMAGES_DIR / f"{iid}.bin").read_bytes()).hexdigest()
+        cfile = ASSETS_DIR / names[1]
+        entry = manifest.get(stem)
+        valid = isinstance(entry, dict) and entry.get("key") == digest and isinstance(entry.get("files"), dict)
+        if valid:
+            valid = all((ASSETS_DIR / name).is_file() and hashlib.sha256((ASSETS_DIR / name).read_bytes()).hexdigest() == entry["files"].get(name) for name in names)
+        if not valid:
+            with tempfile.TemporaryDirectory(prefix="lcdstudio-image-") as tmp:
+                tmpdir = Path(tmp)
+                src = flatten_image(key, tmpdir / stem)
+                r = subprocess.run([*qmk_painter_cmd(), "painter-convert-graphics", "-f", norm["format"], "-i", str(src), "-o", str(tmpdir)],
+                                   cwd=QMK_HOME, capture_output=True, text=True)
+                if r.returncode != 0 or not all((tmpdir / name).is_file() for name in names):
+                    raise RuntimeError(f"painter-convert-graphics failed for image {iid[:8]}:\n{r.stdout}\n{r.stderr}")
+                for name in names:
+                    _copy_if_changed(tmpdir / name, ASSETS_DIR / name)
+        new_manifest[stem] = {"key": digest, "files": {name: hashlib.sha256((ASSETS_DIR / name).read_bytes()).hexdigest() for name in names}}
         image_syms[key] = {"symbol": f"gfx_{stem}", "header": f"assets/{stem}.qgf.h", "index": i}
         srcs.append(f"assets/{stem}.qgf.c")
-        with Image.open(src) as vis:
+        with Image.open(ASSETS_DIR / names[0]) as vis:
             sizes.append({"name": f"image {iid[:8]} {w}x{h} (visible {vis.width}x{vis.height})", "bytes": _c_array_len(cfile)})
+    for path in ASSETS_DIR.iterdir():
+        if path.is_file() and path.name not in keep:
+            path.unlink()
+    manifest_path.write_text(json.dumps(new_manifest, sort_keys=True))
 
     c_src, cfg_block = codegen.generate(norm, fonts, image_syms)
     ensure_backups()

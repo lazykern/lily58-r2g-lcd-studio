@@ -28,10 +28,12 @@ NET = """Inter-|   Receive                                                |  Tra
   eth0: 10 5 0 0 0 0 0 0 20 6 0 0 0 0 0 0
 """
 assert comp.parse_net_dev(NET) == (1010, 2020)
-assert comp.ascii_text("  café\n  ☃ song  by   me  ") == b"cafe ? song by me"
+assert comp.ascii_text("  café\n  ☃ song  by   me  ") == b"cafe song by me"
+assert comp.ascii_text("A・B 【MV】 ★ +25°C \u200b🎵 €5") == b"A B [MV] * +25C EUR5"
 if sys.platform == "darwin":
     assert b"?" not in comp.ascii_text("YOASOBI - 夜に駆ける")
     assert b"?" not in comp.ascii_text("สวัสดีครับ")
+    assert comp.ascii_text("サニーボーイ・ラプソディ") == b"saniboi rapusodi"
 assert len(comp.ascii_text("x" * 100)) == 28
 assert [s["id"] for s in comp.load_slots(Path(__file__).parent / "companion" / "slots.example.toml")] == [0, 1, 2, 3]
 slots = comp.load_slots(Path("/nonexistent.toml"))
@@ -87,7 +89,7 @@ with tempfile.TemporaryDirectory() as td:
     # tm_wday is 0 = Monday in python, the same convention as codegen.WDAYS
     assert out[4] == ("year 2026 month 12 day 4 wday 4 cpu 37 ram 81 temp 62 vol 55 mic 1 media 1 pos 42 down 65535 up 321 "
                       "sod 49559 rx 1234 seen 1"), out[4]
-    assert out[5:] == ["slot0 ''", "slot1 ''", "slot2 'Hello ? world'", "slot3 ''", "dirty 5"], out[5:]
+    assert out[5:] == ["slot0 ''", "slot1 ''", "slot2 'Hello world'", "slot3 ''", "dirty 5"], out[5:]
 
     # malformed packets must not touch state: bad slot, over-long text, wrong version
     bad = bytearray(32); bad[0], bad[1], bad[2], bad[3] = comp.HID_ID, 2, 7, 3

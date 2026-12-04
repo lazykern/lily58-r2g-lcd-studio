@@ -141,7 +141,7 @@ async function openFlash(buildId = null, meta = null) {
   S.flashBuild = buildId;
   $("#flashTitle").textContent = buildId ? "Flash an older build" : "Build & Flash current layout";
   $("#flashBody").innerHTML = "";
-  $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "Builds (or uses a cached build for) the layout currently on screen, then flashes it. ",
+  $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "Builds the layout currently on screen, then flashes it. ",
     h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in (or press Bootloader in Vial) until RPI-RP2 mounts.");
   $("#flashProgress").hidden = true; $("#flashProgress").className = "flashbox";
   $("#flashMsg").textContent = "";
@@ -155,7 +155,7 @@ async function startFlash(halves) {
   try {
     if (!S.flashBuild) {
       $("#flashProgress").hidden = false; $("#flashProgress").className = "flashbox";
-      $("#flashSpin").style.display = ""; $("#flashMsg").textContent = "Checking build cache / compiling current layout…";
+      $("#flashSpin").style.display = ""; $("#flashMsg").textContent = "Compiling current layout…";
       $("#flashBoth").disabled = $("#flashOne").disabled = true;
       await saveNow();
     }

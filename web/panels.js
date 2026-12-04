@@ -107,8 +107,12 @@ const FIELDS = {
   layername: [["names", "Names", "list", { hint: "one per layer, top = layer 1", max: MAX_LAYERS, primary: true }], ["font"], ["align"], ["color", "Color", "color"]],
   clock: [["clockSrc", "Time from", "select", { options: { time: "PC clock (companion)", uptime: "Uptime since power-on" } }],
     ["format", "Format", "clockfmt", { primary: true }], ["font"], ["align"], ["color", "Color", "color"]],
-  lock: [["lock", "Shows", "select", { options: LOCKS }], ["label", "Label (on)", "text", { primary: true, hint: "default: CAP, NUM, SFT…" }],
-    ["labelOff", "Label (off)", "text", { hint: "blank = same as on" }], ["font"], ["align"], ["color", "On color", "color"], ["offColor", "Off color", "color", { noAccent: false }]],
+  lock: [["lock", "Shows", "select", { options: LOCKS }], ["label", "Label (on)", "text", { primary: true, hint: "default: CAP, NUM, SFT…", when: (el) => el.lock !== "music" }],
+    ["labelOff", "Label (off)", "text", { hint: "blank = same as on", when: (el) => el.lock !== "music" }],
+    ["label", "Playing", "text", { primary: true, hint: "default: PLAYING", when: (el) => el.lock === "music" }],
+    ["labelPaused", "Paused", "text", { hint: "default: PAUSED", when: (el) => el.lock === "music" }],
+    ["labelOff", "Stopped", "text", { hint: "default: STOPPED; also shown while the companion is off", when: (el) => el.lock === "music" }],
+    ["font"], ["align"], ["color", "On color", "color"], ["pausedColor", "Paused color", "color", { when: (el) => el.lock === "music" }], ["offColor", "Off color", "color", { noAccent: false }]],
   os: [["font"], ["align"], ["color", "Color", "color"], ["names", "Names", "osnames"]],
   rgbmode: [["lines", "Max lines", "num", { min: 1, max: 3 }], ["gap", "Line spacing", "num", { min: 1, max: 80 }], ["font"], ["align"], ["color", "Color", "color"]],
   bar: [["source", "Shows", "source"], MAX_FIELD,
@@ -325,6 +329,8 @@ function renderInspector() {
     h("input", { type: "number", min: 0, max: 255, value: w.wpmMin ?? 0, onchange: (e) => setW("wpmMin", clampI(e.target.value, 0, 255, 0)) }), "–",
     h("input", { type: "number", min: 0, max: 255, value: w.wpmMax ?? 255, onchange: (e) => setW("wpmMax", clampI(e.target.value, 0, 255, 255)) }))));
   box.append(tri("caps", "Caps Lock"), tri("capsWord", "Caps Word"), tri("host", "Companion", "PC companion program connected (clock / CPU / RAM available)"));
+  box.append(field("Music", h("select", { title: "Spotify / Apple Music / playerctl state from the companion; stopped also covers no player and companion off", onchange: (e) => setW("music", e.target.value) },
+    ...[["any", "Any"], ["playing", "Playing"], ["paused", "Paused"], ["active", "Playing or paused"], ["stopped", "Stopped"]].map(([v, t]) => h("option", { value: v, selected: (w.music || "any") === v }, t)))));
   const mods = h("div", { class: "chips", title: "Show while any of these is held" });
   for (const m of ["shift", "ctrl", "alt", "gui"]) {
     const on = Array.isArray(w.mods) && w.mods.includes(m);
@@ -455,7 +461,9 @@ function renderSim() {
   p.append(slider("cpu", "PC CPU", 100, (v) => `${v}%`), slider("ram", "PC RAM", 100, (v) => `${v}%`), slider("peakwpm", "Peak WPM", 255),
     slider("temp", "CPU temp", 110, (v) => `${v}°`), slider("vol", "Volume", 100, (v) => `${v}%`), slider("mediapos", "Song pos", 100, (v) => `${v}%`),
     slider("netdown", "Net down", 5000, (v) => `${v}K`), slider("netup", "Net up", 5000, (v) => `${v}K`));
-  p.append(h("div", { class: "row" }, check("micmute", "Mic muted"), check("playing", "Playing"), check("paused", "Paused"), check("hold", "Hold some keys")));
+  p.append(h("div", { class: "row" }, check("micmute", "Mic muted"), check("hold", "Hold some keys")));
+  p.append(h("div", { class: "field" }, h("span", {}, "Music"), h("select", { title: "What the companion reports from Spotify / Apple Music / playerctl", onchange: (e) => { S.sim.playing = e.target.value === "1"; S.sim.paused = e.target.value === "2"; renderScreens(); renderInspector(); } },
+    ...[[1, "Playing"], [2, "Paused"], [0, "Stopped"]].map(([v, t]) => h("option", { value: v, selected: (S.sim.playing ? 1 : S.sim.paused ? 2 : 0) === v }, t))), h("span")));
   p.append(h("div", { class: "field" }, h("span", {}, "Knob"), h("select", { title: "What the encoder just did (the Knob element shows it for its hold time)", onchange: (e) => { S.sim.encDir = +e.target.value; renderScreens(); } },
     ...[[0, "Idle"], [1, "Turning clockwise"], [2, "Turning counter-cw"]].map(([v, t]) => h("option", { value: v, selected: S.sim.encDir === v }, t))), h("span")));
   for (let i = 0; i < 4; i++) {
