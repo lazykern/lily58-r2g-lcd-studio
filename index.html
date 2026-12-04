@@ -158,6 +158,13 @@
   .ctx .k { color: var(--muted); }
   .ctx hr { border: none; border-top: 1px solid var(--border); margin: 4px 2px; }
   .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -1px; }
+  .pcdot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-left: auto; flex: none; }
+  .pctag { font-size: 9px; line-height: 11px; padding: 0 4px; border: 1px solid var(--accent); color: var(--accent); margin-left: auto; flex: none; letter-spacing: .04em; }
+  .pcnote { border: 1px solid var(--border-strong); border-left: 2px solid var(--accent); padding: 7px 9px; background: var(--panel2); display: flex; flex-direction: column; gap: 5px; }
+  .pcnote .row { justify-content: space-between; }
+  .stepbox { border: 1px solid var(--border); padding: 10px; background: var(--panel2); display: flex; flex-direction: column; gap: 5px; }
+  .stepbox b { color: var(--text); }
+  .cmdbox { background: var(--bg); border: 1px solid var(--faint); padding: 6px 8px; color: var(--accent); user-select: all; overflow-x: auto; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .spin { animation: none; border-style: dotted; }
@@ -191,6 +198,7 @@
   <div class="sep"></div>
   <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
   <button id="flashBtn" title="Flash the last build to the keyboard: guided, one half at a time">Flash…</button>
+  <button id="companionBtn" title="PC companion setup &amp; which elements need it">Companion</button>
   <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
   <div id="status" role="status" aria-live="polite">Loading…</div>
 </header>
@@ -330,6 +338,31 @@
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="helpClose">Close</button></div>
 </dialog>
 
+<dialog id="companionDlg">
+  <h2>PC Companion Setup</h2>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <div class="muted">Elements marked <span class="pctag" style="margin-left:0">PC</span> read live clock, CPU, RAM, temp, volume, network, or media info from your computer over USB raw HID (<code style="color:var(--text)">0xFF60</code>). Without the companion running, they show <code style="color:var(--text)">--</code> or their placeholder.</div>
+    <div id="companionStatus" class="stepbox"></div>
+    <div class="stepbox">
+      <b>1. Build &amp; flash firmware with a PC element</b>
+      <div class="muted">Add any <span class="pctag" style="margin-left:0">PC</span> element (Clock, Analog clock, Companion text, or PC CPU/RAM/Media stats), click <b>Build</b>, then <b>Flash…</b> both halves.</div>
+    </div>
+    <div class="stepbox">
+      <b>2. Test the connection</b>
+      <div class="muted">With your keyboard plugged in, verify it replies <code style="color:var(--ok)">0xAC</code>:</div>
+      <div class="cmdbox">uv run companion --once</div>
+    </div>
+    <div class="stepbox">
+      <b>3. Run automatically at login</b>
+      <div class="muted">macOS (LaunchAgent):</div>
+      <div class="cmdbox">uv run companion --install</div>
+      <div class="muted">Linux (systemd user service):</div>
+      <div class="cmdbox">systemctl --user enable --now "$PWD/companion/lily58-lcd-companion.service"</div>
+    </div>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="companionClose">Close</button></div>
+</dialog>
+
 <script>
 "use strict";
 // =====================================================================================================================
@@ -448,6 +481,35 @@ const SOURCES = { wpm: "WPM", peakwpm: "Peak WPM", keys: "Keys pressed", uptime:
   speed: "RGB speed", backlight: "LCD backlight", layer: "Layer number", cpu: "PC CPU % (companion)", ram: "PC RAM % (companion)", temp: "PC CPU temperature °C (companion)",
   vol: "PC volume % (companion)", mediapos: "Song progress % (companion)", netdown: "Network down KB/s (companion)", netup: "Network up KB/s (companion)" };
 const MAXED = new Set(["wpm", "peakwpm", "keys", "netdown", "netup", "uptime"]); // sources whose 100% point is configurable
+const HOST_SOURCES = new Set(["cpu", "ram", "temp", "vol", "mediapos", "netdown", "netup"]);
+const HOST_LOCKS = new Set(["micmute", "playing", "paused"]);
+const PALETTE_PC = new Set(["ptext", "clock", "aclock"]);
+function needsCompanion(el) {
+  if (!el || el.hidden) return false;
+  if (el.type === "ptext" || el.type === "aclock") return true;
+  if (el.type === "clock" && el.clockSrc !== "uptime") return true;
+  if (el.type === "lock" && HOST_LOCKS.has(el.lock)) return true;
+  if (["value", "ring", "bar", "graph"].includes(el.type) && HOST_SOURCES.has(el.source)) return true;
+  if (el.when && ["host", "micmute", "playing", "paused"].some((k) => el.when[k] !== undefined)) return true;
+  return false;
+}
+function companionElements() {
+  const out = [];
+  for (const side of SIDES) for (const el of S.doc.screens[side].elements) if (needsCompanion(el)) out.push({ side, el });
+  return out;
+}
+function openCompanionDlg() {
+  const items = companionElements();
+  const box = $("#companionStatus"); box.innerHTML = "";
+  if (items.length) {
+    box.append(h("b", { style: "color:var(--accent)" }, `${items.length} element(s) in your layout use the PC companion:`));
+    box.append(h("div", { class: "muted" }, items.map(({ side, el }) => `${side[0].toUpperCase()}: ${elName(el)}`).join(" · ")));
+  } else {
+    box.append(h("b", { style: "color:var(--ok)" }, "Standalone layout — no PC companion needed right now."));
+    box.append(h("div", { class: "muted" }, "Add a Clock, Analog clock, Companion text, or PC stat (CPU, RAM, Vol, Media, Net) to use live host data."));
+  }
+  $("#companionDlg").showModal();
+}
 const srcMax = (el) => (MAXED.has(el.source) ? el.max || 150 : { hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS, cpu: 100, ram: 100, temp: 100, vol: 100, mediapos: 100 }[el.source]);
 const srcVal = (src) => ({ wpm: S.sim.wpm, peakwpm: S.sim.peakwpm, keys: S.sim.keys, uptime: Math.floor(simNow() / 60000), hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val,
   speed: S.sim.speed, backlight: S.sim.bl, layer: S.sim.layer + 1, cpu: S.sim.cpu, ram: S.sim.ram, temp: S.sim.temp, vol: S.sim.vol, mediapos: S.sim.mediapos,
@@ -1434,9 +1496,9 @@ function renderPalette() {
   const p = $("#palette"); p.innerHTML = "";
   for (const [type, t] of Object.entries(TYPES)) {
     p.append(h("button", {
-      title: type === "image" ? "PNG, GIF, WebP or APNG; or drop files onto a screen" : `Add ${t.label} to the ${S.side} screen`,
+      title: type === "image" ? "PNG, GIF, WebP or APNG; or drop files onto a screen" : `Add ${t.label} to the ${S.side} screen${PALETTE_PC.has(type) ? " (uses PC companion)" : ""}`,
       onclick: () => (type === "image" ? $("#imgFile").click() : addElement(type)),
-    }, h("span", { class: "ic" }, t.ic), t.label));
+    }, h("span", { class: "ic" }, t.ic), t.label, PALETTE_PC.has(type) ? h("span", { class: "pcdot", title: "Requires PC companion" }) : null));
     if (type === "image") p.append(h("button", { title: "Draw your own sprite or animation here (32×32 to start)", onclick: () => pixOpen() }, h("span", { class: "ic" }, "✏"), "Pixel art"));
     if (type === "layer") p.append(h("button", { title: `One box showing only the current layer number, on the ${S.side} screen`,
       onclick: () => addElement("layer", S.side, { mode: "current", font: "px24", cellW: 40, x: 47, name: "Layer badge" }) }, h("span", { class: "ic" }, "▣"), "Layer badge"));
@@ -1462,6 +1524,7 @@ function renderList() {
       h("span", { class: "nm", title: elName(el) }, elName(el), masked ? h("span", { class: "muted" }, ` · L${el.layers.map((l) => l + 1).join(",")}`) : null,
         hasWhen(el) ? h("span", { class: "muted", title: "Has 'Show when' conditions" }, " · ⚑") : null,
         el.group ? h("span", { class: "muted", title: "Grouped: selects together" }, " · ⛓") : null, el.locked ? h("span", { class: "muted", title: "Locked" }, " · 🔒") : null),
+      needsCompanion(el) ? h("span", { class: "pctag", title: "Requires PC companion running" }, "PC") : null,
       h("button", { class: "eye", title: el.hidden ? "Show (also included in build)" : "Hide (excluded from build)", onclick: (e) => { e.stopPropagation(); el.hidden = !el.hidden; commit(); renderAll(); } }, el.hidden ? "◌" : "●")));
   });
 }
@@ -1538,6 +1601,11 @@ function renderInspector() {
   box.append(h("div", { class: "insp-title" },
     h("span", { class: "ic", style: "color:var(--accent);font-weight:700" }, TYPES[el.type].ic),
     h("input", { type: "text", value: el.name || "", placeholder: elName({ ...el, name: "" }), title: "Name (only shown here)", oninput: (e) => { el.name = e.target.value; commit(el.id + "name"); renderList(); } })));
+  if (needsCompanion(el)) {
+    box.append(h("div", { class: "pcnote" },
+      h("div", { class: "row" }, h("span", { style: "color:var(--accent)" }, "Uses PC companion"), h("button", { onclick: openCompanionDlg }, "Setup…")),
+      h("div", { class: "muted" }, "Shows -- / placeholder until the companion runs on your computer.")));
+  }
   box.append(h("div", { class: "row" },
     h("button", { class: "icon", title: "Draw earlier (behind) [", onclick: () => moveOrder(-1) }, "↑"),
     h("button", { class: "icon", title: "Draw later (on top) ]", onclick: () => moveOrder(1) }, "↓"),
@@ -1898,6 +1966,10 @@ function renderBuildPanel() {
   p.append(field("Screen sleep", h("select", { title: "Turn the panels and backlight off after this long without a keypress on either half", onchange: (e) => { S.doc.sleep = { mins: +e.target.value }; commit(); } },
     ...[[0, "Never"], [1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"]].map(([v, t]) =>
       h("option", { value: v, selected: (S.doc.sleep?.mins || 0) === v }, t)))));
+  const pcCount = companionElements().length;
+  p.append(field("PC companion", h("div", { class: "row", style: "justify-content:space-between;width:100%" },
+    h("span", { style: `color:${pcCount ? "var(--accent)" : "var(--muted)"}` }, pcCount ? `Needed (${pcCount})` : "Standalone"),
+    h("button", { onclick: openCompanionDlg }, "Setup…"))));
   const b = S.lastBuild;
   if (b) {
     const r = h("div", { class: "report" });
@@ -2416,6 +2488,7 @@ function wire() {
   $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
   $("#logClose").onclick = () => $("#logDlg").close();
   $("#helpLink").onclick = (e) => { e.preventDefault(); $("#helpDlg").showModal(); }; $("#helpClose").onclick = () => $("#helpDlg").close();
+  $("#companionBtn").onclick = openCompanionDlg; $("#companionClose").onclick = () => $("#companionDlg").close();
   $("#zoomSel").onchange = (e) => { S.zoomPref = e.target.value; try { localStorage.setItem("lcdZoom", S.zoomPref); } catch {} fitZoom(); };
   window.addEventListener("resize", () => { if (S.zoomPref === "auto") fitZoom(); });
   for (const b of $$(".sideTab")) b.onclick = () => { S.side = b.dataset.side; renderAll(); renderPalette(); };
