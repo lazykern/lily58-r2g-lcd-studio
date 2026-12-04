@@ -856,34 +856,49 @@ void housekeeping_task_user(void) {{
 #endif
     static studio_state_t sent;
     static uint32_t       last_try, last_ok;
-    if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms: key mask first, then state, then pending text slots
+    static uint8_t        rpc_turn;
+    if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms, round-robin so typing never starves text/live
     last_try = timer_read32();
+    for (uint8_t step = 0; step < 4; step++) {{
+        uint8_t turn = (rpc_turn + step) & 3;
+        if (turn == 0) {{
 #ifdef STUDIO_KEYMAP
-    if (memcmp(keys_sent, keymask, sizeof(keymask)) != 0 || timer_elapsed32(keys_ok) >= 1000) {{
-        if (transaction_rpc_send(STUDIO_KEYS, sizeof(keymask), keymask)) {{
-            memcpy(keys_sent, keymask, sizeof(keymask));
-            keys_ok = last_try;
-        }}
-        return;
-    }}
+            if (memcmp(keys_sent, keymask, sizeof(keymask)) != 0 || timer_elapsed32(keys_ok) >= 1000) {{
+                if (transaction_rpc_send(STUDIO_KEYS, sizeof(keymask), keymask)) {{
+                    memcpy(keys_sent, keymask, sizeof(keymask));
+                    keys_ok = last_try;
+                }}
+                rpc_turn = (turn + 1) & 3;
+                return;
+            }}
 #endif
-    if (memcmp(&sent, &st, sizeof(st)) != 0 || timer_elapsed32(last_ok) >= 1000) {{
-        if (transaction_rpc_send(STUDIO_SYNC, sizeof(st), &st)) {{
-            sent    = st;
-            last_ok = last_try;
-        }}
-        return;
-    }}
-    for (uint8_t i = 0; i < {N_SLOTS}; i++) {{
-        if (!(slot_dirty & (1 << i))) continue;
-        studio_text_t t = {{.slot = i, .len = strlen(slot_text[i])}};
-        memcpy(t.text, slot_text[i], t.len);
-        if (transaction_rpc_send(STUDIO_TEXT, sizeof(t), &t)) slot_dirty &= ~(1 << i);
-        break;
-    }}
+        }} else if (turn == 1) {{
+            if (memcmp(&sent, &st, sizeof(st)) != 0 || timer_elapsed32(last_ok) >= 1000) {{
+                if (transaction_rpc_send(STUDIO_SYNC, sizeof(st), &st)) {{
+                    sent    = st;
+                    last_ok = last_try;
+                }}
+                rpc_turn = (turn + 1) & 3;
+                return;
+            }}
+        }} else if (turn == 2) {{
+            if (slot_dirty) {{
+                for (uint8_t i = 0; i < {N_SLOTS}; i++) {{
+                    if (!(slot_dirty & (1 << i))) continue;
+                    studio_text_t t = {{.slot = i, .len = strlen(slot_text[i])}};
+                    memcpy(t.text, slot_text[i], t.len);
+                    if (transaction_rpc_send(STUDIO_TEXT, sizeof(t), &t)) slot_dirty &= ~(1 << i);
+                    break;
+                }}
+                rpc_turn = (turn + 1) & 3;
+                return;
+            }}
+        }} else {{
 #ifdef STUDIO_LIVE_ENABLE
-    studio_live_send();
+            studio_live_send();
 #endif
+        }}
+    }}
 }}
 """.splitlines()
 

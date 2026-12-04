@@ -383,9 +383,16 @@ def read_temp_c() -> int:
         return 0
 
 
+_MAC_MEM_TOTAL: int | None = None
+_CA_AT = None
+
+
 def read_ram_darwin() -> int:
+    global _MAC_MEM_TOTAL
     try:
-        total = int(sh(["sysctl", "-n", "hw.memsize"]) or 0)
+        if _MAC_MEM_TOTAL is None:
+            _MAC_MEM_TOTAL = int(sh(["sysctl", "-n", "hw.memsize"]) or 0)
+        total = _MAC_MEM_TOTAL
         vm = sh(["vm_stat"])
         ps_m = re.search(r"page size of (\d+) bytes", vm)
         page_size = int(ps_m.group(1)) if ps_m else 16384
@@ -416,16 +423,36 @@ def read_net_darwin() -> tuple[int, int]:
 
 
 def read_audio_darwin() -> tuple[int, bool]:
-    out = sh(["osascript", "-e", 'set v to get volume settings\nreturn (output volume of v as string) & "," & (output muted of v as string) & "," & (input volume of v as string)'])
-    parts = [p.strip() for p in out.split(",")]
-    if len(parts) == 3:
-        try:
-            vol = 0 if parts[1] == "true" else max(0, min(255, int(parts[0])))
-            mic_muted = parts[2] == "0"
-            return vol, mic_muted
-        except ValueError:
-            pass
-    return 0, False
+    global _CA_AT
+    try:
+        if _CA_AT is None:
+            at = ctypes.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
+            class _PropAddr(ctypes.Structure):
+                _fields_ = [("mSelector", ctypes.c_uint32), ("mScope", ctypes.c_uint32), ("mElement", ctypes.c_uint32)]
+            _CA_AT = (at, _PropAddr)
+        at, PropAddr = _CA_AT
+        def prop(obj: int, sel: str, scope: str, ctype):
+            addr = PropAddr(int.from_bytes(sel.encode("ascii"), "big"), int.from_bytes(scope.encode("ascii"), "big"), 0)
+            val = ctype()
+            sz = ctypes.c_uint32(ctypes.sizeof(ctype))
+            err = at.AudioObjectGetPropertyData(obj, ctypes.byref(addr), 0, None, ctypes.byref(sz), ctypes.byref(val))
+            return err == 0, val.value
+        ok_o, out_dev = prop(1, "dOut", "glob", ctypes.c_uint32)
+        vol = 0
+        if ok_o and out_dev:
+            ok_m, muted = prop(out_dev, "mute", "outp", ctypes.c_uint32)
+            ok_v, fvol = prop(out_dev, "vmvc", "outp", ctypes.c_float)
+            if ok_v and not (ok_m and muted):
+                vol = max(0, min(100, round(fvol * 100)))
+        ok_i, in_dev = prop(1, "dIn ", "glob", ctypes.c_uint32)
+        mic_muted = False
+        if ok_i and in_dev:
+            ok_im, im = prop(in_dev, "mute", "inpt", ctypes.c_uint32)
+            if ok_im:
+                mic_muted = bool(im)
+        return vol, mic_muted
+    except OSError:
+        return 0, False
 
 
 def sh(cmd: str | list, timeout: float = 2.0) -> str:
@@ -441,8 +468,10 @@ def media_info() -> tuple[str, int, int]:
     """(`artist - title`, state 0/1/2 none/playing/paused, position %) from playerctl (Linux) or AppleScript (macOS)."""
     if sys.platform == "darwin":
         for app in ("Spotify", "Music"):
+            if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode != 0:
+                continue
             out = sh(["osascript", "-e",
-                      f'if application "{app}" is running then tell application "{app}" to '
+                      f'tell application "{app}" to '
                       'if player state is playing or player state is paused then '
                       'return (player state as string) & "|" & (artist of current track as string) & " - " & (name of current track as string)'])
             if "|" in out:
@@ -473,6 +502,7 @@ class Stats:
         self.slots = slots
         self._cpu, self._net = Cpu(), None
         self._due: dict[int, float] = {}
+        self._wake = threading.Event()
         threading.Thread(target=self._slow, daemon=True).start()
 
     def tick(self):  # fast sources, called once a second
@@ -490,23 +520,43 @@ class Stats:
         self._net = (now, rx, tx)
 
     def _slow(self):
+        next_temp = next_media = 0.0
+        cur_media_text = ""
         while True:
-            self.temp = read_temp_c()
-            if sys.platform == "darwin":
-                self.vol, self.mic_muted = read_audio_darwin()
-            else:
-                if (v := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))) is not None:
-                    self.vol = v[0]
-                if (m := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]))) is not None:
-                    self.mic_muted = m[1]
-            text, self.media, self.media_pos = media_info()
             now = time.monotonic()
+            changed = False
+            if now >= next_temp:
+                next_temp = now + 5.0
+                self.temp = read_temp_c()
+            if sys.platform == "darwin":
+                v, mm = read_audio_darwin()
+                if v != self.vol or mm != self.mic_muted:
+                    self.vol, self.mic_muted = v, mm
+                    changed = True
+            else:
+                if (v := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]))) is not None and v[0] != self.vol:
+                    self.vol = v[0]
+                    changed = True
+                if (m := parse_wpctl(sh(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]))) is not None and m[1] != self.mic_muted:
+                    self.mic_muted = m[1]
+                    changed = True
+            if now >= next_media:
+                next_media = now + 2.0
+                cur_media_text, mstate, mpos = media_info()
+                if mstate != self.media or mpos != self.media_pos:
+                    self.media, self.media_pos = mstate, mpos
+                    changed = True
             for s in self.slots:
                 if now < self._due.get(s["id"], 0):
                     continue
                 self._due[s["id"]] = now + float(s.get("every", 10))
-                self.texts[s["id"]] = text if s.get("builtin") == "media" else sh(s["cmd"]) if s.get("cmd") else ""
-            time.sleep(1)
+                val = cur_media_text if s.get("builtin") == "media" else sh(s["cmd"]) if s.get("cmd") else ""
+                if val != self.texts.get(s["id"]):
+                    self.texts[s["id"]] = val
+                    changed = True
+            if changed:
+                self._wake.set()
+            time.sleep(0.25 if sys.platform == "darwin" else 0.5)
 
 
 def load_slots(path: Path = CONFIG) -> list[dict]:
@@ -652,7 +702,8 @@ def main() -> int:
                 print("keyboard firmware doesn't use the companion yet: add a Clock / PC stat / Companion text element in the studio, "
                       "build and flash", flush=True)
                 warned = True
-            time.sleep(1 - time.time() % 1)  # tick on the second boundary
+            stats._wake.wait(timeout=max(0.05, 1 - time.time() % 1))  # wake on delta or 1s clock boundary
+            stats._wake.clear()
         except OSError as exc:  # unplugged / permission
             print(f"lost keyboard ({exc}); retrying", flush=True)
             if fd is not None:
