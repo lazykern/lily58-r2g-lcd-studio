@@ -1025,7 +1025,8 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
             guard = bool(el["cond"])
             D.append(f"    // {el['type']} ({el['cid']})")
             D.append(f"    if (!live_cfg.els[{el_idx}].hidden{f' && vis[{i}]' if guard else ''}) {{")
-            D.append(f"        const live_el_t *E = &live_cfg.els[{el_idx}];")
+            if any("E->" in ln for ln in body):
+                D.append(f"        const live_el_t *E = &live_cfg.els[{el_idx}];")
             D += ["        " + line if line else "" for line in body]
             D.append("    }")
             el_idx += 1
