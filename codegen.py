@@ -580,8 +580,8 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         else:
             n["filled"] = bool(el.get("filled", True))
     elif t == "cover":
-        n["w"] = _int(el.get("w"), 16, 64, 48)
-        n["h"] = _int(el.get("h"), 16, 64, n["w"])
+        n["w"] = _int(el.get("w"), 16, LCD_W, 65)
+        n["h"] = _int(el.get("h"), 16, LCD_W, n["w"])
         n["x"] = _int(el.get("x"), 0, LCD_W - n["w"], 0)
         n["y"] = _int(el.get("y"), 0, LCD_H - n["h"], 0)
         n["border"] = _color(el.get("border"), "#232a38")
@@ -716,7 +716,7 @@ typedef struct {{
     uint8_t  data[24];
 }} studio_cover_t;
 static uint16_t cover_pal[256];
-static uint8_t  cover_pix[4096];
+static uint8_t  cover_pix[STUDIO_COVER_W * STUDIO_COVER_H];
 static uint8_t  cover_w, cover_h, cover_gen;
 static bool     cover_ready;
 static bool     cover_dirty_slave;
@@ -733,8 +733,8 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
     }}
     if (data[1] == 1 && length >= 9) {{
         cover_ready = false;
-        cover_w = data[2] <= 64 ? data[2] : 64;
-        cover_h = data[3] <= 64 ? data[3] : 64;
+        cover_w = data[2] <= STUDIO_COVER_W ? data[2] : STUDIO_COVER_W;
+        cover_h = data[3] <= STUDIO_COVER_H ? data[3] : STUDIO_COVER_H;
         cover_gen = data[8];
         return true;
     }}
@@ -1667,7 +1667,7 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "            uint16_t ch = E->h < cover_h ? E->h : cover_h;",
             "            qp_viewport(surface, E->x, E->y, E->x + cw - 1, E->y + ch - 1);",
             "            for (uint16_t row = 0; row < ch; row++) {",
-            "                uint16_t line[64];",
+            "                uint16_t line[STUDIO_COVER_W];",
             "                for (uint16_t col = 0; col < cw; col++) line[col] = cover_pal[cover_pix[row * cover_w + col]];",
             "                qp_pixdata(surface, line, cw);",
             "            }",
