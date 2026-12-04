@@ -716,8 +716,10 @@ typedef struct {{
     uint8_t  len;
     uint8_t  data[24];
 }} studio_cover_t;
+#ifdef STUDIO_COVER_DRAW
 static uint16_t cover_pal[256];
 static uint8_t  cover_pix[STUDIO_COVER_W * STUDIO_COVER_H];
+#endif
 static uint8_t  cover_w, cover_h, cover_gen, cover_h_acc, cover_s_acc;
 static bool     cover_ready, cover_acc_ok;
 static bool     cover_dirty_slave;
@@ -739,6 +741,7 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
         cover_gen = data[8];
         return true;
     }}
+#ifdef STUDIO_COVER_DRAW
     if (data[1] == 2 && length >= 5) {{
         uint16_t off = data[2] | ((uint16_t)data[3] << 8);
         uint8_t  len = data[4];
@@ -751,6 +754,9 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
         if (len <= 27 && off + len <= sizeof(cover_pix)) memcpy(cover_pix + off, data + 5, len);
         return true;
     }}
+#else
+    if (data[1] == 2 || data[1] == 3) return true;
+#endif
     if (data[1] == 4 && length >= 3) {{
         cover_gen = data[2];
         if (length >= 6 && data[5]) {{
@@ -759,9 +765,11 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
             cover_acc_ok = true;
         }}
         cover_ready = (cover_w > 0 && cover_h > 0);
+#if defined(STUDIO_COVER_SLAVE_PIX) || defined(STUDIO_COVER_ACCENT)
         cover_dirty_slave = true;
         cover_slave_phase = 0;
         cover_slave_off = 0;
+#endif
         return true;
     }}
     return false;
@@ -775,10 +783,12 @@ static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, 
         cover_w = p->data[0];
         cover_h = p->data[1];
         cover_gen = p->data[2];
+#ifdef STUDIO_COVER_SLAVE_PIX
     }} else if (p->kind == 1 && p->len <= 24 && p->off + p->len <= sizeof(cover_pal)) {{
         memcpy(((uint8_t *)cover_pal) + p->off, p->data, p->len);
     }} else if (p->kind == 2 && p->len <= 24 && p->off + p->len <= sizeof(cover_pix)) {{
         memcpy(cover_pix + p->off, p->data, p->len);
+#endif
     }} else if (p->kind == 3) {{
         cover_gen = p->data[0];
         if (p->data[3]) {{
@@ -793,6 +803,7 @@ static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, 
 static bool studio_cover_send(void) {{
     if (!cover_dirty_slave) return false;
     studio_cover_t pkt = {{0}};
+#ifdef STUDIO_COVER_SLAVE_PIX
     if (cover_slave_phase == 0) {{
         pkt.kind = 0;
         pkt.data[0] = cover_w; pkt.data[1] = cover_h; pkt.data[2] = cover_gen;
@@ -816,7 +827,9 @@ static bool studio_cover_send(void) {{
             cover_slave_off += n;
             if (cover_slave_off >= total) cover_slave_phase = 3;
         }}
-    }} else {{
+    }} else
+#endif
+    {{
         pkt.kind = 3; pkt.data[0] = cover_gen;
         pkt.data[1] = cover_h_acc; pkt.data[2] = cover_s_acc; pkt.data[3] = cover_acc_ok ? 1 : 0;
         if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) cover_dirty_slave = false;
@@ -1296,6 +1309,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         el_inits.append("{0}")
 
     cover_els = [el for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "cover"]
+    right_cover = any(el["type"] == "cover" for el in norm["screens"]["right"]["elements"])
     has_cover = bool(cover_els) or norm["accent"]["mode"] == "cover"
     if has_cover:
         ce = cover_els[0] if cover_els else {"w": 16, "h": 16, "scale": 1}
@@ -1306,6 +1320,12 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
             f"#define STUDIO_COVER_H {max(1, ce['h'] // c_sc)}",
             f"#define STUDIO_COVER_SCALE {c_sc}",
         ]
+        if cover_els:
+            L.append("#define STUDIO_COVER_DRAW 1")
+        if right_cover:
+            L.append("#define STUDIO_COVER_SLAVE_PIX 1")
+        if norm["accent"]["mode"] == "cover":
+            L.append("#define STUDIO_COVER_ACCENT 1")
     L += [
         "#define STUDIO_LIVE_ENABLE 1",
         f"#define STUDIO_HASH 0x{lhash:08X}UL",
