@@ -181,11 +181,12 @@ def find_serial(vid: int = VID, pid: int = PID) -> str | None:
         r = subprocess.run(["ioreg", "-r", "-c", "IOUSBHostDevice", "-l", "-w", "0"], capture_output=True, text=True)
         cur_vid = cur_pid = None
         for line in r.stdout.splitlines():
-            if '"idVendor"' in line:
-                cur_vid = int(line.split("=")[-1].strip())
-                cur_pid = None
-            elif '"idProduct"' in line:
-                cur_pid = int(line.split("=")[-1].strip())
+            if "<class IOUSBHostDevice" in line:
+                cur_vid = cur_pid = None
+            elif m := re.search(r'"idVendor"\s*=\s*(\d+)', line):
+                cur_vid = int(m.group(1))
+            elif m := re.search(r'"idProduct"\s*=\s*(\d+)', line):
+                cur_pid = int(m.group(1))
             elif '"IOCalloutDevice"' in line and cur_vid == vid and cur_pid == pid:
                 return line.split('"')[-2]
         return None
@@ -223,7 +224,7 @@ def open_serial(vid: int = VID, pid: int = PID):
 
         def exchange(self, data: bytes, timeout: float = 0.5) -> bytes | None:
             termios.tcflush(self.fd, termios.TCIFLUSH)
-            frame = b"\xA5\x5A" + data
+            frame = (b"\xA5\x5A" + data).ljust(64, b"\x00")
             sent = 0
             while sent < len(frame):
                 _, w, _ = select.select([], [self.fd], [], timeout)
