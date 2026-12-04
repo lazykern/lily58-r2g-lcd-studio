@@ -245,7 +245,7 @@
       "splash": true,
       "screens": {
         "left": {
-          "bg": "#0b0f1a",
+          "bg": "#000000",
           "elements": [
             {
               "id": "d1",
@@ -325,7 +325,7 @@
           ]
         },
         "right": {
-          "bg": "#0b0f1a",
+          "bg": "#000000",
           "elements": [
             {
               "id": "d7",
@@ -409,7 +409,7 @@
       "splash": true,
       "screens": {
         "left": {
-          "bg": "#05070d",
+          "bg": "#000000",
           "elements": [
             {
               "id": "c1",
@@ -553,7 +553,7 @@
           ]
         },
         "right": {
-          "bg": "#05070d",
+          "bg": "#000000",
           "elements": [
             {
               "id": "c12",
@@ -694,7 +694,7 @@
       },
       "screens": {
         "left": {
-          "bg": "#05070d",
+          "bg": "#000000",
           "elements": [
             {
               "id": "w1",
@@ -781,7 +781,7 @@
           ]
         },
         "right": {
-          "bg": "#05070d",
+          "bg": "#000000",
           "elements": [
             {
               "id": "w8",
@@ -897,7 +897,7 @@
       "splash": true,
       "screens": {
         "left": {
-          "bg": "#05070d",
+          "bg": "#000000",
           "elements": [
             {
               "id": "t1",
@@ -975,7 +975,7 @@
           ]
         },
         "right": {
-          "bg": "#05070d",
+          "bg": "#000000",
           "elements": [
             {
               "id": "t7",
