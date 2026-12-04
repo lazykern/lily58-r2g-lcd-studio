@@ -385,27 +385,43 @@ def read_temp_c() -> int:
 
 
 _MAC_MEM_TOTAL: int | None = None
+_MAC_VM = None
 _CA_AT = None
 
 
 def read_ram_darwin() -> int:
-    global _MAC_MEM_TOTAL
+    global _MAC_MEM_TOTAL, _MAC_VM
     try:
         if _MAC_MEM_TOTAL is None:
             _MAC_MEM_TOTAL = int(sh(["sysctl", "-n", "hw.memsize"]) or 0)
-        total = _MAC_MEM_TOTAL
-        vm = sh(["vm_stat"])
-        ps_m = re.search(r"page size of (\d+) bytes", vm)
-        page_size = int(ps_m.group(1)) if ps_m else 16384
-        pages = {}
-        for line in vm.splitlines():
-            if ":" in line:
-                k, v = line.split(":", 1)
-                v = v.strip().rstrip(".")
-                if v.isdigit():
-                    pages[k.strip()] = int(v)
-        used = (pages.get("Pages active", 0) + pages.get("Pages wired down", 0) + pages.get("Pages occupied by compressor", 0)) * page_size
-        return max(0, min(100, round(100 * used / total))) if total > 0 else 0
+        if _MAC_VM is None:
+            libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            class _VMStat64(ctypes.Structure):
+                _fields_ = [
+                    ("free_count", ctypes.c_uint32), ("active_count", ctypes.c_uint32),
+                    ("inactive_count", ctypes.c_uint32), ("wire_count", ctypes.c_uint32),
+                    ("zero_fill_count", ctypes.c_uint64), ("reactivations", ctypes.c_uint64),
+                    ("pageins", ctypes.c_uint64), ("pageouts", ctypes.c_uint64),
+                    ("faults", ctypes.c_uint64), ("cow_faults", ctypes.c_uint64),
+                    ("lookups", ctypes.c_uint64), ("hits", ctypes.c_uint64), ("purges", ctypes.c_uint64),
+                    ("purgeable_count", ctypes.c_uint32), ("speculative_count", ctypes.c_uint32),
+                    ("decompressions", ctypes.c_uint64), ("compressions", ctypes.c_uint64),
+                    ("swapins", ctypes.c_uint64), ("swapouts", ctypes.c_uint64),
+                    ("compressor_page_count", ctypes.c_uint32), ("throttled_count", ctypes.c_uint32),
+                    ("external_page_count", ctypes.c_uint32), ("internal_page_count", ctypes.c_uint32),
+                    ("total_uncompressed_pages_in_compressor", ctypes.c_uint64),
+                ]
+            host = libc.mach_host_self()
+            ps = ctypes.c_size_t()
+            libc.host_page_size(host, ctypes.byref(ps))
+            _MAC_VM = (libc, host, _VMStat64, ps.value or 16384)
+        libc, host, VMStat64, page_size = _MAC_VM
+        vm = VMStat64()
+        cnt = ctypes.c_uint32(ctypes.sizeof(vm) // 4)
+        if libc.host_statistics64(host, 4, ctypes.byref(vm), ctypes.byref(cnt)) != 0 or _MAC_MEM_TOTAL <= 0:
+            return 0
+        used = (vm.active_count + vm.wire_count + vm.compressor_page_count) * page_size
+        return max(0, min(100, round(100 * used / _MAC_MEM_TOTAL)))
     except (ValueError, OSError):
         return 0
 

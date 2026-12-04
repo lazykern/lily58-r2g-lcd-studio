@@ -1067,5 +1067,40 @@
         }
       }
     }
+  },
+  "nowplaying": {
+    "label": "Now Playing + Cover Art (requires PC companion)",
+    "doc": {
+      "format": "pal256",
+      "accent": { "mode": "cover", "fixed": "#ffc600", "syncRgb": true },
+      "screens": {
+        "left": {
+          "bg": "#000000",
+          "elements": [
+            { "id": "np_clk", "type": "clock", "format": "HH:mm", "font": "px24", "align": "center", "x": 67, "y": 14, "color": "#ffffff" },
+            { "id": "np_dt", "type": "clock", "format": "ddd D MMM", "font": "px18", "align": "center", "x": 67, "y": 42, "color": "accent" },
+            { "id": "np_ln1", "type": "rect", "x": 10, "y": 68, "w": 115, "h": 1, "color": "#262626", "filled": true },
+            { "id": "np_lay", "type": "layername", "names": ["BASE", "LOWER", "RAISE", "ADJUST"], "font": "px18", "align": "center", "x": 67, "y": 80, "color": "accent" },
+            { "id": "np_cpu_r", "type": "ring", "source": "cpu", "max": 100, "w": 52, "h": 52, "x": 10, "y": 122, "thickness": 5, "shape": "gauge", "color": "accent", "track": "#1a1a1a" },
+            { "id": "np_cpu_v", "type": "value", "source": "cpu", "template": "{}", "percent": false, "max": 100, "font": "px18", "align": "center", "x": 36, "y": 140, "color": "#ffffff" },
+            { "id": "np_cpu_l", "type": "text", "text": "CPU", "font": "px14", "align": "center", "x": 36, "y": 178, "color": "#666666" },
+            { "id": "np_ram_r", "type": "ring", "source": "ram", "max": 100, "w": 52, "h": 52, "x": 73, "y": 122, "thickness": 5, "shape": "gauge", "color": "accent", "track": "#1a1a1a" },
+            { "id": "np_ram_v", "type": "value", "source": "ram", "template": "{}", "percent": false, "max": 100, "font": "px18", "align": "center", "x": 99, "y": 140, "color": "#ffffff" },
+            { "id": "np_ram_l", "type": "text", "text": "RAM", "font": "px14", "align": "center", "x": 99, "y": 178, "color": "#666666" }
+          ]
+        },
+        "right": {
+          "bg": "#000000",
+          "elements": [
+            { "id": "np_hdr", "type": "text", "text": "NOW PLAYING", "font": "px14", "align": "center", "x": 67, "y": 12, "color": "#666666" },
+            { "id": "np_cov", "type": "cover", "x": 22, "y": 34, "w": 90, "h": 90, "scale": 2, "border": "#262626" },
+            { "id": "np_trk", "type": "ptext", "slot": 0, "placeholder": "NO MEDIA", "font": "px18", "align": "center", "x": 5, "y": 134, "color": "#ffffff", "marquee": true, "width": 125, "speed": 4 },
+            { "id": "np_bar", "type": "bar", "source": "mediapos", "max": 100, "x": 10, "y": 164, "w": 115, "h": 6, "color": "accent", "outline": false, "direction": "right" },
+            { "id": "np_ply", "type": "lock", "lock": "playing", "label": "PLAY", "labelOff": "IDLE", "font": "px18", "align": "center", "x": 67, "y": 182, "color": "accent", "offColor": "#505050" },
+            { "id": "np_vol", "type": "value", "source": "vol", "template": "VOL {}%", "percent": false, "max": 100, "font": "px14", "align": "center", "x": 67, "y": 212, "color": "#666666" }
+          ]
+        }
+      }
+    }
   }
 }
