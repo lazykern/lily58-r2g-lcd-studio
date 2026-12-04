@@ -82,6 +82,10 @@ first, and Vial gets LCD On/Off and LCD Dim keycodes. The **accent** colour can 
 change per layer, or follow the album cover. The **boot screen** can be instant, custom text or an image.
 
 ## Editor
+**Text**, **Layer** and **Gauge** each cover several widgets: pick one from the palette, then switch with **Kind**
+in the inspector (position, conditions and shared settings are kept). Pixel **rulers** frame both screens and mirror
+the pointer across them; snapping covers edges, centres, equal gaps and the grid, plus rows on the other screen while
+Ctrl/⌘ is held. Drag elements onto the other screen to move them there.
 Multi-select (shift-click, rubber band, Ctrl+A) with group move, align, distribute, lock and group; grid snapping;
 resize handles; cut/copy/paste across screens; undo/redo; a **pixel editor** for sprites and animations (frames,
 onion skin, playback); saved layouts with thumbnails; firmware history (flash or restore any past build); guided

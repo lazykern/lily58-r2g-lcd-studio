@@ -1,7 +1,9 @@
 "use strict";
 // =====================================================================================================================
 // constants & tiny helpers
-const W = 135, H = 240, SIDES = ["left", "right"], MAX_LAYERS = 16, MAX_TEXT = 40, SNAP = 5;
+const W = 135, H = 240, SIDES = ["left", "right"], MAX_LAYERS = 16, MAX_TEXT = 40, SNAP = 5; // screen px at 2× zoom
+// snapping reach in screen px, constant on your screen: 5 at 2×, 3 at 3-4×, 2 at 5×
+const snapPx = () => Math.max(1, Math.round((SNAP * 2) / (S.zoom || 2)));
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const h = (tag, attrs = {}, ...kids) => {

@@ -99,7 +99,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "]") { moveOrder(1); return; }
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (d) {
-    e.preventDefault(); const els = unlocked(), k = e.shiftKey ? 10 : 1;
+    e.preventDefault(); const els = unlocked(), k = e.shiftKey ? (S.grid.on ? S.grid.size : 10) : 1;
     if (!els.length) return warnLocked();
     if (e.altKey) { const rs = els.filter((x) => RESIZABLE.has(x.type)); for (const x of rs) { x.w += d[0] * k; x.h += d[1] * k; clampEl(x); } if (rs.length) { commit(S.sel.id + "resize"); renderAll(); } return; }
     for (const x of els) { x.x += d[0] * k; x.y += d[1] * k; clampEl(x); }

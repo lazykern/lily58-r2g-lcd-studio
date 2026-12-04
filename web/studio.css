@@ -84,7 +84,7 @@
   .center { overflow: auto; display: flex; flex-direction: column; align-items: safe center; padding: 20px; gap: 14px; background: var(--stage-bg); }
   .screens { display: flex; gap: 56px; align-items: flex-start; margin: 0 auto; padding: 0 12px; }
   .screen { display: flex; flex-direction: column; gap: 8px; align-items: center; }
-  .screen .head { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+  .screen .head { display: flex; gap: 8px; align-items: center; color: var(--muted); position: relative; z-index: 3; }
   .screen .head b { color: var(--mid); letter-spacing: .08em; display: inline-flex; align-items: center; gap: 6px; }
   .screen .head b::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #26262a; border: 1px solid var(--faint); }
   .screen.active .head b { color: var(--text); }

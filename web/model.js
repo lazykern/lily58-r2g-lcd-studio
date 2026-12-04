@@ -3,13 +3,13 @@
 // state
 const S = {
   doc: null, fonts: {}, fontList: [], images: {}, presets: {}, meta: { rgbModes: [], backlightLevels: 10 },
-  side: "left", sel: null, extra: [], band: null, grid: { on: false, size: 5 }, alignTo: "selection", zoom: 3, clipboard: null,
+  side: "left", sel: null, extra: [], band: null, grid: { on: false, size: 5, rulers: true }, cursor: null, alignTo: "selection", zoom: 3, clipboard: null,
   undo: [], redo: [], lastCommit: { key: null, t: 0 }, fw: null, layoutHashes: null,
   sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
     capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true,
     temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0,
     slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""], down: new Set(), keyUp: {}, hold: false },
-  graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
+  graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null, xferGhost: null,
   building: false, lastBuild: null, simOpen: false, liveMusic: true, npCover: null, npCoverUrl: null, npAccent: "#ffc600",
 };
 

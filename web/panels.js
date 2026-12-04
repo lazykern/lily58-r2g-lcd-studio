@@ -3,17 +3,54 @@
 // panels
 function renderAll() { renderScreens(); renderList(); renderInspector(); renderWarnings(); renderBuildPanel(); updateUndoButtons(); }
 
+// widgets that differ only in where their content comes from share one palette button; the inspector's Kind select
+// switches between them (stored types are unchanged, so firmware, presets and saved layouts are unaffected)
+const FAMILIES = {
+  text: { label: "Text", ic: "T", kinds: { text: "Fixed text", ptext: "Companion text", value: "Live value", clock: "Clock / date" } },
+  layer: { label: "Layer", ic: "▦", kinds: { layer: "Layer boxes", "layer:badge": "Layer badge", layername: "Layer name" } },
+  bar: { label: "Gauge", ic: "◔", kinds: { bar: "Bar", ring: "Ring" } },
+};
+const FAMILY_OF = Object.fromEntries(Object.entries(FAMILIES).flatMap(([f, F]) => Object.keys(F.kinds).map((k) => [k.split(":")[0], f])));
+const KIND_PROPS = { "layer:badge": { mode: "current", font: "px24", cellW: 40 }, layer: { mode: "all" } };
+const kindOf = (el) => (el.type === "layer" && el.mode === "current" ? "layer:badge" : el.type);
+const KEEP_KEYS = ["id", "name", "group", "locked", "hidden", "when", "layers"];
+const SHARED_KEYS = ["font", "align", "color", "source", "max", "percent", "marquee", "width", "speed"];
+
 function renderPalette() {
   const p = $("#palette"); p.innerHTML = "";
   for (const [type, t] of Object.entries(TYPES)) {
+    if (FAMILY_OF[type] && FAMILY_OF[type] !== type) continue;
+    const fam = FAMILIES[type];
+    const label = fam ? fam.label : t.label, ic = fam ? fam.ic : t.ic;
+    const pc = !fam && PALETTE_PC.has(type);
     p.append(h("button", {
-      title: type === "image" ? "PNG, GIF, WebP or APNG; or drop files onto a screen" : `Add ${t.label} to the ${S.side} screen${PALETTE_PC.has(type) ? " (uses PC companion)" : ""}`,
+      title: type === "image" ? "PNG, GIF, WebP or APNG; or drop files onto a screen"
+        : `Add ${label} to the ${S.side} screen${fam ? ` (Kind: ${Object.values(fam.kinds).join(", ")})` : ""}${pc ? " (uses PC companion)" : ""}`,
       onclick: () => (type === "image" ? $("#imgFile").click() : addElement(type)),
-    }, h("span", { class: "ic" }, t.ic), t.label, PALETTE_PC.has(type) ? h("span", { class: "pcdot", title: "Requires PC companion" }) : null));
+    }, h("span", { class: "ic" }, ic), label, pc ? h("span", { class: "pcdot", title: "Requires PC companion" }) : null));
     if (type === "image") p.append(h("button", { title: "Draw your own sprite or animation here (32×32 to start)", onclick: () => pixOpen() }, h("span", { class: "ic" }, "✏"), "Pixel art"));
-    if (type === "layer") p.append(h("button", { title: `One box showing only the current layer number, on the ${S.side} screen`,
-      onclick: () => addElement("layer", S.side, { mode: "current", font: "px24", cellW: 40, x: 47, name: "Layer badge" }) }, h("span", { class: "ic" }, "▣"), "Layer badge"));
   }
+}
+
+function switchKind(el, kind) {
+  if (kindOf(el) === kind || el.locked) return;
+  const type = kind.split(":")[0];
+  const side = S.sel.side, els = S.doc.screens[side].elements, old = boxOf(side, el.id);
+  const n = el.type === type ? { ...el } : { type, ...TYPES[type].make() };
+  for (const k of KEEP_KEYS) if (el[k] !== undefined) n[k] = el[k];
+  if (el.type !== type) for (const k of SHARED_KEYS) if (el[k] !== undefined && k in n) n[k] = el[k];
+  Object.assign(n, KIND_PROPS[kind] || {});
+  if (el.type === "text" && type === "ptext") n.placeholder = el.text;
+  if (el.type === "ptext" && type === "text" && el.placeholder) n.text = el.placeholder;
+  n.x = el.x; n.y = el.y;
+  clampEl(n);
+  els[els.indexOf(el)] = n;
+  renderScreens();
+  const nb = boxOf(side, n.id);
+  if (old && nb) { // keep the visual centre where it was
+    n.x += Math.round(old.x + old.w / 2 - (nb.x + nb.w / 2)); n.y += Math.round(old.y + old.h / 2 - (nb.y + nb.h / 2)); clampEl(n);
+  }
+  commit(); renderAll();
 }
 
 function renderList() {
@@ -41,26 +78,27 @@ function renderList() {
 }
 
 // ---- inspector fields
+const MARQUEE_FIELDS = [["marquee", "Scroll", "bool", { hint: "long text scrolls in a window instead of being dropped" }],
+  ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }]];
+const MAX_FIELD = ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }];
 const FIELDS = {
   text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color", "color"],
-    ["marquee", "Scroll", "bool", { hint: "long text scrolls in a window instead of being dropped" }],
-    ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }],],
+    ...MARQUEE_FIELDS],
   ptext: [["slot", "Slot", "select", { options: { 0: "Slot 0 (now playing)", 1: "Slot 1", 2: "Slot 2", 3: "Slot 3" } }],
     ["placeholder", "Placeholder", "text", { hint: "shown without the companion" }], ["font"], ["align"], ["color", "Color", "color"],
-    ["marquee", "Scroll", "bool", { hint: "long text scrolls in a window instead of being dropped" }],
-    ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }],],
+    ...MARQUEE_FIELDS],
   encoder: [["cw", "Clockwise", "text", { primary: true }], ["ccw", "Counter-cw", "text"], ["idle", "Idle", "text", { hint: "shown when not turning" }],
     ["hold", "Hold (ms)", "num", { min: 100, max: 10000 }], ["font"], ["align"], ["color", "Turning", "color"], ["idleColor", "Idle", "color"]],
   keymap: [["mode", "Shows", "select", { options: { heat: "Heat trail (fades out)", press: "Only while held" } }], ["pitch", "Key size", "num", { min: 4, max: 8, hint: "px incl. gap; 8 fills the screen width" }],
     ["gap", "Gap", "num", { min: 0, max: 4 }], ["decay", "Fade speed", "num", { min: 1, max: 255, hint: "heat lost per 100ms", when: (el) => el.mode === "heat" }],
     ["idle", "Idle key", "color"], ["hot", "Pressed key", "color"]],
-  ring: [["source", "Shows", "source"], ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }],
+  ring: [["source", "Shows", "source"], MAX_FIELD,
     ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
     ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color", "color"], ["track", "Track", "color"]],
   aclock: [["diam"], ["seconds", "Second hand", "bool"], ["color", "Hands", "color"], ["secColor", "Seconds", "color"], ["tickColor", "Face", "color"]],
   cover: [["size"], ["scale", "Pixel size", "select", { options: { 1: "1× (native)", 2: "2× (pixel art)", 3: "3× (chunky)", 4: "4× (retro)" } }], ["border", "Border", "color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
-    ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color", "color"]],
+    MAX_FIELD, ["font"], ["align"], ["color", "Color", "color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
     ["count", "Layers", "num", { min: 1, max: 9, when: (el) => el.mode !== "current" }], ["style", "Style", "select", { options: { box: "Filled box", glyph: "Stock (glyph)", underline: "Underline", color: "Color only" } }],
     ["labels", "Labels", "list", { hint: "one per line, top = layer 1 (default 1,2,3…)", max: MAX_LAYERS }], ["font"], ["cellW", "Cell width", "num", { min: 4, max: W }],
@@ -73,9 +111,9 @@ const FIELDS = {
     ["labelOff", "Label (off)", "text", { hint: "blank = same as on" }], ["font"], ["align"], ["color", "On color", "color"], ["offColor", "Off color", "color", { noAccent: false }]],
   os: [["font"], ["align"], ["color", "Color", "color"], ["names", "Names", "osnames"]],
   rgbmode: [["lines", "Max lines", "num", { min: 1, max: 3 }], ["gap", "Line spacing", "num", { min: 1, max: 80 }], ["font"], ["align"], ["color", "Color", "color"]],
-  bar: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }],
+  bar: [["source", "Shows", "source"], MAX_FIELD,
     ["direction", "Fills", "select", { options: { right: "Left → right", up: "Bottom → up" } }], ["size"], ["color", "Color", "color"], ["outline", "Outline", "bool"]],
-  graph: [["source", "Shows", "source"], ["max", "Max", "num", { min: 1, max: 1000, when: (el) => MAXED.has(el.source) }],
+  graph: [["source", "Shows", "source"], MAX_FIELD,
     ["every", "Speed", "num", { min: 1, max: 50, hint: "×100ms per column" }], ["size"], ["color", "Color", "color"]],
   rect: [["size"], ["color", "Color", "color"], ["filled", "Filled", "bool"]],
   image: [["scale"], ["pixelScale", "Pixelate", "select", { options: { 1: "1× (sharp)", 2: "2× (retro)", 3: "3× (blocky)", 4: "4× (chunky)" } }]],
@@ -113,6 +151,12 @@ function renderInspector() {
   box.append(h("div", { class: "insp-title" },
     h("span", { class: "ic", style: "color:var(--accent);font-weight:700" }, TYPES[el.type].ic),
     h("input", { type: "text", value: el.name || "", placeholder: elName({ ...el, name: "" }), title: "Name (only shown here)", oninput: (e) => { el.name = e.target.value; commit(el.id + "name"); renderList(); } })));
+  const fam = FAMILIES[FAMILY_OF[el.type]];
+  if (fam) {
+    box.append(field("Kind", h("select", { title: el.locked ? "Unlock to change the kind" : "Switch what this element shows; position and shared settings are kept",
+      disabled: !!el.locked, onchange: (e) => switchKind(el, e.target.value) },
+      ...Object.entries(fam.kinds).map(([k, label]) => h("option", { value: k, selected: k === kindOf(el) }, label + (PALETTE_PC.has(k) ? " (companion)" : ""))))));
+  }
   if (needsCompanion(el)) {
     box.append(h("div", { class: "pcnote" },
       h("div", { class: "row" }, h("span", { style: "color:var(--accent)" }, "Uses PC companion"), h("button", { onclick: openCompanionDlg }, "Setup…")),

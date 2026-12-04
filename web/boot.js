@@ -6,6 +6,7 @@ function wire() {
   $("#undoBtn").onclick = undo; $("#redoBtn").onclick = redo;
   $("#gridOn").onchange = (e) => { S.grid.on = e.target.checked; saveGrid(); SIDES.forEach(drawOverlay); };
   $("#gridSize").onchange = (e) => { S.grid.size = +e.target.value; saveGrid(); SIDES.forEach(drawOverlay); };
+  $("#rulersOn").onchange = (e) => { S.grid.rulers = e.target.checked; saveGrid(); SIDES.forEach(drawOverlay); };
   $("#buildBtn").onclick = doBuild; $("#pushBtn").onclick = () => window._liveAct?.("push");
   $("#liveBadge").onclick = () => pingFw(false); $("#liveBadge").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pingFw(false); } }; $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
   $("#fileBtn").onclick = (e) => { e.stopPropagation(); $("#ctxMenu") ? closeMenu() : fileMenu(); };
@@ -82,7 +83,7 @@ function setDoc(layout) {
 
 (async function boot() {
   wire();
-  try { const g = JSON.parse(localStorage.getItem("lcdGrid")); if (g && [4, 5, 8, 10, 15].includes(g.size)) { S.grid = { on: !!g.on, size: g.size }; $("#gridOn").checked = S.grid.on; $("#gridSize").value = g.size; } } catch {}
+  try { const g = JSON.parse(localStorage.getItem("lcdGrid")); if (g && [4, 5, 8, 10, 15].includes(g.size)) { S.grid = { on: !!g.on, size: g.size, rulers: g.rulers !== false }; $("#rulersOn").checked = S.grid.rulers; $("#gridOn").checked = S.grid.on; $("#gridSize").value = g.size; } } catch {}
   S.zoomPref = "auto";
   try { const z = localStorage.getItem("lcdZoom"); if (["auto", "2", "3", "4"].includes(z)) { S.zoomPref = z; $("#zoomSel").value = z; } } catch {}
   try {

@@ -21,6 +21,7 @@
     <option value="auto" selected>Auto</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option>
   </select>
   <label title="Show a grid and snap to it (Alt while dragging skips snapping)"><input type="checkbox" id="gridOn" /> Grid</label>
+  <label title="Pixel rulers around both screens with the pointer position mirrored on the other screen"><input type="checkbox" id="rulersOn" checked /> Rulers</label>
   <select id="gridSize" title="Grid size in screen pixels" aria-label="Grid size"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
   <div class="sep"></div>
   <button id="buildBtn" title="Compile firmware (or use cached build) without flashing (Ctrl+Enter)">Build</button>
@@ -52,7 +53,7 @@
   <div class="center" id="center">
     <div class="screens" id="screens"></div>
     <div class="hint">
-      Drag to move · snaps to center &amp; other elements (<kbd>Alt</kbd> to skip) · <kbd>←↑→↓</kbd> nudge (<kbd>Shift</kbd> ×10, <kbd>Alt</kbd> resize) · drag the square handles to resize
+      Drag to move (onto the other screen to move it there) · snaps to center, other elements, equal gaps and the grid; <kbd>Ctrl</kbd>/<kbd>⌘</kbd> also snaps to rows on the other screen (<kbd>Alt</kbd> to skip) · <kbd>←↑→↓</kbd> nudge (<kbd>Shift</kbd> ×10 or one grid step, <kbd>Alt</kbd> resize) · drag the square handles to resize
       · <kbd>Del</kbd> · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>X</kbd>/<kbd>C</kbd>/<kbd>V</kbd> · right-click menu · <kbd>[</kbd> <kbd>]</kbd> reorder
       · drop images onto a screen · <a href="#" id="helpLink" style="color:var(--accent)">more</a>
     </div>
@@ -163,7 +164,7 @@
     <div><b style="color:var(--text)">Images</b>: PNG / GIF / WebP / APNG. Fit / Fill screen / Stretch, pixel-perfect 1×–4×, flip, rotate and smooth scaling in the inspector. Transparency is flattened onto the screen background. Pixel art stays crisp when scaled (nearest-neighbour). Animated images always draw on top of overlapping elements on the real screen.</div>
     <div><b style="color:var(--text)">Dynamic elements</b> (values, locks, layer, bars…) repaint their own box with the background when they change, so avoid putting them over images.</div>
     <div><b style="color:var(--text)">Flashing</b>: Build, then hold BOOT / double-tap reset on one half, click Flash, repeat for the other half. Your Vial keymap is kept.</div>
-    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+X / Ctrl+C / Ctrl+V cut/copy/paste (across screens, tabs and reloads; paste an image or text copied from another app to add it) · right-click a screen for Paste here and more · [ ] move down/up the draw order · arrows nudge (Shift ×10) · Alt+arrows resize images/shapes/bars/graphs · drag handles to resize (image corners keep aspect; Shift toggles; Alt skips snapping) · Esc deselect · Ctrl+Enter build.</div>
+    <div><b style="color:var(--text)">Shortcuts</b>: Ctrl+Z / Ctrl+Shift+Z undo/redo · Del delete · Ctrl+D duplicate · Ctrl+X / Ctrl+C / Ctrl+V cut/copy/paste (across screens, tabs and reloads; paste an image or text copied from another app to add it) · right-click a screen for Paste here and more · [ ] move down/up the draw order · arrows nudge (Shift ×10, or one grid step with the grid on) · Alt+arrows resize images/shapes/bars/graphs · drag handles to resize (image corners keep aspect; Shift toggles; Alt skips snapping) · Esc deselect · Ctrl+Enter build.</div>
   </div>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="helpClose">Close</button></div>
 </dialog>

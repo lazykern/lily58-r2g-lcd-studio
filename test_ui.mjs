@@ -65,11 +65,30 @@ try {
     return {ink, out}`);
   ok(px.ink > 150 && px.out === 0, `LAYER title rendered with bitmap font inside x=32..102 (ink=${px.ink})`);
 
-  // add every element type through the palette buttons
+  // add every element type: palette buttons, then the other kinds of each family through the inspector's Kind select
   const before = await ev("return S.doc.screens.left.elements.length");
   const clicked = await ev(`let n = 0; for (const b of document.querySelectorAll('#palette button')) if (!/Image|Pixel art/.test(b.textContent)) { b.click(); n++; } return n`);
-  ok(clicked >= 18 && await ev("return S.doc.screens.left.elements.length") === before + clicked, `added all ${clicked} non-image palette elements`);
-  const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
+  const kinds = await ev(`const made = [];
+    for (const [fam, F] of Object.entries(FAMILIES)) for (const kind of Object.keys(F.kinds).slice(1)) {
+      const btn = [...document.querySelectorAll('#palette button')].find((b) => b.textContent.includes(F.label)); btn.click();
+      const sel = [...document.querySelectorAll('#inspector .field')].find((f) => f.textContent.startsWith('Kind')).querySelector('select');
+      sel.value = kind; sel.dispatchEvent(new Event('change')); made.push(kindOf(getEl(S.sel)));
+      if (kind === 'layer:badge') getEl(S.sel).name = 'Layer badge';
+    }
+    return made`);
+  const missing = await ev("const have = new Set(S.doc.screens.left.elements.map((e) => e.type)); return Object.keys(TYPES).filter((t) => t !== 'image' && !have.has(t))");
+  ok(clicked === 12 && await ev("return S.doc.screens.left.elements.length") === before + clicked + kinds.length && kinds.join() === "ptext,value,clock,layer:badge,layername,ring"
+     && !missing.length, `palette (${clicked} buttons) + Kind select add every element type (${kinds.join(", ")}${missing.length ? "; missing " + missing : ""})`);
+  const sw = await ev(`addElement("text", "left", { text: "Swap", x: 67, y: 200, group: "g9", name: "swap" }); const id = S.sel.id, b0 = boxOf("left", id);
+    const sel = () => [...document.querySelectorAll('#inspector .field')].find((f) => f.textContent.startsWith('Kind')).querySelector('select');
+    sel().value = "ptext"; sel().dispatchEvent(new Event('change')); const p = getEl(S.sel); const b1 = boxOf("left", id);
+    undo(); const back = getEl({ side: "left", id });
+    return { id: p.id === id, type: p.type, ph: p.placeholder, grp: p.group, name: p.name, cx: Math.abs((b0.x + b0.w / 2) - (b1.x + b1.w / 2)) <= 1, undo: back.type }`);
+  ok(sw.id && sw.type === "ptext" && sw.ph === "Swap" && sw.grp === "g9" && sw.name === "swap" && sw.cx && sw.undo === "text",
+     `switching kind keeps id, name, group, centre and text, and undoes in one step (${JSON.stringify(sw)})`);
+  await ev(`deleteSel(); return 1`);
+  const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); const others = S.doc.screens.left.elements.filter((o) => o !== e && !o.hidden);
+    others.forEach((o) => (o.hidden = true)); S.sim.layer = 2; renderScreens(); others.forEach((o) => (o.hidden = false));
     const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
     S.sim.layer = 0; renderScreens(); return {w: b.w, accent: d[1] > 200 && d[2] > 200}`);
   ok(badge.w === 40 && badge.accent, `layer badge draws one 40px accent box (${JSON.stringify(badge)})`);
@@ -254,6 +273,56 @@ try {
   await mouse("mousePressed", mx, my); await mouse("mouseMoved", mx + 10 * bz, my + 5 * bz); await mouse("mouseMoved", mx + 30 * bz, my + 10 * bz); await mouse("mouseReleased", mx + 30 * bz, my + 10 * bz);
   const mv = await ev("const g = (id) => getEl({ side: 'left', id }); return { dx: g('a').x - 10, dy: g('a').y - 20, bdx: g('b').x - 50, bdy: g('b').y - 60 }");
   ok(mv.dx === mv.bdx && mv.dy === mv.bdy && mv.dx >= 29, `dragging one selected element moves the whole selection (${JSON.stringify(mv)})`);
+  // across screens: a row on the right screen is a (lower priority) snap target, mirrored as a cyan guide; rulers track the pointer on both
+  await ev(`setDoc({ format: 'pal256', splash: true, screens: { left: { bg: '#000000', elements: [{ id: 'm', type: 'rect', x: 10, y: 20, w: 20, h: 10, color: '#ff0000', filled: true }] },
+    right: { bg: '#000000', elements: [{ id: 'r', type: 'rect', x: 60, y: 100, w: 20, h: 10, color: '#00ff00', filled: true }] } } }); S.grid.rulers = true; return 1`);
+  await sleep(150);
+  const cx0 = bo.x + 15 * bz, cy0 = bo.y + 25 * bz;
+  const guidesNow = `return { right: S.guides.right.map((g) => g.axis + g.v + (g.x ? 'x' : '')).join(), y: getEl({ side: 'left', id: 'm' }).y }`;
+  await mouse("mousePressed", cx0, cy0); await mouse("mouseMoved", cx0 + 20 * bz, cy0 + 40 * bz); await mouse("mouseMoved", cx0 + 40 * bz, cy0 + 78 * bz);
+  const near = await ev(guidesNow);
+  await mouse("mouseMoved", cx0 + 40 * bz, cy0 + 80 * bz);
+  const exact = await ev(`const ov = document.querySelector('.stage[data-side=right] .ov'), d = devicePixelRatio;
+    const px = ov.getContext('2d').getImageData(Math.round((OV_M + (S.cursor.x + 0.5) * S.zoom) * d), Math.round((OV_M - 4) * d), 1, 1).data;
+    return { ...(() => { ${guidesNow} })(), cursor: S.cursor && S.cursor.side + ':' + S.cursor.x + ',' + S.cursor.y, rulerTick: px[2] > 150 && px[1] > 150 && px[0] < 120 }`);
+  await mouse("mouseReleased", cx0 + 40 * bz, cy0 + 80 * bz);
+  ok(near.y === 98 && near.right === "" && exact.y === 100 && exact.right === "y100x",
+     `rows on the other screen don't pull without Ctrl, but exact alignment shows a mirrored guide (${JSON.stringify({ near, exact: exact.right })})`);
+  ok(exact.cursor === "left:55,105" && exact.rulerTick, `rulers show the pointer on both screens (${exact.cursor}, cyan tick on the right ruler: ${exact.rulerTick})`);
+  await ev(`Object.assign(getEl({ side: 'left', id: 'm' }), { x: 10, y: 20 }); renderScreens(); return 1`);
+  const ctrl = { modifiers: 2 };
+  await ev("select({ side: 'left', id: 'm' }); return 1");
+  await mouse("mousePressed", cx0, cy0); await mouse("mouseMoved", cx0 + 20 * bz, cy0 + 40 * bz, ctrl); await mouse("mouseMoved", cx0 + 40 * bz, cy0 + 78 * bz, ctrl);
+  const pulled = await ev(guidesNow);
+  await mouse("mouseReleased", cx0 + 40 * bz, cy0 + 78 * bz, ctrl);
+  ok(pulled.y === 100 && pulled.right === "y100x" && await ev("return S.guides.right.length") === 0, `holding Ctrl/⌘ while dragging makes a nearby row on the other screen snap (${JSON.stringify(pulled)})`);
+  // equal spacing: a gap that already exists in the column, and the midpoint between two neighbours; zoom-aware reach
+  const eq = await ev(`setDoc({ format: 'pal256', splash: true, screens: { left: { bg: '#000000', elements: [
+      { id: 'a', type: 'rect', x: 10, y: 10, w: 20, h: 10, color: '#ff0000', filled: true }, { id: 'b', type: 'rect', x: 10, y: 30, w: 20, h: 10, color: '#00ff00', filled: true },
+      { id: 'c', type: 'rect', x: 10, y: 100, w: 20, h: 10, color: '#0000ff', filled: true }, { id: 'd', type: 'rect', x: 80, y: 150, w: 20, h: 10, color: '#0000ff', filled: true },
+      { id: 'e', type: 'rect', x: 80, y: 200, w: 20, h: 10, color: '#0000ff', filled: true }] }, right: { bg: '#000000', elements: [] } } });
+    const z0 = S.zoom; S.zoom = 2; const next = snap('left', ['c'], { x: 10, y: 52, w: 20, h: 10 });
+    const middle = snap('left', ['zz'], { x: 80, y: 173, w: 20, h: 10 });
+    const reach = [2, 3, 4, 5].map((zz) => { S.zoom = zz; return snapPx(); }); S.zoom = z0;
+    return { next: next.dy, badge: next.guides.filter((g) => g.gap).map((g) => g.gap).join(), middle: middle.dy, reach: reach.join() }`);
+  ok(eq.next === -2 && eq.badge.split(",").every((g) => g === "10") && eq.middle === 2 && eq.reach === "5,3,3,2",
+     `equal-gap snap (next ${eq.next}, gaps ${eq.badge}), midpoint snap (${eq.middle}), snap reach per zoom 2-5× (${eq.reach})`);
+  // drag an element onto the other screen: preview there, moved on release (one undo step)
+  await ev(`setDoc({ format: 'pal256', splash: true, screens: { left: { bg: '#000000', elements: [{ id: 'm', type: 'rect', x: 10, y: 20, w: 20, h: 10, color: '#ff0000', filled: true }] },
+    right: { bg: '#000000', elements: [{ id: 'm', type: 'rect', x: 100, y: 200, w: 20, h: 10, color: '#00ff00', filled: true }] } } }); commit(); return 1`);
+  await sleep(150);
+  const rso = await ev(`const r = document.querySelector('.stage[data-side=right] .ov').getBoundingClientRect(); return {x: r.left + OV_M, y: r.top + OV_M}`);
+  await mouse("mousePressed", bo.x + 15 * bz, bo.y + 25 * bz); await mouse("mouseMoved", bo.x + 60 * bz, bo.y + 40 * bz);
+  await mouse("mouseMoved", rso.x + 45 * bz, rso.y + 65 * bz);
+  const pre = await ev("return { ghost: S.xferGhost && S.xferGhost.side + ':' + S.xferGhost.boxes[0].x + ',' + S.xferGhost.boxes[0].y, stay: getEl({ side: 'left', id: 'm' }).x }");
+  await mouse("mouseReleased", rso.x + 45 * bz, rso.y + 65 * bz);
+  const xfer = await ev(`const R = S.doc.screens.right.elements, L = S.doc.screens.left.elements, n = R.find((e) => e.color === '#ff0000');
+    const out = { left: L.length, right: R.length, at: n && n.x + ',' + n.y, newId: n && n.id !== 'm', side: S.side, sel: S.sel && S.sel.id === n?.id };
+    undo(); out.undone = S.doc.screens.left.elements.length === 1 && S.doc.screens.right.elements.length === 1; S.side = 'left'; renderAll(); return out`);
+  ok(pre.ghost === "right:40,60" && pre.stay === 10 && xfer.left === 0 && xfer.right === 2 && xfer.at === "40,60" && xfer.newId && xfer.side === "right" && xfer.sel && xfer.undone,
+     `dragging onto the other screen previews, moves it there (taken id renamed), selects it, and undoes in one step (${JSON.stringify({ ...pre, ...xfer })})`);
+  const hdr = await ev(`const i = document.querySelector('.screen[data-side=left] .head input'), r = i.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === i`);
+  ok(hdr, "the screen background picker is clickable (not covered by the overlay)");
 
   // key map: 60 keys, lit while held, fading heat trail after release; accent per layer
   const km = await ev(`
