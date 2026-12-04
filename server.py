@@ -862,7 +862,7 @@ def now_playing_info() -> dict:
     title, state, pos = comp.media_info()
     if state and title and title != _NP_CACHE["raw"]:
         _NP_CACHE["raw"] = title
-        raw_img = comp.fetch_cover_art()
+        raw_img = comp.fetch_cover_bytes()
         _NP_CACHE["cover"] = None
         _NP_CACHE["accent"] = "#ffc600"
         if raw_img:
