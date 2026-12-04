@@ -1266,7 +1266,15 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
 
     boot = norm["boot"]
     if boot["mode"] != "stock":
-        L += ["", "bool display_init_user(void) {"]
+        L += [
+            "",
+            "static uint32_t studio_display_cb(uint32_t trigger_time, void *cb_arg) {",
+            "    display_task_kb();",
+            "    return 100;",
+            "}",
+            "",
+            "bool display_init_user(void) {",
+        ]
         L += ["    " + ln for ln in loads]
         bbg = qmk_hsv(boot["bg"])
         L.append(f"    fill(0, 0, LCD_W, LCD_H, {bbg});")
@@ -1287,6 +1295,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
             ]
         L += [
             "    qp_surface_draw(surface, lcd, 52, 40, false);",
+            "    defer_exec(100, studio_display_cb, NULL);",
             "    return false;",
             "}",
         ]
