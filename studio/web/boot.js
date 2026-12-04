@@ -13,7 +13,11 @@ function wire() {
   $("#layoutsClose").onclick = () => $("#layoutsDlg").close(); $("#layoutSave").onclick = saveLayoutAs;
   $("#layoutName").onkeydown = (e) => { if (e.key === "Enter") saveLayoutAs(); };
   $("#buildsClose").onclick = () => $("#buildsDlg").close();
-  $("#flashClose").onclick = () => $("#flashDlg").close(); $("#flashBoth").onclick = () => startFlash(2); $("#flashOne").onclick = () => startFlash(1);
+  $("#flashClose").onclick = () => $("#flashDlg").close(); $("#flashBoth").onclick = () => startFlash(2); $("#flashOne").onclick = async () => {
+    if (await confirmDlg("Flash one half only?", "Both halves need the same firmware. The other half keeps its old firmware until you flash it too, and plugging USB into it then runs the old build.")) startFlash(1);
+  };
+  $("#flashVial").onchange = (e) => { $("#flashVialSync").disabled = !e.target.checked; };
+  $("#flashVialSync").onchange = (e) => { try { localStorage.setItem("lcdVialSync", e.target.checked ? "1" : "0"); } catch {} };
   $("#flashVialUnlock").onclick = () => { $("#flashMsg").textContent = "Hold the 4 and 5 keys (left half, top row, the two inner keys) until this finishes…"; vialAct("restore", true).then(() => { $("#flashMsg").textContent = $("#status")?.textContent || "Done."; }); };
   $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
   $("#logClose").onclick = () => $("#logDlg").close();

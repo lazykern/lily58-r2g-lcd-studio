@@ -287,6 +287,60 @@ assert st["state"] == "done" and "couldn't say which half" in st["message"], st
 assert not any(is_write(c) for c in left.cmds[before:]), "nothing written"
 left.half = "L"
 
+# sync option: both halves end up with the keymap of the half that was on USB before flashing, in either order
+time.sleep(0.5)
+usb["dev"] = left
+replaced = server.vial_replaced_store()
+right.factory()
+right_old = state(right)
+assert vialkeep.diff(right_old, state(left))["changed"], "the halves start out different"
+st, msgs = flash([left, right], reset=False, back=left, vial_sync=True)
+assert st["state"] == "done" and "Right half: Vial keymap copied from the left half" in st["message"] and "Left half: Vial keymap kept" in st["message"], st
+assert any("Plug the USB cable into the left half" in m for m in msgs), msgs
+assert vialkeep.diff(state(right), state(left))["changed"] == [], "right half now matches the left"
+assert len(replaced.list()) == 1 and json.loads(replaced.list()[0].read_text())["keymap"] == right_old["keymap"], "what the right half had is kept"
+assert server.vial_store().load()[1]["half"] == "L", "Restore still picks the real backup, not the replaced copy"
+left.customise()
+st, msgs = flash([left, right], reset=True, back=left, vial_sync=True)
+assert st["state"] == "done" and "Right half:" in st["message"] and "Left half:" in st["message"], st
+assert state(right)["keymap"] == state(left)["keymap"] == server.vial_store().load()[1]["keymap"] != right_old["keymap"], "a resetting flash puts the keymap back on both halves"
+
+
+def sync(move_to=None, after=1.0) -> tuple[dict, set]:
+    if move_to:
+        threading.Thread(target=lambda: (time.sleep(after), usb.__setitem__("dev", move_to)), daemon=True).start()
+    server.start_vial_sync()
+    msgs, end = set(), time.monotonic() + 20
+    while server.flash_state["state"] not in ("done", "error") and time.monotonic() < end:
+        msgs.add(server.flash_state["message"])
+        time.sleep(0.05)
+    return dict(server.flash_state), msgs
+
+
+# Sync to other half: back up the half on USB, wait for the cable to move, copy onto the other half
+right.factory()
+usb["dev"] = left
+st, msgs = sync(move_to=right)
+assert st["state"] == "done" and "Backed up the left half" in st["message"] and "copied from the left half" in st["message"], st
+assert any("Plug the USB cable into the right half to copy" in m for m in msgs), msgs
+assert state(right)["keymap"] == state(left)["keymap"]
+try:
+    server.start_vial_sync(); server.start_vial_sync()
+    raise AssertionError("one job at a time")
+except server.BuildBusy:
+    pass
+while server.flash_state["state"] not in ("done", "error"):
+    time.sleep(0.05)
+usb["dev"] = left
+reconnect, server.VIAL_RECONNECT = server.VIAL_RECONNECT, 1.5
+st, _ = sync()
+assert st["state"] == "done" and "wasn't synced" in st["message"], st
+server.VIAL_RECONNECT = reconnect
+left.half = None
+st, _ = sync()
+assert st["state"] == "error" and "can't say which half" in st["message"], st
+left.half = "L"
+
 # stock firmware has a bigger macro buffer (no studio user datablock): macros still come back if they fit
 small = dict(saved)
 small["macros"] = vialkeep.fit_macros(saved["macros"], 120, saved["macroCount"])

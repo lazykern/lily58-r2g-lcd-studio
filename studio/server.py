@@ -1149,6 +1149,11 @@ def vial_backup_now() -> dict:
     return {"ok": True, "name": p.name, "time": b["time"]}
 
 
+def vial_replaced_store() -> vialkeep.Store:
+    """What a sync overwrote on the other half, kept apart so Restore still picks the newest real backup."""
+    return vialkeep.Store(DATA_DIR / "vial-backups" / "replaced")
+
+
 def vial_restore(name: str | None = None, unlock: bool = False, on_wait=None) -> dict:
     found = vial_store().load(name)
     if not found:
@@ -1160,6 +1165,8 @@ def vial_restore(name: str | None = None, unlock: bool = False, on_wait=None) ->
     try:
         v = vialkeep.Vial(xfer)
         cur = vialkeep.read_all(v, want["rows"], want["cols"], want["encoders"])
+        if cur.get("half") != want.get("half") and vialkeep.diff(cur, want)["changed"]:
+            vial_replaced_store().save(cur)
         res = vialkeep.restore(v, cur, want, allow_unlock=unlock, on_wait=on_wait)
         if res["writes"]:
             after = vialkeep.read_all(v, want["rows"], want["cols"], want["encoders"])
@@ -1176,53 +1183,89 @@ def vial_status() -> dict:
     return {"backups": [p.name for p in files[:10]], "last": files[0].name if files else None}
 
 
-def _vial_after_flash(backup: dict) -> str:
-    """Wait for the half the backup came from to be back on USB, then put back whatever the new firmware reset.
-    Both halves report the same Vial UID, so the half comes from the studio ping; a backup taken from firmware that
-    can't report it is never restored automatically (it could land on the other half)."""
-    want = backup.get("half")
-    if want is None:
+def _vial_put(backup: dict, name: str, cur: dict, prefix: str) -> str:
+    """Bring the half on USB in line with `backup`: the half it came from gets back what a flash reset, the other
+    half gets a copy."""
+    own = cur.get("half") == backup.get("half")
+    try:
+        d = vialkeep.diff(cur, backup)
+    except vialkeep.VialError as exc:
+        return f" {prefix}Vial keymap not compared ({exc}); your backup is {name}."
+    if not d["changed"]:
+        return f" {prefix}Vial keymap {'kept' if own else 'already matches'}."
+    src = vialkeep.HALF_NAME[backup["half"]]
+    _fs(state="restoring", message=f"{prefix}Firmware reset the Vial data ({', '.join(d['changed'])}); restoring the backup..."
+        if own else f"{prefix}copying the {src} half's Vial keymap ({', '.join(d['changed'])})...")
+    try:
+        res = vial_restore(name)
+    except Exception as exc:  # noqa: BLE001 -- the flash itself worked
+        return f" {prefix}Restoring the Vial backup failed ({exc}); use Vial keymap → Restore to retry."
+    done = "Vial keymap restored" if own else f"Vial keymap copied from the {src} half"
+    msg = f" {prefix}{done} from the backup." if own else f" {prefix}{done} (what it had is in vial-backups/replaced)."
+    if res["skipped"]:
+        flash_state["vialUnlock"] = True
+        msg = (f" {prefix}{done}, except {', '.join(res['skipped'])}: those need Vial unlocked. With that half on USB, "
+               f"click Restore with unlock and {vialkeep.UNLOCK_HINT}.")
+    if res["dropped"]:
+        msg += f" Not restorable: {', '.join(res['dropped'])}."
+    return msg
+
+
+def _vial_after_flash(backup: dict, name: str, halves: list[str] | None = None) -> str:
+    """Bring each half in `halves` (default: the one the backup came from) in line with the backup, in whatever order
+    they show up on USB. Both halves report the same Vial UID, so the half comes from the studio ping; a backup taken
+    from firmware that can't report it is never restored automatically (it could land on the other half)."""
+    src = backup.get("half")
+    if src is None:
         return (" The firmware that was on the keyboard couldn't say which half it was, so the Vial keymap wasn't "
                 "restored automatically: plug the cable into the half you normally use, then Firmware → Vial keymap → "
                 "Restore (it only writes what differs).")
-    name = vialkeep.HALF_NAME[want]
-    _fs(state="verifying", message=f"Waiting for the {name} half on USB to check the Vial keymap...")
-    deadline, busy = time.monotonic() + VIAL_RECONNECT, False
-    while time.monotonic() < deadline and not flash_cancel.is_set():
+    pending = list(halves or [src])
+    multi = len(pending) > 1
+    notes, busy = [], False
+
+    def waiting() -> str:
+        if len(pending) > 1:
+            return "Waiting for the keyboard on USB to check the Vial keymap..."
+        h = pending[0]
+        if h == src:
+            return f"Plug the USB cable into the {vialkeep.HALF_NAME[h]} half to check its Vial keymap (the backup came from it)..."
+        return f"Plug the USB cable into the {vialkeep.HALF_NAME[h]} half to copy the {vialkeep.HALF_NAME[src]} half's Vial keymap to it..."
+
+    _fs(state="verifying", message=f"Waiting for the {vialkeep.HALF_NAME[src]} half on USB to check the Vial keymap..."
+        if pending == [src] else waiting())
+    deadline = time.monotonic() + VIAL_RECONNECT
+    while pending and time.monotonic() < deadline and not flash_cancel.is_set():
         try:
             cur = vial_read()
         except OSError as exc:
             cur, busy = None, VIAL_BUSY in str(exc)
-        if cur is not None and cur.get("half") != want:
-            _fs(state="verifying", message=f"Plug the USB cable into the {name} half to check its Vial keymap "
-                                           f"(the backup came from it)...")
-            cur = None
+        h = cur.get("half") if cur is not None else None
+        if h in pending:
+            busy = False
+            notes.append(_vial_put(backup, name, cur, f"{vialkeep.HALF_NAME[h].capitalize()} half: " if multi else ""))
+            pending.remove(h)
+            deadline = time.monotonic() + VIAL_RECONNECT
+            if pending:
+                _fs(state="verifying", message=waiting())
+            continue
         if cur is not None:
-            try:
-                d = vialkeep.diff(cur, backup)
-            except vialkeep.VialError as exc:
-                return f" Vial keymap not compared ({exc}); your backup is {vial_store().list()[0].name}."
-            if not d["changed"]:
-                return " Vial keymap kept."
-            _fs(state="restoring", message=f"Firmware reset the Vial data ({', '.join(d['changed'])}); restoring the backup...")
-            try:
-                res = vial_restore()
-            except Exception as exc:  # noqa: BLE001 -- the flash itself worked
-                return f" Restoring the Vial backup failed ({exc}); use Vial keymap → Restore to retry."
-            msg = " Vial keymap restored from the backup."
-            if res["skipped"]:
-                flash_state["vialUnlock"] = True
-                msg = (f" Vial keymap restored, except {', '.join(res['skipped'])}: those need Vial unlocked. "
-                       f"Click Restore with unlock and {vialkeep.UNLOCK_HINT}.")
-            if res["dropped"]:
-                msg += f" Not restorable: {', '.join(res['dropped'])}."
-            return msg
+            _fs(state="verifying", message=waiting())
         time.sleep(1.0)
+    out = "".join(notes)
+    if not pending:
+        return out
+    left = " and ".join(vialkeep.HALF_NAME[h] for h in pending)
+    if flash_cancel.is_set():
+        return out + f" Stopped before the {left} half's Vial keymap was checked."
     if busy:
-        return (" Vial.app grabbed the keyboard after it rebooted, so the Vial keymap wasn't checked: quit Vial and use "
-                "Vial keymap → Restore (it only writes what differs).")
-    return (f" The {name} half didn't come back on USB, so its Vial keymap wasn't checked. Plug it in and use "
-            "Vial keymap → Restore if anything changed.")
+        return out + (" Vial.app grabbed the keyboard after it rebooted, so the Vial keymap wasn't checked: quit Vial and use "
+                      "Vial keymap → Restore (it only writes what differs).")
+    if pending == [src]:
+        return out + (f" The {left} half didn't come back on USB, so its Vial keymap wasn't checked. Plug it in and use "
+                      "Vial keymap → Restore if anything changed.")
+    return out + (f" The {left} half didn't come on USB, so it wasn't synced: plug it in and use Vial keymap → Restore "
+                  "(it only writes what differs).")
 
 
 VIAL_RECONNECT = float(os.environ.get("LCDSTUDIO_VIAL_RECONNECT", "120"))
@@ -1241,11 +1284,11 @@ def cancel_flash() -> dict:
     return {"ok": True}
 
 
-def _flash_job(uf2: Path, halves: int, vial_backup: bool = True) -> None:
+def _flash_job(uf2: Path, halves: int, vial_backup: bool = True, vial_sync: bool = False) -> None:
     """Copy `uf2` to each half in turn. After a copy the RP2040 reboots and its drive vanishes; only then do we wait
     for the next half, so the first half's still-mounted drive can't be mistaken for the second."""
     try:
-        backup, note = None, ""
+        backup, name, note = None, "", ""
         if vial_backup:
             _fs(state="backup", message="Backing up the Vial keymap...")
             try:
@@ -1256,7 +1299,7 @@ def _flash_job(uf2: Path, halves: int, vial_backup: bool = True) -> None:
             if backup is None:
                 note = " (No Vial backup: keyboard wasn't reachable before flashing.)"
             else:
-                vial_store().save(backup)
+                name = vial_store().save(backup).name
         for i in range(1, halves + 1):
             if flash_cancel.is_set():
                 _fs(state="cancelled", message="Flash cancelled.")
@@ -1284,15 +1327,15 @@ def _flash_job(uf2: Path, halves: int, vial_backup: bool = True) -> None:
             while drive.exists() and time.monotonic() < deadline:
                 time.sleep(0.3)
         if backup is not None:
-            note = _vial_after_flash(backup)
-        _fs(state="done", message=f"Flashed {halves} half{'ves' if halves > 1 else ''}.{note}")
+            note = _vial_after_flash(backup, name, ["L", "R"] if vial_sync else None)
+        _fs(state="done", message=f"Flashed {halves} {'halves' if halves > 1 else 'half'}.{note}")
     except Exception as exc:  # noqa: BLE001 -- shown in the UI
         _fs(state="error", message=str(exc))
     finally:
         flash_lock.release()
 
 
-def start_flash(build_id: str | None = None, halves: int = 2, vial_backup: bool = True) -> None:
+def start_flash(build_id: str | None = None, halves: int = 2, vial_backup: bool = True, vial_sync: bool = False) -> None:
     uf2 = UF2_PATH
     if build_id:
         if not ID_BUILD.match(build_id) or not (BUILDS_DIR / f"{build_id}.uf2").exists():
@@ -1305,7 +1348,35 @@ def start_flash(build_id: str | None = None, halves: int = 2, vial_backup: bool 
     flash_cancel.clear()
     flash_state.pop("vialUnlock", None)
     _fs(state="waiting", step=1, steps=halves, message="Starting...")
-    threading.Thread(target=_flash_job, args=(uf2, 2 if halves == 2 else 1, vial_backup), daemon=True).start()
+    threading.Thread(target=_flash_job, args=(uf2, 2 if halves == 2 else 1, vial_backup, vial_sync), daemon=True).start()
+
+
+def _sync_job() -> None:
+    try:
+        b = vial_read()
+        if b is None:
+            raise RuntimeError("Keyboard not reachable over raw HID (plugged in? running a Vial firmware?)")
+        if b.get("half") not in vialkeep.HALF_NAME:
+            raise RuntimeError("This firmware can't say which half is on USB. Build & Flash both halves once, or use "
+                               "Back up, move the cable, then Restore.")
+        name = vial_store().save(b).name
+        src, dst = b["half"], "R" if b["half"] == "L" else "L"
+        note = _vial_after_flash(b, name, [dst])
+        _fs(state="done", message=f"Backed up the {vialkeep.HALF_NAME[src]} half.{note}")
+    except Exception as exc:  # noqa: BLE001 -- shown in the UI
+        _fs(state="error", message=str(exc))
+    finally:
+        flash_lock.release()
+
+
+def start_vial_sync() -> None:
+    """Back up the half on USB, then wait for the cable to move and copy that backup onto the other half."""
+    if not flash_lock.acquire(blocking=False):
+        raise BuildBusy("A flash is already in progress.")
+    flash_cancel.clear()
+    flash_state.pop("vialUnlock", None)
+    _fs(state="backup", step=0, steps=0, message="Backing up the Vial keymap of the half on USB...")
+    threading.Thread(target=_sync_job, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1616,8 +1687,11 @@ class Handler(BaseHTTPRequestHandler):
                     if not res["ok"]:
                         return self._json(500, res)
                     bid = res.get("buildId")
-                start_flash(bid, halves, vial_backup=b.get("vialBackup") is not False)
+                start_flash(bid, halves, vial_backup=b.get("vialBackup") is not False, vial_sync=b.get("vialSync") is True)
                 return self._json(200, {"ok": True, "buildId": bid})
+            if method == "POST" and p == "/api/vial/sync":
+                start_vial_sync()
+                return self._json(200, {"ok": True})
             if method == "POST" and p == "/api/vial/backup":
                 return self._json(200, vial_backup_now())
             if method == "POST" and p == "/api/vial/restore":

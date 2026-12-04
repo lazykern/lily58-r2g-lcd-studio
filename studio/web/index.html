@@ -116,6 +116,7 @@
   <h2 id="flashTitle">Flash firmware</h2>
   <div id="flashBody" class="muted" style="margin-bottom:12px"></div>
   <label title="Before flashing, read the keymap, macros, combos, tap dance, key overrides and QMK settings from the plugged-in half; afterwards put back anything the new firmware reset"><input type="checkbox" id="flashVial" checked> Back up the Vial keymap and restore it if the flash resets it</label>
+  <label id="flashVialSyncRow" style="display:block" title="After flashing, plug the cable into each half in turn: both end up with the keymap of the half that was on USB before flashing. What the other half had is kept in data/vial-backups/replaced"><input type="checkbox" id="flashVialSync"> Also copy it to the other half, so either half works on USB</label>
   <div id="flashProgress" class="flashbox" hidden style="margin-top:10px">
     <div class="spin" id="flashSpin"></div><div id="flashMsg"></div>
   </div>

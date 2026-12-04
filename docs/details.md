@@ -23,6 +23,17 @@ studio build N boots ─► via_init_kb(): fingerprint stored by build N-1 == th
   inner keys). Both halves share one Vial ID, so the firmware reports which half is on USB and the restore waits for
   the half the backup came from. A backup from firmware without that report isn't restored automatically: plug into
   your usual half and click *Restore*.
+- Each half keeps its own Vial data, and only the half on USB is used. To make both halves match, so either can be
+  the main side:
+  - tick *Also copy it to the other half* in the flash dialog (remembered; off by default). After flashing, each half
+    gets the backup as it shows up on USB, in either order.
+  - or click *Firmware → Vial keymap → Sync to other half*: it backs up the half on USB, then waits for you to move
+    the cable and copies the backup onto the other half.
+
+  What the other half had at sync time is saved in `data/vial-backups/replaced` first, so *Restore* still uses your
+  real backup. A flash that resets Vial's data has already wiped that half by then, so the copy only holds real data
+  after a flash that kept it, or after *Sync to other half*.
+  Edit in Vial on one half, then sync. A sync only copies what was backed up.
 - The backup also holds the lighting (VialRGB effect, speed, colour, brightness), which survives a normal flash but not
   a full EEPROM wipe. Vial's Lighting tab only keeps a change across reboots after you press Save there; a restore
   writes the backed-up lighting and saves it.

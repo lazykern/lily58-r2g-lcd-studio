@@ -159,6 +159,10 @@ const FLASH_RUNNING = new Set(["backup", "waiting", "copying", "verifying", "res
 async function openFlash(buildId = null, meta = null) {
   S.flashBuild = buildId;
   $("#flashTitle").textContent = buildId ? "Flash an older build" : "Build & Flash current layout";
+  for (const id of ["#flashOne", "#flashBoth", "#flashVial"]) $(id).hidden = false;
+  $("#flashVial").parentElement.hidden = $("#flashVialSyncRow").hidden = false;
+  $("#flashVialSync").checked = localStorage.getItem("lcdVialSync") === "1";
+  $("#flashVialSync").disabled = !$("#flashVial").checked;
   $("#flashBody").innerHTML = "";
   $("#flashBody").append(buildId ? `Build from ${new Date(meta.time * 1000).toLocaleString()} (${(meta.bytes / 1024).toFixed(0)} KB). ` : "Builds the layout currently on screen, then flashes it. ",
     h("br"), "Both halves need the same firmware. For each half: unplug it, hold its BOOT button while plugging it in until RPI-RP2 mounts. On macOS quit Vial.app first: it locks the keyboard, so the keymap backup can't read it.");
@@ -179,8 +183,8 @@ async function startFlash(halves) {
       $("#flashBoth").disabled = $("#flashOne").disabled = true;
       await saveNow();
     }
-    const vialBackup = $("#flashVial").checked;
-    await api("POST", "/api/flash", S.flashBuild ? { build: S.flashBuild, halves, vialBackup } : { layout: S.doc, halves, vialBackup });
+    const vialBackup = $("#flashVial").checked, vialSync = vialBackup && $("#flashVialSync").checked;
+    await api("POST", "/api/flash", S.flashBuild ? { build: S.flashBuild, halves, vialBackup, vialSync } : { layout: S.doc, halves, vialBackup, vialSync });
     trackFlash();
   } catch (e) {
     $("#flashBoth").disabled = $("#flashOne").disabled = false; $("#flashSpin").style.display = "none";
@@ -198,7 +202,7 @@ function trackFlash() {
     box.className = "flashbox" + (st.state === "done" ? " ok" : st.state === "error" ? " err" : "");
     const running = FLASH_RUNNING.has(st.state);
     $("#flashVialUnlock").hidden = !(st.state === "done" && st.vialUnlock);
-    cancelBtn.hidden = st.state !== "waiting";
+    cancelBtn.hidden = st.state !== "waiting" && st.state !== "verifying";
     cancelBtn.disabled = false;
     busy(running);
     if (!running) {
@@ -210,6 +214,18 @@ function trackFlash() {
   tick(); flashPoll = setInterval(tick, 400);
 }
 async function doFlash() { openFlash(null); }
+async function openVialSync() {
+  $("#flashTitle").textContent = "Sync Vial keymap to the other half";
+  $("#flashBody").innerHTML = "";
+  $("#flashBody").append("Backs up the half on USB now, then waits for you to move the cable to the other half and copies the keymap, macros, combos, tap dance, key overrides, QMK settings and lighting onto it. What the other half had is kept in data/vial-backups/replaced. On macOS quit Vial.app first.");
+  for (const id of ["#flashOne", "#flashBoth"]) $(id).hidden = true;
+  $("#flashVial").parentElement.hidden = $("#flashVialSyncRow").hidden = true;
+  $("#flashVialUnlock").hidden = true; $("#flashCancel").hidden = true;
+  $("#flashProgress").hidden = false; $("#flashProgress").className = "flashbox"; $("#flashMsg").textContent = "Starting…";
+  $("#flashDlg").showModal();
+  try { await api("POST", "/api/vial/sync"); trackFlash(); }
+  catch (e) { $("#flashSpin").style.display = "none"; $("#flashProgress").className = "flashbox err"; $("#flashMsg").textContent = e.message; }
+}
 async function vialAct(kind, unlock = false) {
   try {
     if (kind === "backup") { const r = await api("POST", "/api/vial/backup"); status(`Vial keymap backed up (${r.name}).`, "ok"); return; }
