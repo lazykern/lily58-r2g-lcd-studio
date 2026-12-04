@@ -735,10 +735,8 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
         return true;
     }}
     if (data[1] == 1 && length >= 9) {{
-        cover_ready = false;
         cover_w = data[2] <= STUDIO_COVER_W ? data[2] : STUDIO_COVER_W;
         cover_h = data[3] <= STUDIO_COVER_H ? data[3] : STUDIO_COVER_H;
-        cover_gen = data[8];
         return true;
     }}
 #ifdef STUDIO_COVER_DRAW
@@ -779,10 +777,8 @@ static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, 
     if (in_len != sizeof(studio_cover_t)) return;
     const studio_cover_t *p = in;
     if (p->kind == 0) {{
-        cover_ready = false;
         cover_w = p->data[0];
         cover_h = p->data[1];
-        cover_gen = p->data[2];
 #ifdef STUDIO_COVER_SLAVE_PIX
     }} else if (p->kind == 1 && p->len <= 24 && p->off + p->len <= sizeof(cover_pal)) {{
         memcpy(((uint8_t *)cover_pal) + p->off, p->data, p->len);
