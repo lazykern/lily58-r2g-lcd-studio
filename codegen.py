@@ -1698,12 +1698,13 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
         bdr = qmk_hsv(el["border"])
         B += [
             "{",
-            "    static bool    drawn_ready;",
+            "    static bool    drawn_show;",
             "    static uint8_t drawn_gen;",
-            "    if (force || drawn_ready != cover_ready || (cover_ready && drawn_gen != cover_gen)) {",
-            "        drawn_ready = cover_ready;",
-            "        drawn_gen   = cover_gen;",
-            "        if (cover_ready && cover_w > 0 && cover_h > 0) {",
+            "    bool show = cover_ready && st.host_ok && st.media != 0;",
+            "    if (force || drawn_show != show || (show && drawn_gen != cover_gen)) {",
+            "        drawn_show = show;",
+            "        drawn_gen  = cover_gen;",
+            "        if (show && cover_w > 0 && cover_h > 0) {",
             "            uint16_t dw = (uint16_t)cover_w * STUDIO_COVER_SCALE;",
             "            uint16_t dh = (uint16_t)cover_h * STUDIO_COVER_SCALE;",
             "            if (dw > E->w) dw = E->w;",

@@ -791,7 +791,9 @@ def main() -> int:
                         cover_wh = (crep[2], crep[3])
                     else:
                         cover_wh = (-1, -1)
-                if cover_wh[0] > 0 and stats.media_title and stats.media_title != cover_title:
+                if cover_wh[0] > 0 and stats.media == 0:
+                    cover_title = ""
+                if cover_wh[0] > 0 and stats.media and stats.media_title and stats.media_title != cover_title:
                     cover_title = stats.media_title
                     raw = fetch_cover_bytes()
                     if raw:
