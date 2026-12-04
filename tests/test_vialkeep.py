@@ -30,6 +30,7 @@ class FakeVial:
 
     def __init__(self, uid=b"\x61\xa3\x70\xea\xd8\xf2\x6f\x5b", half="L"):
         self.uid, self.half, self.unlocked, self.polls, self.cmds = uid, half, False, 0, []
+        self.rgb, self.rgb_saved, self.vialrgb = bytearray(b"\x02\x00\x80\x00\xff\xc8"), None, True
         self.factory()
 
     def factory(self):  # what eeconfig_init_via() + qmk_settings_reset() leave behind
@@ -70,6 +71,14 @@ class FakeVial:
             m[1:3] = len(self.macros).to_bytes(2, "big")
         elif c == 0xFE:
             return self.vial(m)
+        elif c == 0x08 and self.vialrgb and m[1] == 0x40:
+            m[2:5] = b"\x01\x00\xc8"
+        elif c == 0x08 and self.vialrgb and m[1] == 0x41:
+            m[2:8] = self.rgb
+        elif c == 0x07 and self.vialrgb and m[1] == 0x41:
+            self.rgb[:] = m[2:8]
+        elif c == 0x09 and self.vialrgb:
+            self.rgb_saved = bytes(self.rgb)
         elif c == 0xFD and self.half:  # studio ping: byte 12 = which half (absent on stock/older firmware)
             m[1], m[12] = 0xAC, ord(self.half)
         else:
@@ -141,10 +150,11 @@ class FakeVial:
         self.entries["tapDance"][0][0:4] = b"\x04\x00\x05\x00"
         self.entries["combos"][1][0:10] = b"\x04\x00\x05\x00\x00\x00\x00\x00\x00\x7c"
         self.qs[1][:] = b"\x2c\x01"
+        self.rgb[:] = b"\x06\x00\x40\x55\xff\x96"  # breathing, slow, green
 
 
 def is_write(c: bytes) -> bool:
-    return c[0] in (0x03, 0x0F, 0x13) or (c[0] == 0xFE and (c[1] in (0x04, 0x0B) or (c[1] == 0x0D and c[2] in (2, 4, 6, 8))))
+    return c[0] in (0x03, 0x07, 0x09, 0x0F, 0x13) or (c[0] == 0xFE and (c[1] in (0x04, 0x0B) or (c[1] == 0x0D and c[2] in (2, 4, 6, 8))))
 
 
 def state(dev):
@@ -177,6 +187,19 @@ assert vialkeep.diff(state(dev), saved)["changed"] == []
 n = len(dev.cmds)
 assert vialkeep.restore(vialkeep.Vial(dev), state(dev), saved)["writes"] == 0
 assert not any(is_write(c) for c in dev.cmds[n:]), "no writes when equal"
+
+assert saved["lighting"] == "06004055ff96"
+wiped = FakeVial()
+wiped.customise()
+wiped.rgb[:] = b"\x02\x00\x80\x00\xff\xc8"  # a full EEPROM wipe also resets the lighting
+assert vialkeep.diff(state(wiped), saved)["changed"] == ["lighting"]
+vialkeep.restore(vialkeep.Vial(wiped), state(wiped), saved)
+assert wiped.rgb.hex() == saved["lighting"] and wiped.rgb_saved == bytes(wiped.rgb), "set, then saved to EEPROM"
+norgb = FakeVial()
+norgb.vialrgb = False
+assert state(norgb)["lighting"] is None
+assert "lighting" not in vialkeep.diff(state(norgb), dict(state(norgb), lighting="06004055ff96"))["changed"]
+assert "lighting" not in vialkeep.diff(state(wiped), {k: v for k, v in saved.items() if k != "lighting"})["changed"], "older backups"
 
 other = FakeVial(uid=b"\x00" * 8)
 try:

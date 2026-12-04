@@ -1,7 +1,7 @@
 """Back up and restore the Vial keymap over raw HID, using the same VIA/Vial commands as Vial's Save/Load layout.
 
-Covers the keymap, encoders, layout options, macros, tap dance, combos, key overrides, alt-repeat keys and the QMK
-Settings tab. Values are stored raw (keycode numbers), so a backup only restores onto the same keyboard and Vial protocol.
+Covers the keymap, encoders, layout options, macros, tap dance, combos, key overrides, alt-repeat keys, the QMK
+Settings tab and the VialRGB lighting (effect, speed, colour, brightness; Vial's .vil files leave that out). Values are stored raw (keycode numbers), so a backup only restores onto the same keyboard and Vial protocol.
 """
 import json
 import time
@@ -80,6 +80,15 @@ class Vial:
         self.vial(0x08)
 
 
+def read_lighting(v: Vial) -> str | None:
+    """VialRGB effect id (LE16), speed, hue, sat, val as hex; None if the firmware has no VialRGB."""
+    info = v.raw(0x08, 0x40)
+    if info[0:2] != b"\x08\x40" or not (info[2] | info[3]):
+        return None
+    r = v.raw(0x08, 0x41)
+    return r[2:8].hex() if r[0:2] == b"\x08\x41" else None
+
+
 def which_half(v: Vial) -> str | None:
     """'L'/'R' from a studio firmware's ping (byte 12); None for stock or older studio firmware."""
     r = v.raw(0xFD, 0x01)
@@ -111,6 +120,7 @@ def read_all(v: Vial, rows: int, cols: int, encoders: int) -> dict:
             r = v.vial(0x0D, get, idx)
             items.append(r[1:1 + size].hex() if r[0] == 0 else None)
         b[kind] = items
+    b["lighting"] = read_lighting(v)
     b["qmkSettings"] = {}
     gt = 0
     while True:
@@ -161,6 +171,8 @@ def diff(cur: dict, want: dict) -> dict:
     for k in ("keymap", "layoutOptions", "encoderMap", "qmkSettings", *ENTRIES):
         if cur.get(k) != want.get(k):
             changed.append(k)
+    if cur.get("lighting") and want.get("lighting") and cur["lighting"] != want["lighting"]:
+        changed.append("lighting")
     if cur["macros"] != want["macros"]:
         changed.append("macros")
         locked = True
@@ -213,6 +225,10 @@ def restore(v: Vial, cur: dict, want: dict, allow_unlock: bool = False, on_wait=
                     q = int(qsid)
                     v.vial(0x0B, q & 0xFF, q >> 8, *bytes.fromhex(h)[:REPORT - 4])
                     writes += 1
+        if "lighting" in d["changed"]:
+            v.via(0x07, 0x41, *bytes.fromhex(want["lighting"]))
+            v.via(0x09)
+            writes += 2
         for kind, (_get, setop, size, fw) in ENTRIES.items():
             if kind not in d["changed"]:
                 continue

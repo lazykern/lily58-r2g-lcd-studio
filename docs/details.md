@@ -23,6 +23,9 @@ studio build N boots ─► via_init_kb(): fingerprint stored by build N-1 == th
   inner keys). Both halves share one Vial ID, so the firmware reports which half is on USB and the restore waits for
   the half the backup came from. A backup from firmware without that report isn't restored automatically: plug into
   your usual half and click *Restore*.
+- The backup also holds the lighting (VialRGB effect, speed, colour, brightness), which survives a normal flash but not
+  a full EEPROM wipe. Vial's Lighting tab only keeps a change across reboots after you press Save there; a restore
+  writes the backed-up lighting and saves it.
 - Vial.app holds the keyboard exclusively on macOS: quit it before flashing (Linux has no such lock). *Firmware → Vial keymap* has manual
   Back up / Restore.
 
