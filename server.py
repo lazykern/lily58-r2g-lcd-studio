@@ -473,7 +473,7 @@ def companion_check(action: str = "check") -> dict:
         s = comp.Stats.__new__(comp.Stats)
         for k in ("cpu", "ram", "temp", "vol", "media", "media_pos", "net_down", "net_up"):
             setattr(s, k, 0)
-        s.mic_mute = False
+        s.mic_muted = False
         pkt = comp.stats_packet(time.localtime(), s)
         rep = xfer(pkt)
         fw_ok = len(rep) >= 2 and rep[0] == comp.HID_ID and rep[1] == 0xAC
