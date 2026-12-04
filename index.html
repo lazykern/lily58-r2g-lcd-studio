@@ -196,9 +196,9 @@
   <label title="Show a grid and snap to it (Alt while dragging skips snapping)"><input type="checkbox" id="gridOn" /> Grid</label>
   <select id="gridSize" title="Grid size in screen pixels" aria-label="Grid size"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
   <div class="sep"></div>
-  <button class="primary" id="buildBtn" title="Compile firmware (Ctrl+Enter)">Build</button>
-  <button id="flashBtn" title="Flash the last build to the keyboard: guided, one half at a time">Flash…</button>
-  <button id="companionBtn" title="PC companion setup &amp; which elements need it">Companion</button>
+  <button id="buildBtn" title="Compile firmware (or use cached build) without flashing (Ctrl+Enter)">Build</button>
+  <button class="primary" id="flashBtn" title="Build current layout (instant if cached) and flash to keyboard">Build &amp; Flash…</button>
+  <button id="companionBtn" title="PC companion setup &amp; status">Companion</button>
   <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
   <div id="status" role="status" aria-live="polite">Loading…</div>
 </header>
@@ -231,9 +231,9 @@
 
   <aside class="right">
     <section class="card" id="inspector"></section>
-    <section class="card sim" id="simPanel"></section>
     <section class="card" id="warnPanel"></section>
     <section class="card" id="buildPanel"></section>
+    <section class="card sim" id="simPanel"></section>
   </aside>
 </main>
 
