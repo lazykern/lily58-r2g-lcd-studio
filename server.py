@@ -111,7 +111,11 @@ ID_FONT = re.compile(r"^f[0-9a-f]{12}$")
 # ---------------------------------------------------------------------------------------------------------------------
 # managed files in the keymap (always restorable to stock)
 
-MANAGED = ("rules.mk", "config.h")
+MANAGED = ("rules.mk", "config.h", "vial.json")
+VIAL_KEYCODES = [
+    {"name": "LCD On/Off", "title": "Toggle LCD panel and backlight", "shortName": "LCD\nOff"},
+    {"name": "LCD Dim", "title": "Toggle dimmed LCD backlight", "shortName": "LCD\nDim"},
+]
 
 
 def ensure_backups() -> None:
@@ -414,6 +418,64 @@ def build(layout: dict, wait: bool = True) -> dict:
         return _build(layout)
 
 
+def _live_hid_xfer(dev, payload: bytes) -> bytes:
+    pkt = bytearray(32)
+    pkt[:len(payload)] = payload
+    return dev.xfer(bytes(pkt))
+
+
+def live_hid(body: dict) -> dict:
+    from companion import lily58_lcd_companion as comp
+    action = (body or {}).get("action", "ping")
+    if sys.platform == "darwin":
+        dev = comp._open_mac_hid(comp.VID, comp.PID)
+        xfer = dev.xfer if dev else None
+        close = dev.close if dev else None
+    else:
+        path = comp.find_hidraw(comp.VID, comp.PID)
+        fd = os.open(path, os.O_RDWR) if path else None
+        dev = fd
+        def xfer(pkt):
+            os.write(fd, b"\x00" + pkt)
+            return os.read(fd, 32)
+        close = lambda: os.close(fd)
+    if dev is None:
+        return {"ok": False, "error": "Keyboard not connected (or HID busy)."}
+    try:
+        ping = xfer(b"\xFD\x01" + b"\x00" * 30)
+        if len(ping) < 8 or ping[0] != 0xFD or ping[1] != 0xAC:
+            return {"ok": False, "error": "Flashed firmware doesn't support live updates yet — Build & Flash once first."}
+        fw_hash = int.from_bytes(ping[2:6], "little")
+        if action == "ping":
+            return {"ok": True, "hash": f"{fw_hash:08x}", "els": ping[6], "fonts": ping[7]}
+        if action == "reset":
+            rep = xfer(b"\xFD\x05" + b"\x00" * 30)
+            return {"ok": len(rep) >= 2 and rep[1] == 0xAC}
+        if action in ("push", "save"):
+            layout = body.get("layout")
+            if not isinstance(layout, dict):
+                raise ValueError("missing layout")
+            fonts = load_fonts()
+            images = {p.stem: image_info(p.stem) for p in IMAGES_DIR.glob("*.png")}
+            norm = codegen.normalize(layout, fonts, images)
+            lhash = codegen.layout_hash(norm)
+            if lhash != fw_hash:
+                return {"ok": False, "mismatch": True, "error": "Layout structure changed (added/removed/reordered elements) — Build & Flash to update."}
+            font_ids = codegen.live_font_list(norm, fonts)
+            xfer((b"\xFD\x02" + codegen.pack_live_screen(norm)).ljust(32, b"\x00"))
+            idx = 0
+            for side in codegen.SIDES:
+                for el in norm["screens"][side]["elements"]:
+                    xfer((bytes([0xFD, 0x03, idx]) + codegen.pack_live_element(el, font_ids)).ljust(32, b"\x00"))
+                    idx += 1
+            if action == "save":
+                xfer(b"\xFD\x04" + b"\x00" * 30)
+            return {"ok": True, "saved": action == "save", "count": idx}
+        raise ValueError(f"unknown live action {action!r}")
+    finally:
+        close()
+
+
 def _build(layout: dict) -> dict:
     fonts = load_fonts()
     images = load_images()
@@ -453,6 +515,11 @@ def _build(layout: dict) -> dict:
     (KEYMAP_DIR / "config.h").write_text((KEYMAP_DIR / "config.h.orig").read_text().rstrip() + "\n\n" + cfg_block)
     (KEYMAP_DIR / "rules.mk").write_text(
         (KEYMAP_DIR / "rules.mk.orig").read_text().rstrip() + "\n" + "".join(f"SRC += {s}\n" for s in srcs))
+    vial_src = KEYMAP_DIR / "vial.json.orig"
+    if vial_src.exists():
+        vj = json.loads(vial_src.read_text())
+        vj["customKeycodes"] = VIAL_KEYCODES
+        (KEYMAP_DIR / "vial.json").write_text(json.dumps(vj, indent=4) + "\n")
 
     proc = compile_firmware()
     out = (proc.stdout + "\n" + proc.stderr).strip()
@@ -796,6 +863,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and p == "/api/build":
                 result = build(body, wait=False)
                 return self._json(200 if result["ok"] else 500, result)
+            if method == "POST" and p == "/api/live":
+                res = live_hid(body or {})
+                return self._json(200 if res.get("ok") else 400, res)
             if method == "POST" and p == "/api/reset":
                 proc = restore_stock(wait=False)
                 ok = proc.returncode == 0

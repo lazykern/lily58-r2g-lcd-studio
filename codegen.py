@@ -5,6 +5,7 @@ checking, so an element drawn past 135x240 would write past the framebuffer.
 The browser preview (index.html) mirrors the same rules so what you see is what gets flashed.
 """
 import colorsys
+import hashlib
 import math
 import re
 
@@ -116,13 +117,18 @@ def _color(v, default="accent"):
     return default
 
 
+def hex_to_hsv(color: str) -> tuple[int, int, int]:
+    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    return (int(h * 255), int(s * 255), int(v * 255))
+
+
 def qmk_hsv(color: str) -> str:
     """'accent' or '#rrggbb' -> C 'h, s, v' using QMK's HSV888 dialect (same as painter_qff.py)."""
     if color == "accent":
         return "acc_h, acc_s, 255"
-    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    h, s, v = colorsys.rgb_to_hsv(r, g, b)
-    return f"{int(h * 255)}, {int(s * 255)}, {int(v * 255)}"
+    h, s, v = hex_to_hsv(color)
+    return f"{h}, {s}, {v}"
 
 
 def c_str(s: str) -> str:
@@ -365,6 +371,8 @@ def normalize(layout: dict, fonts: dict, images: dict) -> dict:
         "splash": bool(layout.get("splash", True)),
         "accent": _accent(layout.get("accent")),
         "sleepMins": _int((layout.get("sleep") or {}).get("mins") if isinstance(layout.get("sleep"), dict) else 0, 0, 600, 0),
+        "dimSecs": _int((layout.get("dim") or {}).get("secs") if isinstance(layout.get("dim"), dict) else 0, 0, 3600, 0),
+        "dimLevel": _int((layout.get("dim") or {}).get("level") if isinstance(layout.get("dim"), dict) else 1, 1, 15, 1),
         "screens": {},
     }
     screens = layout.get("screens") or {}
@@ -635,7 +643,7 @@ typedef struct __attribute__((packed)) {{
     uint32_t keys;
     uint16_t year, net_down, net_up;
     uint8_t  mods, caps_word, host_ok, cpu, ram, month, day, wday, hour, min, sec;
-    uint8_t  temp, vol, mic_mute, media, media_pos, enc_seq, enc_dir;
+    uint8_t  temp, vol, mic_mute, media, media_pos, enc_seq, enc_dir, lcd_off, lcd_dim;
 }} studio_state_t;
 typedef struct __attribute__((packed)) {{
     uint8_t slot, len;
@@ -649,12 +657,28 @@ static bool           host_seen;
 #ifdef STUDIO_KEYMAP
 static uint8_t        keymask[8];  // bit i = key i of the layout is held (the master sees both halves' matrices)
 #endif
+#ifdef STUDIO_LIVE_ENABLE
+static void live_init(void);
+static bool live_hid_rx(uint8_t *data, uint8_t length);
+static void studio_live_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out);
+static void studio_live_send(void);
+#endif
 
 // companion packets (32 bytes), data[0] = 0x{HID_ID:02X}:
 //   type 1: [id, 1, flags, year lo, year hi, month, day, wday, hour, min, sec, cpu%, ram%, temp C, vol%, mic muted,
 //            media (0 none, 1 playing, 2 paused), media pos %, net down KB/s lo, hi, net up KB/s lo, hi]
 //   type 2: [id, 2, slot, len, up to 28 ASCII bytes]
 void raw_hid_receive_kb(uint8_t *data, uint8_t length) {{
+#ifdef STUDIO_LIVE_ENABLE
+    if (length >= 2 && data[0] == 0xFD) {{
+        if (live_hid_rx(data, length)) {{
+            data[1] = 0xAC;
+            return;
+        }}
+        data[0] = id_unhandled;
+        return;
+    }}
+#endif
     if (length < 22 || data[0] != 0x{HID_ID:02X}) {{
         data[0] = id_unhandled;
         return;
@@ -714,10 +738,24 @@ void keyboard_post_init_user(void) {{
 #ifdef STUDIO_KEYMAP
     transaction_register_rpc(STUDIO_KEYS, studio_keys_slave);
 #endif
+#ifdef STUDIO_LIVE_ENABLE
+    live_init();
+    transaction_register_rpc(STUDIO_LIVE, studio_live_slave);
+#endif
 }}
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {{
     if (record->event.pressed) {{
+#ifdef STUDIO_LIVE_ENABLE
+        if (keycode == QK_KB_0) {{
+            st.lcd_off = !st.lcd_off;
+            return false;
+        }}
+        if (keycode == QK_KB_1) {{
+            st.lcd_dim = !st.lcd_dim;
+            return false;
+        }}
+#endif
         if (IS_ENCODEREVENT(record->event)) {{
             st.enc_seq++;
             st.enc_dir = record->event.type == ENCODER_CW_EVENT ? 1 : 2;
@@ -782,8 +820,62 @@ void housekeeping_task_user(void) {{
         if (transaction_rpc_send(STUDIO_TEXT, sizeof(t), &t)) slot_dirty &= ~(1 << i);
         break;
     }}
+#ifdef STUDIO_LIVE_ENABLE
+    studio_live_send();
+#endif
 }}
 """.splitlines()
+
+
+def layout_hash(norm: dict) -> int:
+    """32-bit signature of the compiled element slots (used to validate EEPROM live overrides)."""
+    sig = [(s, el["type"], el.get("cid", "")) for s in SIDES for el in norm["screens"][s]["elements"]]
+    digest = hashlib.sha1(repr(sig).encode()).digest()
+    return int.from_bytes(digest[:4], "little")
+
+
+def _pack_hsv4(c) -> tuple[int, int, int, int]:
+    if c == "accent":
+        return (0, 0, 255, 1)
+    h, s, v = hex_to_hsv(c)
+    return (h, s, v, 0)
+
+
+def live_font_list(norm: dict, fonts: dict) -> list[str]:
+    """Ordered list of font IDs compiled into this build (built-ins used or custom fonts)."""
+    used = []
+    for s in SIDES:
+        for el in norm["screens"][s]["elements"]:
+            fid = el.get("font")
+            if fid and fid in fonts and fid not in used:
+                used.append(fid)
+    if not used:
+        used.append("px18")
+    return used
+
+
+def pack_live_screen(norm: dict) -> bytes:
+    """Pack screen-level live settings (sleep_mins, dim_secs, dim_level, bg_l[3], bg_r[3])."""
+    bl = hex_to_hsv(norm["screens"]["left"]["bg"])
+    br = hex_to_hsv(norm["screens"]["right"]["bg"])
+    return int(norm["sleepMins"]).to_bytes(2, "little") + int(norm["dimSecs"]).to_bytes(2, "little") + bytes([
+        max(1, min(15, int(norm["dimLevel"]))), *bl, *br,
+    ])
+
+
+def pack_live_element(el: dict, font_ids: list[str]) -> bytes:
+    """Pack one normalized element into 17 bytes matching live_el_t."""
+    x = max(-32768, min(32767, int(el.get("x", 0))))
+    y = max(-32768, min(32767, int(el.get("y", 0))))
+    w = max(0, min(255, int(el.get("w", 0))))
+    h = max(0, min(255, int(el.get("h", 0))))
+    col = _pack_hsv4(el.get("color", "#ffffff"))
+    off = _pack_hsv4(el.get("offColor", el.get("idleColor", "#505050")))
+    fid = el.get("font", "")
+    fidx = font_ids.index(fid) if fid in font_ids else 0
+    al = ALIGN.get(el.get("align", "center"), 1)
+    hid = 1 if el.get("hidden") else 0
+    return x.to_bytes(2, "little", signed=True) + y.to_bytes(2, "little", signed=True) + bytes([w, h, *col, *off, fidx, al, hid])
 
 
 def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
@@ -817,6 +909,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "#include \"common/display_lcd.h\"",
         "#include \"rgb_matrix.h\"",
         "#include \"backlight/backlight.h\"",
+        "#include \"eeconfig.h\"",
     ]
     for fid in custom_fonts:
         L.append(f'#include "{fonts[fid]["header"]}"')
@@ -912,25 +1005,32 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
                     "layer": ("acc_tbl[cur_layer][0]", "acc_tbl[cur_layer][1]")}[acc["mode"]]
     if acc["mode"] == "layer":
         L.append("static const uint8_t acc_tbl[16][2] = {" + ",".join("{%s,%s}" % tuple(r) for r in acc["table"]) + "};  // accent hue/sat per layer")
-    # element drawing first: whether the synced state / hooks are needed depends on what the elements use
+
+    font_ids = live_font_list(norm, fonts)
+    all_els = [(s, el) for s in SIDES for el in norm["screens"][s]["elements"]]
+    n_els = len(all_els)
+    lhash = layout_hash(norm)
+    live_cfg_size = 19 + 17 * max(1, n_els)
+
+    # element drawing first: whether keymap hooks are needed depends on what the elements use
     anim_slot, D, conds = 0, [], {}
+    el_idx = 0
     for side in SIDES:
         scr = norm["screens"][side]
-        bg = qmk_hsv(scr["bg"])
+        bg = "live_bg_h(true), live_bg_s(true), live_bg_v(true)" if side == "left" else "live_bg_h(false), live_bg_s(false), live_bg_v(false)"
         conds[side] = [el["cond"] or "true" for el in scr["elements"]]
         D += ["", f"static void draw_{side}(bool force, const bool *vis) {{", f"    if (force) fill(0, 0, LCD_W, LCD_H, {bg});"]
         for i, el in enumerate(scr["elements"]):
             body, anim_slot = _element_c(el, fonts, F, LH, image_syms, anim_slot, bg)
             guard = bool(el["cond"])
             D.append(f"    // {el['type']} ({el['cid']})")
-            if guard:
-                D.append(f"    if (vis[{i}]) {{")
-            D += [("    " if guard else "") + "    " + line if line else "" for line in body]
-            if guard:
-                D.append("    }")
+            D.append(f"    if (!live_cfg.els[{el_idx}].hidden{f' && vis[{i}]' if guard else ''}) {{")
+            D.append(f"        const live_el_t *E = &live_cfg.els[{el_idx}];")
+            D += ["        " + line if line else "" for line in body]
+            D.append("    }")
+            el_idx += 1
         D.append("}")
     code = "\n".join(D) + "\n".join(c for s in SIDES for c in conds[s])
-    uses_state = "st." in code or "keymask[" in code
     uses_peak = "peak_wpm" in code
     if "months[" in code:
         L.append("static const char *const months[] = {" + ", ".join(c_str(m) for m in MONTHS) + "};")
@@ -950,13 +1050,137 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     if uses_keymap:
         L += ["#define STUDIO_KEYMAP 1", f"#define STUDIO_NKEYS {len(KEYS)}",
               f"static const uint8_t key_rc[STUDIO_NKEYS][2] = {{{','.join('{%d,%d}' % (k[0], k[1]) for k in KEYS)}}};  // matrix row, col of key i"]
-    if uses_state:
-        L += STATE_C
+
+    bl = hex_to_hsv(norm["screens"]["left"]["bg"])
+    br = hex_to_hsv(norm["screens"]["right"]["bg"])
+    el_inits = []
+    for _, el in all_els:
+        c4 = _pack_hsv4(el.get("color", "#ffffff"))
+        oc4 = _pack_hsv4(el.get("offColor", el.get("idleColor", "#505050")))
+        fidx = font_ids.index(el["font"]) if el.get("font") in font_ids else 0
+        al = ALIGN.get(el.get("align", "center"), 1)
+        el_inits.append(
+            f"{{{el.get('x', 0)}, {el.get('y', 0)}, {min(255, int(el.get('w', 0)))}, {min(255, int(el.get('h', 0)))}, "
+            f"{{{c4[0]},{c4[1]},{c4[2]},{c4[3]}}}, {{{oc4[0]},{oc4[1]},{oc4[2]},{oc4[3]}}}, {fidx}, {al}, 0}}"
+        )
+    if not el_inits:
+        el_inits.append("{0}")
+
+    L += [
+        "#define STUDIO_LIVE_ENABLE 1",
+        f"#define STUDIO_HASH 0x{lhash:08X}UL",
+        f"#define STUDIO_N_ELS {n_els}",
+        f"#define STUDIO_N_FONTS {len(font_ids)}",
+        "typedef struct __attribute__((packed)) {",
+        "    int16_t x, y;",
+        "    uint8_t w, h;",
+        "    uint8_t color[4];",
+        "    uint8_t off_color[4];",
+        "    uint8_t font_idx, align, hidden;",
+        "} live_el_t;",
+        "typedef struct __attribute__((packed)) {",
+        "    uint32_t  magic, hash;",
+        "    uint16_t  sleep_mins, dim_secs;",
+        "    uint8_t   dim_level;",
+        "    uint8_t   bg_l[3], bg_r[3];",
+        f"    live_el_t els[{max(1, n_els)}];",
+        "} live_cfg_t;",
+        "typedef struct __attribute__((packed)) {",
+        "    uint16_t off;",
+        "    uint8_t  len;",
+        "    uint8_t  data[24];",
+        "} studio_live_chunk_t;",
+        "static const live_cfg_t live_defaults = {",
+        "    .magic = 0x4C353831UL, .hash = STUDIO_HASH,",
+        f"    .sleep_mins = {norm['sleepMins']}, .dim_secs = {norm['dimSecs']}, .dim_level = {norm['dimLevel']},",
+        f"    .bg_l = {{{bl[0]}, {bl[1]}, {bl[2]}}}, .bg_r = {{{br[0]}, {br[1]}, {br[2]}}},",
+        "    .els = {" + ", ".join(el_inits) + "}",
+        "};",
+        "static live_cfg_t live_cfg;",
+        "static bool live_force, live_dirty;",
+        "#define LIVE_H(c) ((c)[3] ? acc_h : (c)[0])",
+        "#define LIVE_S(c) ((c)[3] ? acc_s : (c)[1])",
+        "#define LIVE_V(c) ((c)[3] ? 255   : (c)[2])",
+        "static inline uint8_t live_bg_h(bool left) { return left ? live_cfg.bg_l[0] : live_cfg.bg_r[0]; }",
+        "static inline uint8_t live_bg_s(bool left) { return left ? live_cfg.bg_l[1] : live_cfg.bg_r[1]; }",
+        "static inline uint8_t live_bg_v(bool left) { return left ? live_cfg.bg_l[2] : live_cfg.bg_r[2]; }",
+        "static painter_font_handle_t studio_fonts[STUDIO_N_FONTS];",
+        "static inline painter_font_handle_t live_font(uint8_t idx) { return studio_fonts[idx < STUDIO_N_FONTS ? idx : 0]; }",
+    ]
+    L += STATE_C
+    L += [
+        "static void live_init(void) {",
+        "    eeconfig_read_user_datablock(&live_cfg, 0, sizeof(live_cfg));",
+        "    if (live_cfg.magic != 0x4C353831UL || live_cfg.hash != STUDIO_HASH) {",
+        "        live_cfg = live_defaults;",
+        "    }",
+        "}",
+        "static bool live_hid_rx(uint8_t *data, uint8_t len) {",
+        "    uint8_t cmd = data[1];",
+        "    if (cmd == 0x01) {",
+        "        uint32_t h = STUDIO_HASH;",
+        "        memcpy(data + 2, &h, 4);",
+        "        data[6] = STUDIO_N_ELS;",
+        "        data[7] = STUDIO_N_FONTS;",
+        "        return true;",
+        "    }",
+        "    if (cmd == 0x02 && len >= 13) {",
+        "        live_cfg.sleep_mins = data[2] | (data[3] << 8);",
+        "        live_cfg.dim_secs   = data[4] | (data[5] << 8);",
+        "        live_cfg.dim_level  = data[6] ? data[6] : 1;",
+        "        memcpy(live_cfg.bg_l, data + 7, 3);",
+        "        memcpy(live_cfg.bg_r, data + 10, 3);",
+        "        live_force = true; live_dirty = true;",
+        "        return true;",
+        "    }",
+        "    if (cmd == 0x03 && len >= 20 && data[2] < STUDIO_N_ELS) {",
+        "        live_el_t *el = &live_cfg.els[data[2]];",
+        "        memcpy(el, data + 3, sizeof(live_el_t));",
+        "        if (el->font_idx >= STUDIO_N_FONTS) el->font_idx = 0;",
+        "        if (el->align > 2) el->align = 1;",
+        "        live_force = true; live_dirty = true;",
+        "        return true;",
+        "    }",
+        "    if (cmd == 0x04) {",
+        "        eeconfig_update_user_datablock(&live_cfg, 0, sizeof(live_cfg));",
+        "        return true;",
+        "    }",
+        "    if (cmd == 0x05) {",
+        "        live_cfg = live_defaults;",
+        "        eeconfig_update_user_datablock(&live_cfg, 0, sizeof(live_cfg));",
+        "        live_force = true; live_dirty = true;",
+        "        return true;",
+        "    }",
+        "    return false;",
+        "}",
+        "static void studio_live_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {",
+        "    const studio_live_chunk_t *c = in;",
+        "    if (in_len == sizeof(*c) && c->off + c->len <= sizeof(live_cfg)) {",
+        "        memcpy((uint8_t *)&live_cfg + c->off, c->data, c->len);",
+        "        if (c->off + c->len >= sizeof(live_cfg)) live_force = true;",
+        "    }",
+        "}",
+        "static void studio_live_send(void) {",
+        "    static uint16_t off;",
+        "    static uint32_t last_sync;",
+        "    if (!live_dirty && timer_elapsed32(last_sync) < 5000) return;",
+        "    studio_live_chunk_t c = {.off = off};",
+        "    uint16_t rem = sizeof(live_cfg) - off;",
+        "    c.len = rem > 24 ? 24 : rem;",
+        "    memcpy(c.data, (const uint8_t *)&live_cfg + off, c.len);",
+        "    if (transaction_rpc_send(STUDIO_LIVE, sizeof(c), &c)) {",
+        "        off += c.len;",
+        "        if (off >= sizeof(live_cfg)) { off = 0; live_dirty = false; last_sync = timer_read32(); }",
+        "    }",
+        "}",
+    ]
     L += D
 
     loads = []
     for fid in custom_fonts:
         loads.append(f"    if (!fonts[{font_index[fid]}]) fonts[{font_index[fid]}] = qp_load_font_mem({fonts[fid]['symbol']});")
+    for idx, fid in enumerate(font_ids):
+        loads.append(f"    studio_fonts[{idx}] = {F(fid)};")
     L += [
         "",
         "bool display_task_user(void) {",
@@ -965,25 +1189,37 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     if norm["splash"]:
         L.append("    // keep the stock splash (drawn by display_init_kb on the USB half) up for its 7s")
         L.append("    if (!ready && is_keyboard_master() && timer_read32() < 7000) return false;")
-    if norm["sleepMins"]:
-        L += [
-            "    // screen sleep: panel off + backlight off after a while without key activity on either half",
-            "    static bool    asleep;",
-            "    static uint8_t saved_bl;",
-            f"    bool           want_sleep = ready && last_input_activity_elapsed() > {norm['sleepMins'] * 60000}UL;",
-            "    if (want_sleep != asleep) {",
-            "        asleep = want_sleep;",
-            "        if (asleep) {",
-            "            saved_bl = get_backlight_level();",
-            "            backlight_level_noeeprom(0);",
-            "            qp_power(lcd, false);",
-            "        } else {",
-            "            qp_power(lcd, true);",
-            "            backlight_level_noeeprom(saved_bl);",
-            "        }",
-            "    }",
-            "    if (asleep) return false;",
-        ]
+    L += [
+        "    // auto-sleep / auto-dim + Vial LCD_TOG / LCD_DIM",
+        "    static bool    asleep, dimmed;",
+        "    static uint8_t saved_bl;",
+        "    uint32_t       idle_ms = last_input_activity_elapsed();",
+        "    bool           want_sleep = st.lcd_off || (live_cfg.sleep_mins && ready && idle_ms > (uint32_t)live_cfg.sleep_mins * 60000UL);",
+        "    bool           want_dim   = !want_sleep && (st.lcd_dim || (live_cfg.dim_secs && ready && idle_ms > (uint32_t)live_cfg.dim_secs * 1000UL));",
+        "    if (want_sleep != asleep) {",
+        "        asleep = want_sleep;",
+        "        if (asleep) {",
+        "            if (!dimmed) saved_bl = get_backlight_level();",
+        "            dimmed = false;",
+        "            backlight_level_noeeprom(0);",
+        "            qp_power(lcd, false);",
+        "        } else {",
+        "            qp_power(lcd, true);",
+        "            backlight_level_noeeprom(saved_bl);",
+        "        }",
+        "    }",
+        "    if (asleep) return false;",
+        "    if (want_dim != dimmed) {",
+        "        dimmed = want_dim;",
+        "        if (dimmed) {",
+        "            saved_bl = get_backlight_level();",
+        "            uint8_t dl = live_cfg.dim_level < saved_bl ? live_cfg.dim_level : (saved_bl > 1 ? 1 : saved_bl);",
+        "            backlight_level_noeeprom(dl);",
+        "        } else {",
+        "            backlight_level_noeeprom(saved_bl);",
+        "        }",
+        "    }",
+    ]
     L += [
         "    uint8_t layer = get_highest_layer(layer_state);",
         "    if (layer >= 16) layer = 15;",
@@ -1002,7 +1238,8 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         *[f"        vis[{i}] = {c};" for i, c in enumerate(conds["right"]) if c != "true"],
         "    }",
         f"    uint8_t new_h = {acc_h}, new_s = {acc_s};",
-        "    bool force = !ready || acc_h != new_h || acc_s != new_s || memcmp(vis, vis_prev, sizeof(vis));",
+        "    bool force = !ready || live_force || acc_h != new_h || acc_s != new_s || memcmp(vis, vis_prev, sizeof(vis));",
+        "    live_force = false;",
         "    memcpy(vis_prev, vis, sizeof(vis));",
         "    if (force) {",
         "        ready = true;",
@@ -1032,9 +1269,9 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define QUANTUM_PAINTER_NUM_FONTS {2 + len(custom_fonts)}",
         f"#define QUANTUM_PAINTER_NUM_IMAGES {max(8, n_images)}",
         f"#define QUANTUM_PAINTER_CONCURRENT_ANIMATIONS {max(4, res['anims'])}",
+        f"#define EECONFIG_USER_DATA_SIZE {live_cfg_size}",
+        "#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT, STUDIO_LIVE" + (", STUDIO_KEYS" if uses_keymap else ""),
     ]
-    if uses_state:
-        cfg.append("#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT" + (", STUDIO_KEYS" if uses_keymap else ""))
     return "\n".join(L), "\n".join(cfg) + "\n"
 
 
@@ -1042,8 +1279,8 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
     t = el["type"]
     B = []
     if t in TEXTLIKE:
-        ax, y, al, font = el["x"], el["y"], ALIGN[el["align"]], F(el["font"])
-        fg = qmk_hsv(el["color"])
+        ax, y, al, font = "E->x", "E->y", "E->align", "live_font(E->font_idx)"
+        fg = "LIVE_H(E->color), LIVE_S(E->color), LIVE_V(E->color)"
 
     def marquee_text(src_expr):  # shared by text and ptext
         if el["marquee"]:
@@ -1081,7 +1318,7 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "}",
         ]
     elif t == "encoder":
-        off = qmk_hsv(el["idleColor"])
+        off = "LIVE_H(E->off_color), LIVE_S(E->off_color), LIVE_V(E->off_color)"
         B += [
             "{",
             "    static span_t   sp;",
@@ -1254,7 +1491,7 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "}",
         ]
     elif t == "lock":
-        off = qmk_hsv(el["offColor"])
+        off = "LIVE_H(E->off_color), LIVE_S(E->off_color), LIVE_V(E->off_color)"
         B += [
             "{",
             "    static span_t sp;",
@@ -1370,8 +1607,8 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
     elif t == "bar":
         expr, mx = SOURCES[el["source"]]
         mx = mx or str(el["max"])
-        col = qmk_hsv(el["color"])
-        x, y, w, h = el["x"], el["y"], el["w"], el["h"]
+        col = "LIVE_H(E->color), LIVE_S(E->color), LIVE_V(E->color)"
+        x, y, w, h = "E->x", "E->y", "E->w", "E->h"
         B += [
             "{",
             "    static int32_t last;",
@@ -1387,13 +1624,13 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             B += [f"        int16_t fh = (int32_t){h} * v / ({mx});",
                   f"        fill({x}, {y} + {h} - fh, {w}, fh, {col});"]
         if el["outline"]:
-            B.append(f"        qp_rect(surface, {x}, {y}, {x + w - 1}, {y + h - 1}, {col}, false);")
+            B.append(f"        qp_rect(surface, {x}, {y}, {x} + {w} - 1, {y} + {h} - 1, {col}, false);")
         B += ["    }", "}"]
     elif t == "graph":
         expr, mx = SOURCES[el["source"]]
         mx = mx or str(el["max"])
-        col = qmk_hsv(el["color"])
-        x, y, w, h = el["x"], el["y"], el["w"], el["h"]
+        col = "LIVE_H(E->color), LIVE_S(E->color), LIVE_V(E->color)"
+        x, y, w, h = "E->x", "E->y", "E->w", "E->h"
         B += [
             "{",
             "    static uint8_t col, tick;",
@@ -1408,17 +1645,17 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             f"        int16_t bh = (int32_t){h} * v / ({mx});",
             f"        fill({x} + col, {y}, 1, {h} - bh, {bg});",
             f"        fill({x} + col, {y} + {h} - bh, 1, bh, {col});",
-            f"        col = (col + 1) % {w};",
+            f"        col = (col + 1) % ({w} ? {w} : 1);",
             "    }",
             "}",
         ]
     elif t == "rect":
-        col = qmk_hsv(el["color"])
-        x, y, w, h = el["x"], el["y"], el["w"], el["h"]
+        col = "LIVE_H(E->color), LIVE_S(E->color), LIVE_V(E->color)"
+        x, y, w, h = "E->x", "E->y", "E->w", "E->h"
         if el["filled"]:
             B.append(f"if (force) fill({x}, {y}, {w}, {h}, {col});")
         else:
-            B.append(f"if (force) qp_rect(surface, {x}, {y}, {x + w - 1}, {y + h - 1}, {col}, false);")
+            B.append(f"if (force) qp_rect(surface, {x}, {y}, {x} + {w} - 1, {y} + {h} - 1, {col}, false);")
     elif t == "image":
         cx, cy = el["crop"][0], el["crop"][1]  # the asset holds only the visible part
         infos = [image_syms[image_key(el, a)] for a in el["slides"]]

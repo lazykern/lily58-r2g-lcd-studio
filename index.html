@@ -1981,9 +1981,28 @@ function renderBuildPanel() {
     p.append(field("Key lighting", h("label", { title: "Also set the RGB matrix hue/saturation to the accent (not saved to the keyboard's EEPROM)" },
       h("input", { type: "checkbox", checked: !!acc.syncRgb, onchange: (e) => { acc.syncRgb = e.target.checked; commit(); } }), " match the accent")));
   }
+  p.append(field("Screen dim", h("select", { title: "Dim the LCD backlight after this long without a keypress", onchange: (e) => { (S.doc.dim ||= { level: 1 }).secs = +e.target.value; commit(); renderBuildPanel(); } },
+    ...[[0, "Never"], [10, "10 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"]].map(([v, t]) =>
+      h("option", { value: v, selected: (S.doc.dim?.secs || 0) === v }, t)))));
+  if (S.doc.dim?.secs) {
+    p.append(field("Dim level", h("input", { type: "number", min: 1, max: S.meta.backlightLevels, value: S.doc.dim?.level || 1,
+      onchange: (e) => { (S.doc.dim ||= {}).level = clampI(e.target.value, 1, S.meta.backlightLevels, 1); commit(); } }),
+      h("span", { class: "muted" }, `1–${S.meta.backlightLevels}`)));
+  }
   p.append(field("Screen sleep", h("select", { title: "Turn the panels and backlight off after this long without a keypress on either half", onchange: (e) => { S.doc.sleep = { mins: +e.target.value }; commit(); } },
     ...[[0, "Never"], [1, "1 minute"], [2, "2 minutes"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"]].map(([v, t]) =>
       h("option", { value: v, selected: (S.doc.sleep?.mins || 0) === v }, t)))));
+  const liveAct = async (action) => {
+    try {
+      status(action === "save" ? "Saving live layout to EEPROM…" : "Pushing live layout…", "busy");
+      const res = await api("POST", "/api/live", { action, layout: S.doc });
+      status(res.saved ? `Saved ${res.count} element(s) to keyboard EEPROM.` : `Live updated ${res.count} element(s) (RAM preview).`, "ok");
+    } catch (err) { status(err.message, "err"); }
+  };
+  p.append(field("Live HID", h("div", { class: "row" },
+    h("button", { title: "Update positions, colors, compiled fonts, dim & sleep on the keyboard without reflashing", onclick: () => liveAct("push") }, "Push live"),
+    h("button", { title: "Save live layout to keyboard EEPROM so it persists across reboots", onclick: () => liveAct("save") }, "Save EEPROM"))));
+  p.append(h("div", { class: "muted" }, "Vial User tab includes LCD On/Off & LCD Dim keycodes."));
   const pcCount = companionElements().length;
   p.append(field("PC companion", h("div", { class: "row", style: "justify-content:space-between;width:100%" },
     h("span", { style: `color:${pcCount ? "var(--accent)" : "var(--muted)"}` }, pcCount ? `Needed (${pcCount})` : "Standalone"),
