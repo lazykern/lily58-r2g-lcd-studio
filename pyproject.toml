@@ -19,4 +19,4 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["companion"]
-only-include = ["server.py", "codegen.py", "qff.py", "companion"]
+only-include = ["server.py", "codegen.py", "qff.py", "legends.py", "vialkeep.py", "companion"]

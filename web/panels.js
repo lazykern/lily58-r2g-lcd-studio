@@ -81,6 +81,7 @@ function renderList() {
 const MARQUEE_FIELDS = [["marquee", "Scroll", "bool", { hint: "long text scrolls in a window instead of being dropped" }],
   ["width", "Window (px)", "num", { min: 8, max: W, when: (el) => el.marquee }], ["speed", "Speed", "num", { min: 1, max: 20, hint: "chars/s", when: (el) => el.marquee }]];
 const MAX_FIELD = ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }];
+const SMOOTHED = (el) => !!el.smooth;
 const FIELDS = {
   text: [["text", "Text", "text", { primary: true }], ["font"], ["align"], ["color", "Color", "color"],
     ...MARQUEE_FIELDS],
@@ -99,7 +100,8 @@ const FIELDS = {
     ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
     ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color", "color"], ["track", "Track", "color"]],
   aclock: [["diam"], ["seconds", "Second hand", "bool"], ["color", "Hands", "color"], ["secColor", "Seconds", "color"], ["tickColor", "Face", "color"]],
-  cover: [["size"], ["scale", "Pixel size", "select", { options: { 1: "1× (native)", 2: "2× (pixel art)", 3: "3× (chunky)", 4: "4× (retro)" } }], ["border", "Border", "color"]],
+  cover: [["size"], ["scale", "Pixel size", "select", { options: { 1: "1× (native)", 2: "2× (pixel art)", 3: "3× (chunky)", 4: "4× (retro)" } }], ["border", "Border", "color"], ["sharpen", "Sharpen", "num", { min: 0, max: 200, hint: "% — crisper edges after shrinking; 0 off, ~50 subtle, 100+ strong" }],
+    ["linear", "Gamma-correct scaling", "bool"], ["dither", "Dither", "bool", { hint: "smoother gradients with the 256/16-colour palette" }]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
     MAX_FIELD, ["font"], ["align"], ["color", "Color", "color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
@@ -123,7 +125,9 @@ const FIELDS = {
   graph: [["source", "Shows", "source"], MAX_FIELD,
     ["every", "Speed", "num", { min: 1, max: 50, hint: "×100ms per column" }], ["size"], ["color", "Color", "color"]],
   rect: [["size"], ["color", "Color", "color"], ["filled", "Filled", "bool"]],
-  image: [["scale"], ["pixelScale", "Pixelate", "select", { options: { 1: "1× (sharp)", 2: "2× (retro)", 3: "3× (blocky)", 4: "4× (chunky)" } }]],
+  image: [["scale"], ["pixelScale", "Pixelate", "select", { options: { 1: "1× (sharp)", 2: "2× (retro)", 3: "3× (blocky)", 4: "4× (chunky)" } }],
+    ["sharpen", "Sharpen", "num", { min: 0, max: 200, hint: "% — crisper edges after shrinking; 0 off, ~50 subtle, 100+ strong", when: SMOOTHED }],
+    ["linear", "Gamma-correct scaling", "bool", { when: SMOOTHED }], ["dither", "Dither", "bool", { hint: "smoother gradients with the 256/16-colour palette" }]],
 };
 
 let _rafRender = 0;
@@ -286,7 +290,7 @@ function renderInspector() {
       const mx = typeof opt.max === "function" ? opt.max(el) : opt.max;
       box.append(field(label, h("input", { type: "number", min: opt.min, max: mx, value: el[k], oninput: (e) => set(k, e.target.value) }), opt.hint ? h("span", { class: "muted" }, opt.hint) : null));
     } else if (kind === "bool") {
-      box.append(field(label, h("input", { type: "checkbox", checked: !!el[k], onchange: (e) => set(k, e.target.checked) })));
+      box.append(field(label, h("input", { type: "checkbox", checked: !!el[k], onchange: (e) => { set(k, e.target.checked); renderInspector(); } })));
     } else if (kind === "select" || kind === "source") {
       const opts = kind === "source" ? (el.type === "value" ? { ...SOURCES, lastkey: "Last key pressed" } : SOURCES) : opt.options;
       box.append(field(label, h("select", { onchange: (e) => { set(k, e.target.value); renderInspector(); } }, ...Object.entries(opts).map(([v, t]) => h("option", { value: v, selected: String(el[k]) === v }, t)))));

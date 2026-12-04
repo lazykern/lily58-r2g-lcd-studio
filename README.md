@@ -109,6 +109,23 @@ automatically. **Screen sleep** turns the panels and backlight off when idle, **
 first, and Vial gets LCD On/Off and LCD Dim keycodes. The **accent** colour can follow the RGB lighting, be fixed,
 change per layer, or follow the album cover. The **boot screen** can be instant, custom text or an image.
 
+### Image quality
+Images, GIFs and cover art go through the same pipeline (`companion/imgproc.py`):
+
+```
+source ─► scale ─────────────► sharpen ─► snap to RGB565 ─► palette (+ dither) ─► panel
+          Lanczos, or nearest   unsharp    the panel's       256 / 16 colours,
+          for pixel art; opt.   mask %     real colours      one palette per GIF
+          gamma-correct
+```
+
+Per element: **Sharpen** (0–200 %, for smooth-scaled images and cover art), **Gamma-correct scaling** (averages in
+linear light so thin lines and small details keep their brightness), and **Dither** (smoother gradients in the
+256/16-colour formats; on animations it can shimmer). Palettes are always picked from colours the panel can show
+and shared by every frame of a GIF; images that already fit (pixel art) stay exact. When any option is on, the
+preview shows the server's actual output. New cover art elements start at Sharpen 50 + gamma-correct; the firmware
+tells the companion these settings, so no companion config is needed (older firmware just gets the old look).
+
 ### Key legends
 A key map can show the whole board (≤8 px keys) or one half per screen (up to 16 px keys, 19 without knobs), and can draw **legends**:
 what each key sends on the current layer, read live from the keyboard (so Vial edits show up without a rebuild).
@@ -154,6 +171,7 @@ python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK colo
 python3 test_geometry.py                    # firmware line/polar/marquee helpers (compiled C) == python reference
 python3 test_companion.py                   # companion parsers + packets (stats, text, cover art) vs the compiled receiver
 python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, live push vs a simulated keyboard, guided flash
+python3 test_imgproc.py                     # image/cover pipeline: palettes survive QMK's converter, sharpen, gamma, dither, cover packets
 python3 test_legends.py                     # key legends: firmware C == python == preview JS, every keycode × OS, pixels
 python3 test_vialkeep.py                    # Vial backup/restore vs a simulated Vial keyboard, flash keeps it, via_init_kb fingerprint
 python3 test_optimization.py                # asset reuse/invalidation and companion cover transfer

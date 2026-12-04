@@ -100,7 +100,8 @@ KITCHEN = {
             E(type="clock", clockSrc="uptime", format="HH:mm:ss", font="px18", x=67, y=60, when={"blink": True, "blinkMs": 400}),
             E(type="image", asset=anim["id"], w=30, h=30, x=100, y=100, slides=[still["id"]], slideSecs=3,
               when={"cycleN": 2, "cycleSecs": 5, "cycleIdx": 1}),
-            E(type="image", asset=still["id"], w=30, h=30, x=100, y=140, slides=[anim["id"], still["id"]], shuffle=True, slideSecs=2),
+            E(type="image", asset=still["id"], w=30, h=30, x=100, y=140, slides=[anim["id"], still["id"]], shuffle=True, slideSecs=2,
+              smooth=True, sharpen=60, linear=True, dither=True),
             *[E(type="ring", shape=shape, source=src, x=2 + 45 * i, y=100, w=40, thickness=5, color="accent", track="#303030")
               for i, (shape, src) in enumerate((("gauge", "cpu"), ("full", "wpm"), ("half", "temp")))],
             E(type="aclock", x=40, y=150, w=51, seconds=True),
@@ -124,7 +125,7 @@ KITCHEN = {
             E(type="rect", x=20, y=200, w=50, h=30, color="#00ff00", filled=False),
             E(type="image", asset=anim["id"], scale=1, x=100, y=200),
             # "fill screen": larger than the screen, rotated + flipped + smooth, hanging off two edges
-            E(type="image", asset=still["id"], w=300, h=300, x=-80, y=-30, rot=90, flipH=True, smooth=True),
+            E(type="image", asset=still["id"], w=300, h=300, x=-80, y=-30, rot=90, flipH=True, smooth=True, sharpen=40),
         ]},
     },
 }

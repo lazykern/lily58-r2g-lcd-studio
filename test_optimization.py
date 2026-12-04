@@ -77,7 +77,7 @@ class BuildTests(unittest.TestCase):
             norm = {"format": "rgb565"}
             conversions = []
 
-            def flatten(_key, stem):
+            def flatten(_key, stem, _crop=True):
                 path = stem.with_suffix(".png")
                 Image.new("RGB", (10, 10)).save(path)
                 return path
@@ -96,6 +96,7 @@ class BuildTests(unittest.TestCase):
                  patch.object(server.codegen, "generate", return_value=("source", "config")), \
                  patch.object(server, "flatten_image", side_effect=flatten), patch.object(server, "qmk_painter_cmd", return_value=["qmk"]), \
                  patch.object(server, "_image_converter_fingerprint", return_value="converter"), \
+                 patch.object(server, "qmk_eeprom_fingerprint", return_value=0), \
                  patch.object(server.subprocess, "run", side_effect=convert), \
                  patch.object(server, "compile_firmware", return_value=subprocess.CompletedProcess([], 1, "", "")):
                 server._build({})

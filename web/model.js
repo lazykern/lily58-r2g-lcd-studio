@@ -113,6 +113,7 @@ const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // ---- geometry shared with codegen.py (integer maths; test_preview.py compares every function) -------------------------
+function clampQuality(el) { el.sharpen = clampI(el.sharpen, 0, 200, 0); el.linear = !!el.linear; el.dither = !!el.dither; }
 function keymapKeys(scope = "board", knobs = true) { // indices into S.keys (mirrors codegen.keymap_keys)
   const keys = S.keys || [], half = Math.floor((Math.max(...keys.map((k) => k[0])) + 1) / 2), knob = S.meta.knobMatrix || [];
   const side = scope === "left" || scope === "right";
@@ -231,7 +232,7 @@ const TYPES = {
   bar: { label: "Bar", ic: "▬", make: () => ({ source: "wpm", max: 150, x: 10, y: 100, w: 115, h: 12, color: "accent", outline: true, direction: "right" }) },
   graph: { label: "Graph", ic: "∿", make: () => ({ source: "wpm", max: 150, x: 0, y: 100, w: 135, h: 50, color: "accent", every: 1 }) },
   rect: { label: "Shape", ic: "□", make: () => ({ x: 10, y: 100, w: 115, h: 2, color: "#ffffff", filled: true }) },
-  cover: { label: "Cover art", ic: "♫", make: () => ({ x: 22, y: 70, w: 90, h: 90, scale: 2, border: "#232a38" }) },
+  cover: { label: "Cover art", ic: "♫", make: () => ({ x: 22, y: 70, w: 90, h: 90, scale: 2, border: "#232a38", sharpen: 50, linear: true, dither: false }) },
   image: { label: "Image / GIF", ic: "▣", make: null },
 };
 
@@ -288,7 +289,7 @@ function clampEl(el) {
     }
     case "cover":
       el.w = clampI(el.w, 16, W, 90); el.h = clampI(el.h, 16, W, el.w);
-      el.scale = clampI(el.scale, 1, 4, 2);
+      el.scale = clampI(el.scale, 1, 4, 2); clampQuality(el);
       el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0); break;
     case "ring": case "aclock": {
       const w0 = clampI(el.w, 8, W, 60), h0 = clampI(el.h, 8, W, w0);
@@ -328,7 +329,7 @@ function clampEl(el) {
       if (!info) break;
       el.rot = [0, 90, 180, 270].includes(el.rot) ? el.rot : 0;
       el.flipH = !!el.flipH; el.flipV = !!el.flipV; el.smooth = !!el.smooth;
-      el.pixelScale = clampI(el.pixelScale, 1, 4, 1);
+      el.pixelScale = clampI(el.pixelScale, 1, 4, 1); clampQuality(el);
       const [sw, sh] = srcDims(el);
       if (el.w == null || el.h == null) { const s = clampN(el.scale, 0.05, 16, 1); el.w = Math.max(1, Math.floor(sw * s)); el.h = Math.max(1, Math.floor(sh * s)); }
       delete el.scale;

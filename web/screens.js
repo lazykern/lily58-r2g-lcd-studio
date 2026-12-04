@@ -68,12 +68,17 @@ function renderScreens() {
     $(".lcd", stage).getContext("2d").putImageData(new ImageData(R.px, W, H), 0, 0);
     // animated images: real panel repaints them on top every frame; show them animating
     const holder = $(".anims", stage);
-    const want = anims.map((el) => `${el.id}|${el.asset}|${el.x}|${el.y}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${scr.bg}|${S.zoom}`).join(";");
+    const want = anims.map((el) => `${el.id}|${el.asset}|${el.x}|${el.y}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${scr.bg}|${S.zoom}|${processedUrl(el, scr.bg)}`).join(";");
     if (holder.dataset.key !== want) {
       holder.dataset.key = want; holder.innerHTML = "";
       for (const el of anims) {
         // same transform as drawTransformed: CSS applies scale (flip) first, then rotate
-        const z = S.zoom, [ow, oh] = el.rot % 180 ? [el.h, el.w] : [el.w, el.h];
+        const z = S.zoom, [ow, oh] = el.rot % 180 ? [el.h, el.w] : [el.w, el.h], url = processedUrl(el, scr.bg);
+        if (url) { // already flipped/rotated/scaled by the server, exactly as built
+          holder.append(h("div", { style: `position:absolute;left:${el.x * z}px;top:${el.y * z}px;width:${el.w * z}px;height:${el.h * z}px;overflow:hidden` },
+            h("img", { src: url, style: `left:0;top:0;width:${el.w * z}px;height:${el.h * z}px;image-rendering:pixelated` })));
+          continue;
+        }
         holder.append(h("div", { style: `position:absolute;left:${el.x * z}px;top:${el.y * z}px;width:${el.w * z}px;height:${el.h * z}px;background:${scr.bg};overflow:hidden` },
           h("img", { src: `/api/images/${el.asset}`, style: `left:${((el.w - ow) / 2) * z}px;top:${((el.h - oh) / 2) * z}px;width:${ow * z}px;height:${oh * z}px;image-rendering:${el.smooth ? "auto" : "pixelated"};transform:rotate(${el.rot}deg) scale(${el.flipH ? -1 : 1},${el.flipV ? -1 : 1})` })));
       }

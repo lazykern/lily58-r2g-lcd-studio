@@ -102,6 +102,16 @@ try {
   await sleep(400);
   const pink = await ev(`const e = S.doc.screens.right.elements.at(-1); const d = document.querySelector('.stage[data-side=right] .lcd').getContext('2d').getImageData(e.x + 40, e.y + 40, 1, 1).data; return [...d]`);
   ok(pink[0] > 240 && pink[1] < 10 && pink[2] > 240, "image pixels drawn into the preview");
+  const q0 = await ev(`const e = S.doc.screens.right.elements.at(-1); select({side: 'right', id: e.id}); renderAll();
+    return [...document.querySelectorAll('#inspector .field')].map((f) => f.innerText.split('\\n')[0]).filter((t) => /Sharpen|Gamma|Dither/.test(t))`);
+  await ev(`const e = S.doc.screens.right.elements.at(-1); e.smooth = true; e.sharpen = 80; e.linear = true; e.dither = true; clampEl(e); commit(); renderAll(); return 1`);
+  await sleep(1200);
+  const q1 = await ev(`const e = S.doc.screens.right.elements.at(-1); const url = processedUrl(e, S.doc.screens.right.bg);
+    const d = document.querySelector('.stage[data-side=right] .lcd').getContext('2d').getImageData(e.x + 40, e.y + 40, 1, 1).data;
+    return { url: !!url, loaded: !!(urlImgs[url] && urlImgs[url].px), px: [...d].slice(0, 3),
+      fields: [...document.querySelectorAll('#inspector .field')].map((f) => f.innerText.split('\\n')[0]).filter((t) => /Sharpen|Gamma|Dither/.test(t)) }`);
+  ok(q0.join() === "Dither" && q1.fields.length === 3, `quality fields: ${q0} without smooth scaling, ${q1.fields} with it`);
+  ok(q1.url && q1.loaded && q1.px[0] > 240 && q1.px[1] < 10 && q1.px[2] > 240, `preview shows the server-rendered (sharpened/dithered) image ${JSON.stringify(q1)}`);
 
   // transform: "Fill screen" covers 135x240 (cropping the rest); dragging the SE handle resizes keeping aspect
   const fillRes = await ev(`const e = S.doc.screens.right.elements.at(-1); select({side: 'right', id: e.id});

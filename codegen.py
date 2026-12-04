@@ -632,6 +632,7 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["x"] = _int(el.get("x"), 0, LCD_W - n["w"], 0)
         n["y"] = _int(el.get("y"), 0, LCD_H - n["h"], 0)
         n["border"] = _color(el.get("border"), "#232a38")
+        _image_quality(n, el, smooth=True)
     elif t == "image":
         asset = el.get("asset")
         if asset not in images:
@@ -642,6 +643,7 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["rot"] = _choice(el.get("rot"), (0, 90, 180, 270), 0)
         n["flipH"], n["flipV"], n["smooth"] = bool(el.get("flipH")), bool(el.get("flipV")), bool(el.get("smooth"))
         n["pixelScale"] = _int(el.get("pixelScale"), 1, 4, 1)
+        _image_quality(n, el)
         sw, sh = (info["h"], info["w"]) if n["rot"] in (90, 270) else (info["w"], info["h"])
         if el.get("w") is None or el.get("h") is None:  # older layouts: a scale factor
             s = _num(el.get("scale"), 0.05, 16, 1)
@@ -666,9 +668,18 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
     return n
 
 
+def _image_quality(n: dict, el: dict, smooth: bool | None = None) -> None:
+    """Sharpen (unsharp mask %, only when smooth-scaled), gamma-correct scaling, dithering (see companion/imgproc.py)."""
+    smooth = n["smooth"] if smooth is None else smooth
+    n["sharpen"] = _int(el.get("sharpen"), 0, 200, 0) if smooth else 0
+    n["linear"] = bool(el.get("linear")) and smooth
+    n["dither"] = bool(el.get("dither"))
+
+
 def image_key(el: dict, asset: str | None = None) -> tuple:
     """Everything that changes the converted pixels of an image element (`asset` picks a slide)."""
-    return (asset or el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"], el.get("pixelScale", 1))
+    return (asset or el["asset"], el["w"], el["h"], el["x"], el["y"], el["rot"], el["flipH"], el["flipV"], el["smooth"], el["bg"],
+            el.get("pixelScale", 1), el.get("sharpen", 0), el.get("linear", False), el.get("dither", False))
 
 
 def resource_counts(norm: dict) -> dict:
@@ -898,6 +909,10 @@ typedef struct {{
 }} studio_cover_t;
 #ifdef STUDIO_COVER_DRAW
 static uint16_t cover_pal[256];
+#ifndef STUDIO_COVER_SHARPEN
+#    define STUDIO_COVER_SHARPEN 0
+#    define STUDIO_COVER_FLAGS 0
+#endif
 static uint8_t  cover_pix[STUDIO_COVER_W * STUDIO_COVER_H];
 #endif
 static uint8_t  cover_w, cover_h, cover_gen, cover_h_acc, cover_s_acc;
@@ -912,6 +927,8 @@ static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
         data[2] = STUDIO_COVER_W;
         data[3] = STUDIO_COVER_H;
         data[4] = cover_gen;
+        data[5] = STUDIO_COVER_SHARPEN;  // how the companion should prepare the art (older firmware: 0 = as before)
+        data[6] = STUDIO_COVER_FLAGS;    // bit 0 gamma-correct scaling, bit 1 dither
         return true;
     }}
     if (data[1] == 1 && length >= 9) {{
@@ -1574,6 +1591,8 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
             f"#define STUDIO_COVER_W {max(1, ce['w'] // c_sc)}",
             f"#define STUDIO_COVER_H {max(1, ce['h'] // c_sc)}",
             f"#define STUDIO_COVER_SCALE {c_sc}",
+            f"#define STUDIO_COVER_SHARPEN {ce.get('sharpen', 0)}",
+            f"#define STUDIO_COVER_FLAGS {int(bool(ce.get('linear'))) | int(bool(ce.get('dither'))) << 1}",
         ]
         if cover_els:
             L.append("#define STUDIO_COVER_DRAW 1")

@@ -105,7 +105,7 @@ function setDoc(layout) {
           if (np.title) S.sim.slots[0] = np.title;
           S.npAccent = np.accent || "#ffc600";
           if (np.cover !== S.npCoverUrl) {
-            S.npCoverUrl = np.cover;
+            S.npCoverUrl = np.cover; S.npCoverGen = (S.npCoverGen || 0) + 1;
             if (np.cover) {
               const im = new Image();
               im.onload = () => { S.npCover = im; scheduleRenderScreens(); };

@@ -58,6 +58,7 @@ from PIL import Image, ImageSequence  # noqa: E402
 
 import codegen
 import legends
+from companion import imgproc
 import qff
 import vialkeep
 
@@ -416,13 +417,13 @@ def load_images() -> dict:
 ROTATE_CW = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
 
 
-def flatten_image(key: tuple, out_stem: Path) -> Path:
+def flatten_image(key: tuple, out_stem: Path, crop_to_screen: bool = True) -> Path:
     """Render an image element exactly as placed: flip, rotate clockwise, scale (nearest-neighbour keeps pixel art
     crisp; 'smooth' for photos), composite onto the screen background (QMK's converter drops alpha), then crop to
     the part that is on screen. Saved as PNG/APNG with per-frame durations."""
     iid, w, h, x, y, rot, flip_h, flip_v, smooth, bg = key[:10]
-    ps = key[10] if len(key) > 10 else 1
-    crop = (max(0, -x), max(0, -y), min(w, codegen.LCD_W - x), min(h, codegen.LCD_H - y))
+    ps, sharpen, linear = (tuple(key[10:13]) + (1, 0, False)[len(key[10:13]):])
+    crop = (max(0, -x), max(0, -y), min(w, codegen.LCD_W - x), min(h, codegen.LCD_H - y)) if crop_to_screen else (0, 0, w, h)
     im = Image.open(IMAGES_DIR / f"{iid}.bin")
     bg_rgb = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
     frames, durations = [], []
@@ -436,9 +437,9 @@ def flatten_image(key: tuple, out_stem: Path) -> Path:
             rgba = rgba.transpose(ROTATE_CW[rot])
         if ps > 1:
             pw, ph = max(1, w // ps), max(1, h // ps)
-            rgba = rgba.resize((pw, ph), Image.LANCZOS if smooth else Image.NEAREST).resize((w, h), Image.NEAREST)
-        elif rgba.size != (w, h):
-            rgba = rgba.resize((w, h), Image.LANCZOS if smooth else Image.NEAREST)
+            rgba = imgproc.process(rgba, (pw, ph), smooth, linear, sharpen).resize((w, h), Image.NEAREST)
+        else:
+            rgba = imgproc.process(rgba, (w, h), smooth, linear, sharpen)
         base = Image.new("RGBA", (w, h), bg_rgb + (255,))
         base.alpha_composite(rgba)
         frames.append(base.convert("RGB").crop(crop))
@@ -450,6 +451,66 @@ def flatten_image(key: tuple, out_stem: Path) -> Path:
     else:
         frames[0].save(path)
     return path
+
+
+PALETTE_COLORS = {"pal256": 256, "pal16": 16}
+
+
+def prepare_image(key: tuple, out_stem: Path, fmt: str, crop_to_screen: bool = True) -> Path:
+    """flatten_image(), then for palette formats pick the palette ourselves (RGB565 colours, one palette for all
+    frames, optional dithering). QMK's converter keeps an image that already fits its palette exactly."""
+    path = flatten_image(key, out_stem, crop_to_screen)
+    if fmt not in PALETTE_COLORS:
+        return path
+    dither = bool(key[13]) if len(key) > 13 else False
+    with Image.open(path) as im:
+        frames = [f.convert("RGB") for f in ImageSequence.Iterator(im)]
+        durations = [f.info.get("duration", 100) for f in ImageSequence.Iterator(im)]
+    frames = imgproc.quantize(frames, PALETTE_COLORS[fmt], dither)
+    if len(frames) > 1:
+        frames[0].save(path, save_all=True, append_images=frames[1:], duration=durations, loop=0)
+    else:
+        frames[0].save(path)
+    return path
+
+
+_PREVIEW_CACHE: dict = {}
+
+
+def image_preview(q: dict) -> bytes | None:
+    """The whole image element as the firmware will show it (PNG/APNG), for the editor preview."""
+    iid = q.get("asset", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", iid) or not (IMAGES_DIR / f"{iid}.bin").exists():
+        return None
+    num = lambda k, lo, hi, d: max(lo, min(hi, int(q[k]))) if str(q.get(k, "")).lstrip("-").isdigit() else d
+    flag = lambda k: q.get(k) in ("1", "true")
+    bg = q.get("bg", "#000000") if re.fullmatch(r"#[0-9a-fA-F]{6}", q.get("bg", "")) else "#000000"
+    rot = num("rot", 0, 270, 0)
+    key = (iid, num("w", 1, codegen.MAX_IMG_W, 1), num("h", 1, codegen.MAX_IMG_H, 1), 0, 0, rot if rot in (0, 90, 180, 270) else 0,
+           flag("flipH"), flag("flipV"), flag("smooth"), bg.lower(), num("ps", 1, 4, 1), num("sharpen", 0, 200, 0) if flag("smooth") else 0,
+           flag("linear") and flag("smooth"), flag("dither"))
+    fmt = q.get("fmt") if q.get("fmt") in ("pal256", "pal16", "rgb565") else "pal256"
+    ck = (key, fmt)
+    if ck not in _PREVIEW_CACHE:
+        with tempfile.TemporaryDirectory(prefix="lcdstudio-preview-") as tmp:
+            _PREVIEW_CACHE[ck] = prepare_image(key, Path(tmp) / "p", fmt, crop_to_screen=False).read_bytes()
+        while len(_PREVIEW_CACHE) > 32:
+            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)))
+    return _PREVIEW_CACHE[ck]
+
+
+def cover_preview(q: dict) -> bytes | None:
+    """The current album art exactly as the companion sends it (same size, processing and palette)."""
+    raw = _NP_CACHE.get("raw_img")
+    if not raw:
+        return None
+    from companion import lily58_lcd_companion as comp
+    num = lambda k, lo, hi, d: max(lo, min(hi, int(q[k]))) if str(q.get(k, "")).isdigit() else d
+    img = comp.cover_image(raw, num("w", 1, 135, 45), num("h", 1, 135, 45), num("sharpen", 0, 200, 0),
+                           q.get("linear") in ("1", "true"), q.get("dither") in ("1", "true"))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -632,6 +693,7 @@ def _image_converter_fingerprint() -> str:
     h = hashlib.sha256()
     import PIL
     h.update(PIL.__version__.encode())
+    h.update((STUDIO_DIR / "companion" / "imgproc.py").read_bytes())
     h.update(sys.version.encode())
     h.update(os.environ.get("PYTHONPATH", "").encode())
     for executable in qmk_painter_cmd():
@@ -689,7 +751,7 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
         if not valid:
             with tempfile.TemporaryDirectory(prefix="lcdstudio-image-") as tmp:
                 tmpdir = Path(tmp)
-                src = flatten_image(key, tmpdir / stem)
+                src = prepare_image(key, tmpdir / stem, norm["format"])
                 r = subprocess.run([*qmk_painter_cmd(), "painter-convert-graphics", "-f", norm["format"], "-i", str(src), "-o", str(tmpdir)],
                                    cwd=QMK_HOME, capture_output=True, text=True)
                 if r.returncode != 0 or not all((tmpdir / name).is_file() for name in names):
@@ -1237,6 +1299,7 @@ def now_playing_info() -> dict:
     if state and title and title != _NP_CACHE["raw"]:
         _NP_CACHE["raw"] = title
         raw_img = comp.fetch_cover_bytes()
+        _NP_CACHE["raw_img"] = raw_img
         _NP_CACHE["cover"] = None
         _NP_CACHE["accent"] = "#ffc600"
         if raw_img:
@@ -1304,7 +1367,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
-        p = self.path.split("?", 1)[0]
+        p, _, query = self.path.partition("?")
         try:
             if p in ("/", "/index.html"):
                 return self._bytes((STUDIO_DIR / "index.html").read_bytes(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
@@ -1331,6 +1394,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, json.loads(LAYOUT_FILE.read_text()) if LAYOUT_FILE.exists() else None)
             if p == "/api/images":
                 return self._json(200, load_images())
+            if p in ("/api/image-preview", "/api/cover-preview"):
+                from urllib.parse import parse_qsl
+                data = (image_preview if p == "/api/image-preview" else cover_preview)(dict(parse_qsl(query)))
+                return self._bytes(data, "image/png") if data else self._json(404, {"error": "nothing to preview"})
             m = re.fullmatch(r"/api/images/([0-9a-f]{40})/frames", p)
             if m:
                 return self._json(200, image_frames(m[1]))

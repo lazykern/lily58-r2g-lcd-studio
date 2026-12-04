@@ -83,7 +83,26 @@ function assetImg(id) {
   }
   return imgCache[id];
 }
+function processedUrl(el, bgHex) { // server-rendered pixels (exact firmware output) when quality options are on
+  if (!((el.smooth && (el.sharpen > 0 || el.linear)) || el.dither)) return null;
+  return "/api/image-preview?" + new URLSearchParams({ asset: el.asset, w: el.w, h: el.h, rot: el.rot || 0, flipH: el.flipH ? 1 : 0, flipV: el.flipV ? 1 : 0,
+    smooth: el.smooth ? 1 : 0, ps: clampI(el.pixelScale, 1, 4, 1), sharpen: el.sharpen || 0, linear: el.linear ? 1 : 0, dither: el.dither ? 1 : 0, bg: bgHex, fmt: S.doc.format || "pal256" });
+}
+const urlImgs = {};
+function urlPixels(url, w, h, onReady) {
+  let u = urlImgs[url];
+  if (!u) {
+    const img = new Image(); u = urlImgs[url] = { img, px: null };
+    img.onload = () => { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d");
+      x.imageSmoothingEnabled = false; x.drawImage(img, 0, 0, w, h); u.px = x.getImageData(0, 0, w, h).data; onReady(); };
+    img.src = url;
+    const keys = Object.keys(urlImgs); if (keys.length > 40) delete urlImgs[keys[0]];
+  }
+  return u.px;
+}
 function framePixels(el, bgHex) {
+  const url = processedUrl(el, bgHex);
+  if (url) { const px = urlPixels(url, el.w, el.h, renderScreens); if (px) return px; }
   const ps = clampI(el.pixelScale, 1, 4, 1);
   const key = `${el.asset}|${el.w}|${el.h}|${el.rot}|${el.flipH}|${el.flipV}|${el.smooth}|${ps}|${bgHex}`;
   if (frameCache[key]) return frameCache[key];
@@ -309,7 +328,8 @@ function drawEl(R, el, scr) {
       const pw = Math.max(1, Math.floor(el.w / sc)), ph = Math.max(1, Math.floor(el.h / sc));
       if (S.sim.host && (S.sim.playing || S.sim.paused)) {
         if (S.npCover && S.npCover.complete && S.npCover.naturalWidth > 0) {
-          const d = coverPixels(S.npCover, pw, ph);
+          const url = `/api/cover-preview?w=${pw}&h=${ph}&sharpen=${el.sharpen || 0}&linear=${el.linear ? 1 : 0}&dither=${el.dither ? 1 : 0}&v=${S.npCoverGen || 0}`;
+          const d = urlPixels(url, pw, ph, scheduleRenderScreens) || coverPixels(S.npCover, pw, ph);
           for (let py = 0; py < ph; py++) for (let px = 0; px < pw; px++) {
             const i = (py * pw + px) * 4;
             R.fillRgb(el.x + px * sc, el.y + py * sc, sc, sc, [d[i], d[i + 1], d[i + 2]]);

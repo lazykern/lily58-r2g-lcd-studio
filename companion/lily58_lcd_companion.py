@@ -36,6 +36,11 @@ import time
 import tomllib
 from pathlib import Path
 
+try:
+    from companion import imgproc
+except ImportError:  # run as a script from the companion folder
+    import imgproc
+
 HID_ID = 0x5C          # must match codegen.HID_ID
 VID, PID = 0x7171, 0x0012  # Mechboards Lily58 Pro R2G (keyboard.json usb.vid / usb.pid)
 REPORT = 32
@@ -618,11 +623,20 @@ def fetch_cover_bytes() -> bytes | None:
     return None
 
 
-def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int) -> list[bytes]:
-    """Resize cover art to (w, h), quantize to 256 colors (byte-swapped RGB565 palette), return 0xFC HID packets."""
+def cover_image(img_bytes: bytes, w: int, h: int, sharpen: int = 0, linear: bool = False, dither: bool = False):
+    """Cover art as the keyboard shows it: scaled to (w, h) (optionally gamma-correct), sharpened, then reduced to
+    256 RGB565 colours (optionally dithered). The editor preview uses this too."""
     import io
     from PIL import Image
-    img = Image.open(io.BytesIO(img_bytes)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    return imgproc.quantize([imgproc.process(img, (w, h), True, linear, sharpen)], 256, dither)[0]
+
+
+def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int, sharpen: int = 0, flags: int = 0) -> list[bytes]:
+    """cover_image() as a 256-colour palette (byte-swapped RGB565) + pixels in 0xFC HID packets.
+    flags: bit 0 gamma-correct scaling, bit 1 dither (both come from the firmware's cover query reply)."""
+    from PIL import Image
+    img = cover_image(img_bytes, w, h, sharpen, bool(flags & 1), bool(flags & 2))
     q = img.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
     raw_pal = q.getpalette() or [0] * 768
     pal_bytes = bytearray(512)
@@ -671,7 +685,7 @@ class CoverTransfer:
         self.generation = 0
         self.retry_at = 0.0
 
-    def update(self, title: str, size: tuple[int, int]):
+    def update(self, title: str, size: tuple):
         target = (title, size) if title and size[0] > 0 else None
         if target != self.target:
             self.target, self.sent = target, None
@@ -691,7 +705,7 @@ class CoverTransfer:
             def prepare():
                 try:
                     raw = fetch_cover_bytes()
-                    packets = encode_cover_packets(raw, *job[1], generation) if raw else []
+                    packets = encode_cover_packets(raw, *job[1][:2], generation, *job[1][2:]) if raw else []
                 except Exception:
                     packets = []
                 self.results.put((job, packets))
@@ -934,7 +948,7 @@ def main() -> int:
                 if cover_wh == (0, 0):
                     crep = _xfer(b"\xFC\x00" + b"\x00" * 30, timeout=0.15)
                     if crep and len(crep) >= 4 and crep[0] == 0xFC and crep[1] == 0xAC and crep[2] > 0:
-                        cover_wh = (crep[2], crep[3])
+                        cover_wh = (crep[2], crep[3], *(crep[5:7] if len(crep) >= 7 else b"\0\0"))
                     else:
                         cover_wh = (-1, -1)
                 cover.update(stats.media_title if stats.media else "", cover_wh)
