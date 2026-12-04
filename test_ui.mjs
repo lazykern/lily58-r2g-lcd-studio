@@ -283,7 +283,7 @@ try {
   const near = await ev(guidesNow);
   await mouse("mouseMoved", cx0 + 40 * bz, cy0 + 80 * bz);
   const exact = await ev(`const ov = document.querySelector('.stage[data-side=right] .ov'), d = devicePixelRatio;
-    const px = ov.getContext('2d').getImageData(Math.round((OV_M + (S.cursor.x + 0.5) * S.zoom) * d), Math.round((OV_M - 4) * d), 1, 1).data;
+    const px = ov.getContext('2d').getImageData(Math.round((OV_M + (S.cursor.x + 0.5) * S.zoom) * d), Math.round((OV_M - RULER_OFF - 4) * d), 1, 1).data;
     return { ...(() => { ${guidesNow} })(), cursor: S.cursor && S.cursor.side + ':' + S.cursor.x + ',' + S.cursor.y, rulerTick: px[2] > 150 && px[1] > 150 && px[0] < 120 }`);
   await mouse("mouseReleased", cx0 + 40 * bz, cy0 + 80 * bz);
   ok(near.y === 98 && near.right === "" && exact.y === 100 && exact.right === "y100x",

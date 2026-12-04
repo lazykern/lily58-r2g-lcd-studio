@@ -162,11 +162,11 @@ function drawOverlay(side) {
   }
 }
 
-// pixel rulers flush against the screen, inside the bezel padding: ticks every 5/10/50 px, the selection's extent,
-// and the pointer position (red here, cyan when it is on the other screen); x/y readout in the top-left corner
-const RULER = 10;
+// pixel rulers just outside the bezel, so the frame still wraps only the screen: ticks every 5/10/50 px, the selection's
+// extent, and the pointer position (red here, cyan when it is on the other screen); x/y readout in the top-left corner
+const RULER = 10, RULER_OFF = 13; // bezel padding + border + gap
 function drawRulers(ctx, side, dpr, z, m) {
-  const t = RULER * dpr, top = m - t, left = m - t;
+  const t = RULER * dpr, e = m - RULER_OFF * dpr, top = e - t, left = e - t;
   ctx.fillStyle = "#0b0d12"; ctx.fillRect(m, top, W * z, t); ctx.fillRect(left, m, t, H * z);
   const sel = S.sel && S.sel.side === side ? selIds().map((id) => boxOf(side, id)).filter(Boolean) : [];
   if (sel.length) {
@@ -176,8 +176,8 @@ function drawRulers(ctx, side, dpr, z, m) {
   ctx.strokeStyle = "#6b7385"; ctx.lineWidth = dpr; ctx.beginPath();
   for (let v = 0; v <= Math.max(W, H); v += 5) {
     const len = (v % 50 === 0 ? 10 : v % 10 === 0 ? 5 : 2) * dpr;
-    if (v <= W) { const x = Math.round(m + v * z) + 0.5; ctx.moveTo(x, m); ctx.lineTo(x, m - len); }
-    if (v <= H) { const y = Math.round(m + v * z) + 0.5; ctx.moveTo(m, y); ctx.lineTo(m - len, y); }
+    if (v <= W) { const x = Math.round(m + v * z) + 0.5; ctx.moveTo(x, e); ctx.lineTo(x, e - len); }
+    if (v <= H) { const y = Math.round(m + v * z) + 0.5; ctx.moveTo(e, y); ctx.lineTo(e - len, y); }
   }
   ctx.stroke();
   ctx.fillStyle = "#9aa3b5"; ctx.font = `${7 * dpr}px monospace`; ctx.textBaseline = "top"; ctx.textAlign = "left";
@@ -188,10 +188,10 @@ function drawRulers(ctx, side, dpr, z, m) {
   if (S.cursor) {
     ctx.strokeStyle = S.cursor.side === side ? "#ff4d45" : "#22d3ee"; ctx.beginPath();
     const x = Math.round(m + (S.cursor.x + 0.5) * z) + 0.5, y = Math.round(m + (S.cursor.y + 0.5) * z) + 0.5;
-    ctx.moveTo(x, top); ctx.lineTo(x, m); ctx.moveTo(left, y); ctx.lineTo(m, y); ctx.stroke();
+    ctx.moveTo(x, top); ctx.lineTo(x, e); ctx.moveTo(left, y); ctx.lineTo(e, y); ctx.stroke();
     if (S.cursor.side === side) {
-      ctx.fillStyle = "#c9cfdb"; ctx.font = `${9 * dpr}px monospace`; ctx.textAlign = "right"; ctx.textBaseline = "bottom";
-      ctx.fillText(`${S.cursor.x},${S.cursor.y}`, left - 2 * dpr, top - dpr);
+      ctx.fillStyle = "#c9cfdb"; ctx.font = `${9 * dpr}px monospace`; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+      ctx.fillText(`${S.cursor.x},${S.cursor.y}`, left, top - 2 * dpr);
     }
   }
 }
