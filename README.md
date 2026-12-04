@@ -110,7 +110,7 @@ first, and Vial gets LCD On/Off and LCD Dim keycodes. The **accent** colour can 
 change per layer, or follow the album cover. The **boot screen** can be instant, custom text or an image.
 
 ### Key legends
-A key map can show the whole board (≤8 px keys) or one half per screen (up to 16 px keys), and can draw **legends**:
+A key map can show the whole board (≤8 px keys) or one half per screen (up to 16 px keys, 19 without knobs), and can draw **legends**:
 what each key sends on the current layer, read live from the keyboard (so Vial edits show up without a rebuild).
 Legends use a built-in 3×5 pixel font plus glyphs that follow the detected host OS:
 
@@ -123,7 +123,11 @@ Esc         ⎋       ESC       ESC
 ```
 
 Big keys show up to 4 characters (`F12`, `MO1`, `⌘C`), small keys a single glyph. Shifted symbols show as the
-symbol (`!` for Shift+1). The **Value** element's *Last key pressed* source shows the latest key with the modifiers
+symbol (`!` for Shift+1). Legends follow the keyboard state: the active layer (transparent keys show the layer
+below), Shift held (`1` → `!`), and Num Lock off (keypad → arrows/Home/End/…). Caps Lock changes nothing since
+letters are already capitals. **Legend size** is Auto (fits the key) or a fixed 1×/2×/3× that steps down when a
+label doesn't fit. Untick **Knob buttons** if your board has no encoders: their keys disappear and a half fits
+19 px keys instead of 16. The **Value** element's *Last key pressed* source shows the latest key with the modifiers
 held, e.g. `⇧⌘4` on macOS or `Ctrl+C` on Windows. It uses the font's own ⌘/⌥/⇧ glyphs when the font has them (add
 them in **Fonts**), else words (`Cmd+C`). The editor previews legends from your latest Vial backup, or from
 `keymap.c` when there is none.

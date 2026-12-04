@@ -359,6 +359,13 @@ try {
   ok(lg.n === 30 && lg.pitch === 16 && lg.w <= 135, `left-half key map: ${lg.n} keys at ${lg.pitch}px (${lg.w}px wide)`);
   ok(lg.lit >= 25, `legends drawn on ${lg.lit}/${lg.n} keys from the keymap`);
   ok(lg.gui >= 0 && lg.mac > 0 && lg.win > 0 && lg.mac !== lg.win, `GUI key glyph follows the host OS (⌘ ${lg.mac}px vs ⊞ ${lg.win}px)`);
+  const st = await ev(`
+    const el = S.doc.screens.left.elements[0]; el.knobs = false; clampEl(el); const g = keymapGeometry(el.pitch, el.gap, el.scope, el.knobs);
+    const one = g.keys.find((i) => keyCodeAt(i) === 0x1E); const kc = (sh) => legendStateKc(keyCodeAt(one), sh, true);
+    S.sim.shift = true; renderScreens(); S.sim.shift = false; renderScreens();
+    return { n: g.keys.length, pitch: keymapMaxPitch(el.scope, el.knobs), plain: kc(false), shifted: kc(true) }`);
+  ok(st.n === 29 && st.pitch === 19, `knob buttons hidden: ${st.n} keys, max key size grows to ${st.pitch}px`);
+  ok(st.plain === 0x1E && st.shifted === 0x21E, `holding Shift turns the 1 legend into ! (${st.plain} → ${st.shifted})`);
   ok(/C$/.test(lg.mk) && /C$/.test(lg.wk) && lg.mk !== lg.wk, `last key value: ${lg.mk} on macOS, ${lg.wk} on Windows`);
 
   // pixel editor: real mouse drawing, fill, frames, undo, save as an image, then edit it again

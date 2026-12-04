@@ -166,14 +166,14 @@ function drawEl(R, el, scr) {
       const b = textEl(label, d ? el.color : el.idleColor || "#505050"); return { box: b || anchorBox(el.y, font.lineHeight), notes };
     }
     case "keymap": {
-      const g = keymapGeometry(el.pitch, el.gap, el.scope), idle = hsvOf(el.idle), hot = hsvOf(el.hot), now = simNow();
+      const g = keymapGeometry(el.pitch, el.gap, el.scope, el.knobs), idle = hsvOf(el.idle), hot = hsvOf(el.hot), now = simNow();
       const os = legendOs(S.sim.os), lc = hsvOf(el.legendColor || "#ffffff");
       g.rects.forEach(([rx, ry, rw, rh], j) => {
         const i = g.keys[j];
         const since = S.sim.keyUp[i] == null ? Infinity : Math.floor((now - S.sim.keyUp[i]) / 100);
         const lv = S.sim.down.has(i) || S.sim.hold && HELD_KEYS.includes(i) ? 255 : el.mode === "heat" ? Math.max(0, 255 - el.decay * since) : 0;
         R.fill(el.x + rx, el.y + ry, rw, rh, [hot[0], mixU8(idle[1], hot[1], lv), mixU8(idle[2], hot[2], lv)]);
-        if (el.legends && S.meta.legends) legendDraw(R, el.x + rx, el.y + ry, rw, rh, keyCodeAt(i), os, lc);
+        if (el.legends && S.meta.legends) legendDraw(R, el.x + rx, el.y + ry, rw, rh, legendStateKc(keyCodeAt(i), S.sim.shift, S.sim.num), os, lc, el.legendSize);
       });
       if (el.legends && !S.meta.keymapLayers?.layers?.length) notes.push("no keymap to preview legends with (back up the Vial keymap)");
       return { box: { x: el.x, y: el.y, w: g.w, h: g.h }, notes };

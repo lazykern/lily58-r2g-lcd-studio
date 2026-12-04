@@ -244,27 +244,27 @@ def load_keys(keyboard_json) -> list[tuple]:
 
 
 KEYMAP_SCOPES = ("board", "left", "right")
+KNOB_MATRIX = ((4, 5), (9, 0))  # the Lily58 R2G's encoder push buttons (Vial's "Left/Right Encoder" layout options)
 
 
-def keymap_keys(scope: str = "board") -> list[int]:
+def keymap_keys(scope: str = "board", knobs: bool = True) -> list[int]:
     """Indices into KEYS shown by a key map: all of them, or one half (split boards: the first half of the matrix rows
-    is the left half)."""
-    if scope == "board":
-        return list(range(len(KEYS)))
+    is the left half), optionally without the knob buttons."""
     half = (max(k[0] for k in KEYS) + 1) // 2
-    return [i for i, k in enumerate(KEYS) if (k[0] < half) == (scope == "left")]
+    return [i for i, k in enumerate(KEYS) if (scope == "board" or (k[0] < half) == (scope == "left"))
+            and (knobs or tuple(k[:2]) not in KNOB_MATRIX)]
 
 
-def keymap_max_pitch(scope: str = "board") -> int:
-    idx = keymap_keys(scope)
+def keymap_max_pitch(scope: str = "board", knobs: bool = True) -> int:
+    idx = keymap_keys(scope, knobs)
     x0 = min(KEYS[i][2] for i in idx)
     units = max(KEYS[i][2] + KEYS[i][4] for i in idx) - x0
     return max(4, min(24, int(LCD_W / units)))
 
 
-def keymap_geometry(pitch: int, gap: int, scope: str = "board") -> tuple[list[tuple], int, int]:
+def keymap_geometry(pitch: int, gap: int, scope: str = "board", knobs: bool = True) -> tuple[list[tuple], int, int]:
     """Key rectangles (x, y, w, h) relative to the element, plus its total width/height. Preview mirrors this."""
-    idx = keymap_keys(scope)
+    idx = keymap_keys(scope, knobs)
     x0, y0 = min(KEYS[i][2] for i in idx), min(KEYS[i][3] for i in idx)
     rects = []
     for i in idx:
@@ -566,13 +566,15 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         if not KEYS:
             raise LayoutError("key layout unknown (keyboard.json not loaded)")
         n["scope"] = _choice(el.get("scope"), KEYMAP_SCOPES, "board")
-        cap = keymap_max_pitch(n["scope"])
+        n["knobs"] = bool(el.get("knobs", True))
+        cap = keymap_max_pitch(n["scope"], n["knobs"])
         n["pitch"] = _int(el.get("pitch"), 4, cap, min(8, cap) if n["scope"] == "board" else cap)
         n["gap"] = _int(el.get("gap"), 0, max(0, n["pitch"] // 2), 1)
-        n["keys"] = keymap_keys(n["scope"])
+        n["keys"] = keymap_keys(n["scope"], n["knobs"])
         n["legends"] = bool(el.get("legends"))
         n["legendColor"] = _color(el.get("legendColor"), "#ffffff")
-        rects, kw, kh = keymap_geometry(n["pitch"], n["gap"], n["scope"])
+        n["legendSize"] = _int(el.get("legendSize"), 0, 3, 0)  # 0 auto, else max pixel scale of the 3x5 font
+        rects, kw, kh = keymap_geometry(n["pitch"], n["gap"], n["scope"], n["knobs"])
         n["w"], n["h"] = kw, kh
         n["x"] = _int(el.get("x"), 0, LCD_W - kw, (LCD_W - kw) // 2)
         n["y"] = _int(el.get("y"), 0, LCD_H - kh, 0)
@@ -794,21 +796,35 @@ static void studio_via_fp_save(void) {  // after via_init(): the data now matche
 """.splitlines()
 
 LEGEND_DRAW_C = r"""
-// one key's legend centred in its box: the full label if it fits, else the 1-glyph form; doubled when there's room
-__attribute__((unused)) static void legend_draw(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t kc, uint8_t os, uint8_t lh, uint8_t ls, uint8_t lv) {
+// one key's legend centred in its box. sz 0 (auto): the full label if it fits, else the 1-glyph form, doubled when
+// there's room. sz 1-3: the full label at the largest scale <= sz that fits, else the 1-glyph form the same way.
+__attribute__((unused)) static void legend_draw(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t kc, uint8_t os, uint8_t sz, uint8_t lh, uint8_t ls, uint8_t lv) {
     uint8_t full[4], tiny;
     uint8_t n = legend_label(kc, os, full, &tiny);
     const uint8_t *cs = full;
     if (!n) return;
     int16_t lw = legend_width(full, n);
-    if (lw > w - 2) {
-        if (!tiny) return;
-        cs = &tiny;
-        n  = 1;
-        lw = legend_width(cs, 1);
-        if (lw > w) return;
+    uint8_t sc;
+    if (!sz) {
+        if (lw > w - 2) {
+            if (!tiny) return;
+            cs = &tiny;
+            n  = 1;
+            lw = legend_width(cs, 1);
+            if (lw > w) return;
+        }
+        sc = (lw * 2 <= w - 2 && h >= 12) ? 2 : 1;
+    } else {
+        for (sc = sz; sc && (lw * sc > w - 2 || 5 * sc > h); sc--) {}
+        if (!sc) {
+            if (!tiny) return;
+            cs = &tiny;
+            n  = 1;
+            lw = legend_width(cs, 1);
+            for (sc = sz; sc && (lw * sc > w || 5 * sc > h); sc--) {}
+            if (!sc) return;
+        }
     }
-    uint8_t sc = (lw * 2 <= w - 2 && h >= 12) ? 2 : 1;
     int16_t gx = x + (w - lw * sc) / 2, gy = y + (h - 5 * sc) / 2;
     for (uint8_t i = 0; i < n; i++) {
         const legend_glyph_t *g = legend_glyph(cs[i]);
@@ -1915,18 +1931,19 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "    static bool    init;",
             "    if (force) init = false;",
             *([f"    static uint16_t shown[{n}];", "    static uint8_t  shown_os;", "    uint8_t         os = legend_os_index();",
-               "    bool            os_new = os != shown_os;", "    shown_os = os;"] if leg else []),
+               "    bool            os_new = os != shown_os;", "    shown_os = os;",
+               f"    bool            sh = {LOCKS['shift']}, nl = {LOCKS['num']};"] if leg else []),
             f"    uint8_t is, iv, hh = {hot_c[0]}, hs = {hot_c[1]}, hv = {hot_c[2]};",
             f"    {{ uint8_t t[3] = {{{idle}}}; is = t[1]; iv = t[2]; }}  // idle hue is unused: the key keeps the pressed colour's hue",
             f"    for (uint8_t i = 0; i < {n}; i++) {{",
             "        bool    down = keymask[ki[i] >> 3] & (1 << (ki[i] & 7));",
             f"        uint8_t lv   = down ? 255 : {'(level[i] > ' + str(el['decay']) + ' ? level[i] - ' + str(el['decay']) + ' : 0)' if el['mode'] == 'heat' else '0'};",
-            *(["        uint16_t kc = studio_kc[ki[i]];",
+            *([f"        uint16_t kc = legend_state_kc(studio_kc[ki[i]], sh, nl);",
                "        if (!init || lv != level[i] || kc != shown[i] || os_new) {",
                "            shown[i] = kc;"] if leg else ["        if (!init || lv != level[i]) {"]),
             "            level[i] = lv;",
             "            fill(k[i][0], k[i][1], k[i][2], k[i][3], hh, mix_u8(is, hs, lv), mix_u8(iv, hv, lv));",
-            *([f"            legend_draw(k[i][0], k[i][1], k[i][2], k[i][3], kc, os, {qmk_hsv(el['legendColor'])});"] if leg else []),
+            *([f"            legend_draw(k[i][0], k[i][1], k[i][2], k[i][3], kc, os, {el['legendSize']}, {qmk_hsv(el['legendColor'])});"] if leg else []),
             "        }",
             "    }",
             "    init = true;",

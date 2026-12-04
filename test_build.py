@@ -110,12 +110,12 @@ KITCHEN = {
             E(type="text", text="idle", font="px18", x=60, y=190, when={"music": "stopped"}),
             E(type="keymap", x=2, y=100, pitch=5, gap=1, mode="heat", decay=40, idle="#101820", hot="accent"),
             E(type="keymap", x=2, y=130, pitch=8, mode="press", hot="#ff8800", when={"layers": [1]}, legends=True),
-            E(type="keymap", scope="left", x=0, y=140, pitch=16, legends=True, legendColor="#ffff00", when={"layers": [2]}),
+            E(type="keymap", scope="left", x=0, y=140, pitch=16, legends=True, legendColor="#ffff00", legendSize=3, when={"layers": [2]}),
             E(type="value", source="lastkey", template="> {}", font=font_id, x=0, y=230),
         ]},
         "right": {"bg": "#000000", "elements": [
             E(type="os", font="px24", x=67, y=0, names={"linux": "Tux"}),
-            E(type="keymap", scope="right", x=4, y=140, pitch=12, gap=2, legends=True, mode="press"),
+            E(type="keymap", scope="right", x=4, y=140, pitch=19, gap=2, legends=True, legendSize=2, knobs=False, mode="press"),
             E(type="rgbmode", font="px18", x=67, y=30, lines=3, gap=18),
             E(type="rgbmode", font=font_id, x=67, y=90, lines=1),
             E(type="bar", source="speed", x=0, y=120, w=135, h=10, direction="right", outline=False),
@@ -179,7 +179,7 @@ assert codegen._conditions({"layers": [1], "when": {"activity": "idle", "activit
     "((0x0002 >> cur_layer) & 1) && (last_input_activity_elapsed() >= 3000UL) && (!st.host_ok) && (st.mods & (MOD_MASK_CTRL))"
 assert codegen._conditions({}) == ""
 hk = [e for e in codegen.normalize(HOSTILE, fonts, server.load_images())["screens"]["left"]["elements"] if e["type"] in ("keymap", "value")]
-assert hk[1]["scope"] == "board" and hk[1]["legends"] is True and hk[1]["legendColor"] == "#ffffff", hk[1]
+assert hk[1]["scope"] == "board" and hk[1]["legends"] is True and hk[1]["legendColor"] == "#ffffff" and hk[1]["legendSize"] == 0 and hk[1]["knobs"] is True, hk[1]
 assert hk[2]["source"] == "lastkey", hk[2]
 lk = [e for e in codegen.normalize(KITCHEN, fonts, server.load_images())["screens"]["left"]["elements"] if e["type"] == "keymap"]
 assert [(e["scope"], e["pitch"], e["legends"]) for e in lk] == [("board", 5, False), ("board", 8, True), ("left", 16, True)], lk

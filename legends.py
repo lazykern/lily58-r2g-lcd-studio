@@ -208,6 +208,21 @@ def label(kc: int, os_: str) -> tuple[list[int], list[int]]:
     return [], []
 
 
+# keypad digits with Num Lock off: KP1 End, KP2 Down, KP3 PgDn, KP4 Left, KP5 (nothing), KP6 Right, KP7 Home, KP8 Up,
+# KP9 PgUp, KP0 Ins, KP. Del
+KP_NAV = (0x4D, 0x51, 0x4E, 0x50, 0x00, 0x4F, 0x4A, 0x52, 0x4B, 0x49, 0x4C)
+
+
+def state_kc(kc: int, shift: bool, num: bool) -> int:
+    """The keycode a key's legend shows given the keyboard state: Shift held turns 1 into !, Num Lock off turns the
+    keypad into navigation. Caps Lock changes nothing (letters are already capitals)."""
+    if not num and 0x59 <= kc <= 0x63:
+        return KP_NAV[kc - 0x59]
+    if shift and kc in SHIFTED:
+        return 0x0200 | kc
+    return kc
+
+
 def os_of(variant: str) -> str:
     """Quantum Painter host OS name (detected_host_os / the simulator) -> legend OS."""
     return "mac" if variant in ("macos", "ios") else "win" if variant == "windows" else "linux"
@@ -261,6 +276,7 @@ def meta() -> dict:
         "shifted": {k: ord(v) for k, v in SHIFTED.items()},
         "layerKeys": [[s, n] for s, n in LAYER_KEYS],
         "layer": I["LAYER"],
+        "kpNav": list(KP_NAV),
     }
 
 
@@ -294,6 +310,7 @@ def c_tables() -> str:
         f"static const uint8_t legend_shifted[256] = {{{','.join(str(ord(c)) if c else '0' for c in shifted)}}};",
         f"static const uint8_t legend_prefix[3][4] = {{{','.join('{' + ','.join(str(codes(p)[0]) for p in PREFIX[o]) + '}' for o in OSES)}}};",
         f"#define LEGEND_LAYER {I['LAYER']}",
+        f"static const uint8_t legend_kp_nav[{len(KP_NAV)}] = {{{','.join(map(str, KP_NAV))}}};",
         LEGEND_C,
     ])
 
@@ -383,6 +400,12 @@ static uint8_t legend_label(uint16_t kc, uint8_t os, uint8_t full[4], uint8_t *t
     if (kc >= 0x7E02 && kc <= 0x7E3F) { *tiny = 'K'; return legend_num(full, 'K', 'B', kc - 0x7E00); }
     if (kc >= 0x7E40 && kc <= 0x7E7F) { *tiny = 'U'; return legend_num(full, 'U', 0, kc - 0x7E40); }
     return 0;
+}
+// mirrors legends.state_kc()
+static uint16_t legend_state_kc(uint16_t kc, bool shift, bool num) {
+    if (!num && kc >= 0x59 && kc <= 0x63) return legend_kp_nav[kc - 0x59];
+    if (shift && kc < 0x100 && legend_shifted[kc]) return 0x0200 | kc;
+    return kc;
 }
 static uint8_t legend_width(const uint8_t *cs, uint8_t n) {
     int16_t w = -1;

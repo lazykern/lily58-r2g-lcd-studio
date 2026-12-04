@@ -1319,7 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {
                     "rgbModes": rgb_mode_names(), "backlightLevels": BACKLIGHT_LEVELS, "keys": [list(k) for k in codegen.KEYS],
                     "uf2Exists": UF2_PATH.exists(), "customActive": (KEYMAP_DIR / "custom_display.c").exists(),
-                    "legends": legends.meta(), "keymapLayers": keymap_layers(),
+                    "legends": legends.meta(), "keymapLayers": keymap_layers(), "knobMatrix": codegen.KNOB_MATRIX,
                 })
             if p == "/api/fonts":
                 return self._json(200, font_payload(load_fonts()))

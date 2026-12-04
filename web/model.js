@@ -113,20 +113,20 @@ const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // ---- geometry shared with codegen.py (integer maths; test_preview.py compares every function) -------------------------
-function keymapKeys(scope = "board") { // indices into S.keys (mirrors codegen.keymap_keys)
-  const keys = S.keys || [], all = keys.map((_, i) => i);
-  if (scope !== "left" && scope !== "right") return all;
-  const half = Math.floor((Math.max(...keys.map((k) => k[0])) + 1) / 2);
-  return all.filter((i) => (keys[i][0] < half) === (scope === "left"));
+function keymapKeys(scope = "board", knobs = true) { // indices into S.keys (mirrors codegen.keymap_keys)
+  const keys = S.keys || [], half = Math.floor((Math.max(...keys.map((k) => k[0])) + 1) / 2), knob = S.meta.knobMatrix || [];
+  const side = scope === "left" || scope === "right";
+  return keys.map((_, i) => i).filter((i) => (!side || (keys[i][0] < half) === (scope === "left"))
+    && (knobs || !knob.some(([r, c]) => keys[i][0] === r && keys[i][1] === c)));
 }
-function keymapMaxPitch(scope = "board") {
-  const idx = keymapKeys(scope), k = S.keys || [];
+function keymapMaxPitch(scope = "board", knobs = true) {
+  const idx = keymapKeys(scope, knobs), k = S.keys || [];
   if (!idx.length) return 8;
   const x0 = Math.min(...idx.map((i) => k[i][2])), units = Math.max(...idx.map((i) => k[i][2] + k[i][4])) - x0;
   return Math.max(4, Math.min(24, Math.trunc(W / units)));
 }
-function keymapGeometry(pitch, gap, scope = "board") { // key rectangles relative to the element (mirrors codegen.keymap_geometry)
-  const idx = keymapKeys(scope), k = S.keys || [];
+function keymapGeometry(pitch, gap, scope = "board", knobs = true) { // key rectangles relative to the element (mirrors codegen.keymap_geometry)
+  const idx = keymapKeys(scope, knobs), k = S.keys || [];
   const x0 = idx.length ? Math.min(...idx.map((i) => k[i][2])) : 0, y0 = idx.length ? Math.min(...idx.map((i) => k[i][3])) : 0;
   const rects = idx.map((i) => { const [, , kx, ky, kw, kh] = k[i]; return [Math.floor((kx - x0) * pitch + 0.5), Math.floor((ky - y0) * pitch + 0.5),
     Math.max(1, Math.floor(kw * pitch + 0.5) - gap), Math.max(1, Math.floor(kh * pitch + 0.5) - gap)]; });
@@ -278,11 +278,12 @@ function clampEl(el) {
       el.hold = clampI(el.hold, 100, 10000, 800); el.y = clampI(el.y, 0, H - lh, 0); break;
     case "keymap": {
       if (!["board", "left", "right"].includes(el.scope)) el.scope = "board";
-      const cap = keymapMaxPitch(el.scope);
+      el.knobs = el.knobs ?? true; el.knobs = !!el.knobs;
+      const cap = keymapMaxPitch(el.scope, el.knobs);
       el.pitch = clampI(el.pitch, 4, cap, el.scope === "board" ? Math.min(8, cap) : cap); el.gap = clampI(el.gap, 0, Math.max(0, el.pitch >> 1), 1); el.decay = clampI(el.decay, 1, 255, 16);
       if (el.mode !== "press" && el.mode !== "heat") el.mode = "heat";
-      el.legends = !!el.legends;
-      const g = keymapGeometry(el.pitch, el.gap, el.scope); el.w = g.w; el.h = g.h;
+      el.legends = !!el.legends; el.legendSize = clampI(el.legendSize, 0, 3, 0);
+      const g = keymapGeometry(el.pitch, el.gap, el.scope, el.knobs); el.w = g.w; el.h = g.h;
       el.x = clampI(el.x, 0, W - g.w, Math.floor((W - g.w) / 2)); el.y = clampI(el.y, 0, H - g.h, 0); break;
     }
     case "cover":

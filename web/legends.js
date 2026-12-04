@@ -26,6 +26,12 @@ function legendLabel(kc, os) { // -> [full codes, tiny codes]
   if (kc >= 0x7e40 && kc <= 0x7e7f) return [lgNum("U", kc - 0x7e40), lgCodes("U")];
   return [[], []];
 }
+function legendStateKc(kc, shift, num) { // mirrors legends.state_kc()
+  const L = LG();
+  if (!num && kc >= 0x59 && kc <= 0x63) return L.kpNav[kc - 0x59];
+  if (shift && kc < 0x100 && L.shifted[kc]) return 0x0200 | kc;
+  return kc;
+}
 function legendLast(kc, mods8, os) {
   if (kc >= 0xe0 && kc <= 0xe7) return legendLabel(kc, os)[0];
   const m4 = (mods8 | (mods8 >> 4)) & 0x0f, L = LG();
@@ -34,12 +40,22 @@ function legendLast(kc, mods8, os) {
 }
 const lgGlyph = (c) => LG().glyphs[c] || LG().glyphs[63];
 const legendWidth = (cs) => (cs.length ? cs.reduce((w, c) => w + lgGlyph(c)[0].length + 1, 0) - 1 : 0);
-function legendDraw(R, x, y, w, h, kc, os, hsv) {
+function legendDraw(R, x, y, w, h, kc, os, hsv, sz = 0) { // mirrors the firmware's legend_draw()
   const [full, tiny] = legendLabel(kc, os);
-  let cs = full, lw = legendWidth(full);
+  let cs = full, lw = legendWidth(full), sc;
   if (!cs.length) return;
-  if (lw > w - 2) { if (!tiny.length || !tiny[0]) return; cs = tiny.slice(0, 1); lw = legendWidth(cs); if (lw > w) return; }
-  const sc = lw * 2 <= w - 2 && h >= 12 ? 2 : 1;
+  if (!sz) {
+    if (lw > w - 2) { if (!tiny.length || !tiny[0]) return; cs = tiny.slice(0, 1); lw = legendWidth(cs); if (lw > w) return; }
+    sc = lw * 2 <= w - 2 && h >= 12 ? 2 : 1;
+  } else {
+    for (sc = sz; sc && (lw * sc > w - 2 || 5 * sc > h); sc--);
+    if (!sc) {
+      if (!tiny.length || !tiny[0]) return;
+      cs = tiny.slice(0, 1); lw = legendWidth(cs);
+      for (sc = sz; sc && (lw * sc > w || 5 * sc > h); sc--);
+      if (!sc) return;
+    }
+  }
   let gx = x + Math.trunc((w - lw * sc) / 2); const gy = y + Math.trunc((h - 5 * sc) / 2);
   for (const c of cs) {
     const rows = lgGlyph(c);
