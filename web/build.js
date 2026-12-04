@@ -30,24 +30,29 @@ function renderFontList() {
   }
 }
 async function createFont() {
-  const size = +$("#fontSize").value, aa = $("#fontAA").checked, glyphs = $("#fontGlyphs").value;
-  const body = { size, aa, glyphs };
+  const sizes = [...new Set(String($("#fontSize").value).split(/[,\s]+/).map((s) => Math.round(+s)).filter((n) => n >= 6 && n <= 72))];
+  if (!sizes.length) { $("#fontMsg").textContent = "Enter size(s) between 6 and 72 (e.g. 12, 16, 24)."; return; }
+  const aa = $("#fontAA").checked, glyphs = $("#fontGlyphs").value;
+  const base = { aa, glyphs };
   const file = $("#fontFile").files[0];
   if (file) {
-    body.data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
-    body.filename = file.name;
+    base.data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+    base.filename = file.name;
   } else {
     const q = $("#sysFontSearch").value.trim();
     const f = (sysFonts || []).find((x) => `${x.family} — ${x.style}` === q);
     if (!f) { $("#fontMsg").textContent = "Pick a system font from the list, or choose a file."; return; }
-    body.file = f.file;
+    base.file = f.file;
   }
-  $("#fontMsg").innerHTML = ""; $("#fontMsg").append(h("span", { class: "spin" }), " rendering…");
+  const added = [];
   try {
-    const f = await api("POST", "/api/fonts", body);
+    for (let i = 0; i < sizes.length; i++) {
+      $("#fontMsg").innerHTML = ""; $("#fontMsg").append(h("span", { class: "spin" }), ` rendering ${i + 1}/${sizes.length} (${sizes[i]}px)…`);
+      added.push(await api("POST", "/api/fonts", { ...base, size: sizes[i] }));
+    }
     await loadFonts(); renderFontList();
-    $("#fontMsg").textContent = `Added ${f.name}`;
-    const el = getEl(S.sel); if (el && el.font !== undefined) { el.font = f.id; clampEl(el); commit(); }
+    $("#fontMsg").textContent = added.length === 1 ? `Added ${added[0].name}` : `Added ${added.length} fonts (${sizes.join(", ")}px)`;
+    const el = getEl(S.sel); if (el && el.font !== undefined && added.length) { el.font = added[0].id; clampEl(el); commit(); }
     renderAll();
   } catch (e) { $("#fontMsg").textContent = e.message; }
 }

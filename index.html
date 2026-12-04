@@ -76,7 +76,7 @@
   <div class="grid2">
     <div class="field"><span>System font</span><div class="ctl"><input type="text" id="sysFontSearch" list="sysFontList" aria-label="System font" placeholder="type to search… e.g. JetBrains" /></div></div>
     <div class="field"><span>…or file</span><div class="ctl"><input type="file" id="fontFile" accept=".ttf,.otf" aria-label="Font file" /></div></div>
-    <div class="field"><span>Size (px)</span><div class="ctl"><input type="number" id="fontSize" value="16" min="6" max="72" aria-label="Font size in pixels" /></div></div>
+    <div class="field"><span>Size (px)</span><div class="ctl"><input type="text" id="fontSize" value="16" aria-label="Font sizes in pixels" placeholder="16 or 12, 16, 24" style="width:110px" /><button type="button" onclick="document.getElementById('fontSize').value='12, 16, 20, 24'">12,16,20,24</button></div></div>
     <div class="field"><span>Smooth</span><div class="ctl"><label><input type="checkbox" id="fontAA" checked /> anti-aliased (mono4)</label></div></div>
     <div class="field" style="grid-column:1/-1"><span>Extra glyphs</span><div class="ctl"><input type="text" id="fontGlyphs" aria-label="Extra glyphs" placeholder="paste icons/accented letters (e.g. Nerd Font icons)" style="flex:1" /></div></div>
   </div>
