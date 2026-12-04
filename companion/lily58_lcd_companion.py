@@ -470,13 +470,20 @@ def media_info() -> tuple[str, int, int]:
         for app in ("Spotify", "Music"):
             if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode != 0:
                 continue
+            dur_expr = "(duration of current track / 1000)" if app == "Spotify" else "(duration of current track)"
             out = sh(["osascript", "-e",
                       f'tell application "{app}" to '
                       'if player state is playing or player state is paused then '
-                      'return (player state as string) & "|" & (artist of current track as string) & " - " & (name of current track as string)'])
-            if "|" in out:
-                st, title = out.split("|", 1)
-                return title.strip(" -"), 1 if st.strip().lower() == "playing" else 2, 0
+                      f'return (player state as string) & "|" & (player position as string) & "|" & ({dur_expr} as string) & "|" & (artist of current track as string) & " - " & (name of current track as string)'])
+            parts = out.split("|", 3)
+            if len(parts) == 4:
+                st, pos_s, dur_s, title = parts
+                try:
+                    pos_f, dur_f = float(pos_s), float(dur_s)
+                    pct = max(0, min(100, round(100 * pos_f / dur_f))) if dur_f > 0 else 0
+                except ValueError:
+                    pct = 0
+                return title.strip(" -"), 1 if st.strip().lower() == "playing" else 2, pct
         return "", 0, 0
     status = sh(["playerctl", "status"])
     if status not in ("Playing", "Paused"):
@@ -492,6 +499,65 @@ def media_info() -> tuple[str, int, int]:
     return text, 1 if status == "Playing" else 2, pos
 
 
+def fetch_cover_bytes() -> bytes | None:
+    """Fetch current track album art bytes on macOS (Spotify URL or Apple Music raw artwork)."""
+    if sys.platform != "darwin":
+        return None
+    for app in ("Spotify", "Music"):
+        if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode != 0:
+            continue
+        if app == "Spotify":
+            url = sh(["osascript", "-e",
+                      'tell application "Spotify" to if player state is playing or player state is paused then return artwork url of current track'])
+            if url.startswith("http"):
+                import urllib.request
+                try:
+                    with urllib.request.urlopen(url, timeout=3.0) as r:
+                        return r.read()
+                except OSError:
+                    return None
+        else:
+            tmp = f"/tmp/lily58_cover_{os.getpid()}.img"
+            rc = subprocess.run(["osascript", "-e",
+                                 f'tell application "Music" to if player state is playing or player state is paused then '
+                                 f'set d to raw data of artwork 1 of current track\n'
+                                 f'set f to open for access POSIX file "{tmp}" with write permission\n'
+                                 f'set eof f to 0\nwrite d to f\nclose access f'], capture_output=True).returncode
+            if rc == 0 and os.path.exists(tmp):
+                try:
+                    data = Path(tmp).read_bytes()
+                    os.unlink(tmp)
+                    return data if data else None
+                except OSError:
+                    pass
+    return None
+
+
+def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int) -> list[bytes]:
+    """Resize cover art to (w, h), quantize to 256 colors (byte-swapped RGB565 palette), return 0xFC HID packets."""
+    import io
+    from PIL import Image
+    img = Image.open(io.BytesIO(img_bytes)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+    q = img.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+    raw_pal = q.getpalette() or [0] * 768
+    pal_bytes = bytearray(512)
+    for i in range(min(256, len(raw_pal) // 3)):
+        r, g, b = raw_pal[i * 3], raw_pal[i * 3 + 1], raw_pal[i * 3 + 2]
+        rgb565 = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+        struct.pack_into(">H", pal_bytes, i * 2, rgb565)
+    pix = bytes(q.getdata())
+    pkts = []
+    pkts.append(struct.pack("<BBBBHHB", 0xFC, 0x01, w, h, len(pal_bytes), len(pix), gen & 0xFF).ljust(REPORT, b"\x00"))
+    for off in range(0, len(pal_bytes), 27):
+        chunk = pal_bytes[off:off + 27]
+        pkts.append(struct.pack("<BBHB", 0xFC, 0x02, off, len(chunk)) + bytes(chunk).ljust(27, b"\x00"))
+    for off in range(0, len(pix), 27):
+        chunk = pix[off:off + 27]
+        pkts.append(struct.pack("<BBHB", 0xFC, 0x03, off, len(chunk)) + chunk.ljust(27, b"\x00"))
+    pkts.append(struct.pack("<BBB", 0xFC, 0x04, gen & 0xFF).ljust(REPORT, b"\x00"))
+    return pkts
+
+
 class Stats:
     """Latest values; slow sources are refreshed by a background thread so the 1 s packet loop never blocks."""
 
@@ -500,6 +566,7 @@ class Stats:
         self.mic_muted, self.media = False, 0
         self.texts = {s["id"]: "" for s in slots}
         self.slots = slots
+        self.media_title = ""
         self._cpu, self._net = Cpu(), None
         self._due: dict[int, float] = {}
         self._wake = threading.Event()
@@ -543,6 +610,9 @@ class Stats:
             if now >= next_media:
                 next_media = now + 2.0
                 cur_media_text, mstate, mpos = media_info()
+                if cur_media_text != self.media_title:
+                    self.media_title = cur_media_text
+                    changed = True
                 if mstate != self.media or mpos != self.media_pos:
                     self.media, self.media_pos = mstate, mpos
                     changed = True
@@ -653,6 +723,9 @@ def main() -> int:
         return 0
 
     fd, handle, dev, warned, last_text, sent_at = None, None, None, False, {}, {}
+    cover_wh: tuple[int, int] = (0, 0)
+    cover_title = ""
+    cover_gen = 0
     while True:
         try:
             if fd is None and handle is None:
@@ -678,6 +751,8 @@ def main() -> int:
                         continue
                     fd = os.open(dev, os.O_RDWR)
                 last_text.clear()
+                cover_title = ""
+                cover_wh = (0, 0)
                 print(f"connected: {dev}", flush=True)
             stats.tick()
             pkt = stats_packet(time.localtime(), stats)
@@ -690,13 +765,24 @@ def main() -> int:
             if supported:
                 warned = False
                 now = time.monotonic()
+                def _xfer(p: bytes, timeout: float = 0.2):
+                    return handle.exchange(p, timeout=timeout) if handle else exchange(fd, p, timeout=timeout)
+                if cover_wh == (0, 0):
+                    crep = _xfer(b"\xFC\x00" + b"\x00" * 30, timeout=0.15)
+                    if crep and len(crep) >= 4 and crep[0] == 0xFC and crep[1] == 0xAC and crep[2] > 0:
+                        cover_wh = (crep[2], crep[3])
+                    else:
+                        cover_wh = (-1, -1)
+                if cover_wh[0] > 0 and stats.media_title and stats.media_title != cover_title:
+                    cover_title = stats.media_title
+                    raw = fetch_cover_bytes()
+                    if raw:
+                        cover_gen = (cover_gen + 1) & 0xFF
+                        for cpkt in encode_cover_packets(raw, cover_wh[0], cover_wh[1], cover_gen):
+                            _xfer(cpkt, timeout=0.2)
                 for sid, text in list(stats.texts.items()):  # resend periodically so a rebooted half catches up
                     if text != last_text.get(sid) or now - sent_at.get(sid, 0) > 10:
-                        tpkt = text_packet(sid, text)
-                        if handle:
-                            handle.exchange(tpkt, timeout=0.2)
-                        else:
-                            exchange(fd, tpkt, timeout=0.2)
+                        _xfer(text_packet(sid, text), timeout=0.2)
                         last_text[sid], sent_at[sid] = text, now
             elif reply and not warned:
                 print("keyboard firmware doesn't use the companion yet: add a Clock / PC stat / Companion text element in the studio, "

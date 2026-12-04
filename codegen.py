@@ -60,7 +60,7 @@ MOD_MASKS = {"shift": "MOD_MASK_SHIFT", "ctrl": "MOD_MASK_CTRL", "alt": "MOD_MAS
 OS_KEYS = ("macos", "ios", "windows", "linux", "unsure")
 OS_DEFAULT = {"macos": "MacOS", "ios": "Apple", "windows": "Windows", "linux": "Linux", "unsure": "Unsure"}
 ALIGN = {"left": 0, "center": 1, "right": 2}
-TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock", "ptext", "ring", "aclock", "encoder", "keymap")
+TYPES = ("text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "clock", "ptext", "ring", "aclock", "encoder", "keymap", "cover")
 TEXTLIKE = ("text", "value", "layername", "lock", "os", "rgbmode", "clock", "ptext", "encoder")
 
 # clock format tokens (longest first, same regex in index.html); [literal] escapes letters
@@ -579,6 +579,12 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
             n["every"] = _int(el.get("every"), 1, 50, 1)
         else:
             n["filled"] = bool(el.get("filled", True))
+    elif t == "cover":
+        n["w"] = _int(el.get("w"), 16, 64, 48)
+        n["h"] = _int(el.get("h"), 16, 64, n["w"])
+        n["x"] = _int(el.get("x"), 0, LCD_W - n["w"], 0)
+        n["y"] = _int(el.get("y"), 0, LCD_H - n["h"], 0)
+        n["border"] = _color(el.get("border"), "#232a38")
     elif t == "image":
         asset = el.get("asset")
         if asset not in images:
@@ -702,6 +708,110 @@ static bool live_hid_rx(uint8_t *data, uint8_t length);
 static void studio_live_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out);
 static void studio_live_send(void);
 #endif
+#ifdef STUDIO_COVER_ENABLE
+typedef struct {{
+    uint8_t  kind;
+    uint16_t off;
+    uint8_t  len;
+    uint8_t  data[24];
+}} studio_cover_t;
+static uint16_t cover_pal[256];
+static uint8_t  cover_pix[4096];
+static uint8_t  cover_w, cover_h, cover_gen;
+static bool     cover_ready;
+static bool     cover_dirty_slave;
+static uint16_t cover_slave_off;
+static uint8_t  cover_slave_phase;
+
+static bool cover_hid_rx(uint8_t *data, uint8_t length) {{
+    if (length < 2) return false;
+    if (data[1] == 0) {{
+        data[2] = STUDIO_COVER_W;
+        data[3] = STUDIO_COVER_H;
+        data[4] = cover_gen;
+        return true;
+    }}
+    if (data[1] == 1 && length >= 9) {{
+        cover_ready = false;
+        cover_w = data[2] <= 64 ? data[2] : 64;
+        cover_h = data[3] <= 64 ? data[3] : 64;
+        cover_gen = data[8];
+        return true;
+    }}
+    if (data[1] == 2 && length >= 5) {{
+        uint16_t off = data[2] | ((uint16_t)data[3] << 8);
+        uint8_t  len = data[4];
+        if (len <= 27 && off + len <= sizeof(cover_pal)) memcpy(((uint8_t *)cover_pal) + off, data + 5, len);
+        return true;
+    }}
+    if (data[1] == 3 && length >= 5) {{
+        uint16_t off = data[2] | ((uint16_t)data[3] << 8);
+        uint8_t  len = data[4];
+        if (len <= 27 && off + len <= sizeof(cover_pix)) memcpy(cover_pix + off, data + 5, len);
+        return true;
+    }}
+    if (data[1] == 4 && length >= 3) {{
+        cover_gen = data[2];
+        cover_ready = (cover_w > 0 && cover_h > 0);
+        cover_dirty_slave = cover_ready;
+        cover_slave_phase = 0;
+        cover_slave_off = 0;
+        return true;
+    }}
+    return false;
+}}
+
+static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {{
+    if (in_len != sizeof(studio_cover_t)) return;
+    const studio_cover_t *p = in;
+    if (p->kind == 0) {{
+        cover_ready = false;
+        cover_w = p->data[0];
+        cover_h = p->data[1];
+        cover_gen = p->data[2];
+    }} else if (p->kind == 1 && p->len <= 24 && p->off + p->len <= sizeof(cover_pal)) {{
+        memcpy(((uint8_t *)cover_pal) + p->off, p->data, p->len);
+    }} else if (p->kind == 2 && p->len <= 24 && p->off + p->len <= sizeof(cover_pix)) {{
+        memcpy(cover_pix + p->off, p->data, p->len);
+    }} else if (p->kind == 3) {{
+        cover_gen = p->data[0];
+        cover_ready = (cover_w > 0 && cover_h > 0);
+    }}
+}}
+
+static bool studio_cover_send(void) {{
+    if (!cover_dirty_slave) return false;
+    studio_cover_t pkt = {{0}};
+    if (cover_slave_phase == 0) {{
+        pkt.kind = 0;
+        pkt.data[0] = cover_w; pkt.data[1] = cover_h; pkt.data[2] = cover_gen;
+        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) {{ cover_slave_phase = 1; cover_slave_off = 0; }}
+    }} else if (cover_slave_phase == 1) {{
+        uint16_t rem = sizeof(cover_pal) - cover_slave_off;
+        uint8_t  n = rem > 24 ? 24 : (uint8_t)rem;
+        pkt.kind = 1; pkt.off = cover_slave_off; pkt.len = n;
+        memcpy(pkt.data, ((const uint8_t *)cover_pal) + cover_slave_off, n);
+        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) {{
+            cover_slave_off += n;
+            if (cover_slave_off >= sizeof(cover_pal)) {{ cover_slave_phase = 2; cover_slave_off = 0; }}
+        }}
+    }} else if (cover_slave_phase == 2) {{
+        uint16_t total = (uint16_t)cover_w * cover_h;
+        uint16_t rem = total > cover_slave_off ? total - cover_slave_off : 0;
+        uint8_t  n = rem > 24 ? 24 : (uint8_t)rem;
+        pkt.kind = 2; pkt.off = cover_slave_off; pkt.len = n;
+        if (n) memcpy(pkt.data, cover_pix + cover_slave_off, n);
+        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) {{
+            cover_slave_off += n;
+            if (cover_slave_off >= total) cover_slave_phase = 3;
+        }}
+    }} else {{
+        pkt.kind = 3; pkt.data[0] = cover_gen;
+        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) cover_dirty_slave = false;
+    }}
+    return true;
+}}
+#endif
 
 // companion packets (32 bytes), data[0] = 0x{HID_ID:02X}:
 //   type 1: [id, 1, flags, year lo, year hi, month, day, wday, hour, min, sec, cpu%, ram%, temp C, vol%, mic muted,
@@ -711,6 +821,16 @@ void raw_hid_receive_kb(uint8_t *data, uint8_t length) {{
 #ifdef STUDIO_LIVE_ENABLE
     if (length >= 2 && data[0] == 0xFD) {{
         if (live_hid_rx(data, length)) {{
+            data[1] = 0xAC;
+            return;
+        }}
+        data[0] = id_unhandled;
+        return;
+    }}
+#endif
+#ifdef STUDIO_COVER_ENABLE
+    if (length >= 2 && data[0] == 0xFC) {{
+        if (cover_hid_rx(data, length)) {{
             data[1] = 0xAC;
             return;
         }}
@@ -803,6 +923,9 @@ void keyboard_post_init_user(void) {{
     live_init();
     transaction_register_rpc(STUDIO_LIVE, studio_live_slave);
 #endif
+#ifdef STUDIO_COVER_ENABLE
+    transaction_register_rpc(STUDIO_COVER, studio_cover_slave);
+#endif
 }}
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {{
@@ -859,8 +982,8 @@ void housekeeping_task_user(void) {{
     static uint8_t        rpc_turn;
     if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms, round-robin so typing never starves text/live
     last_try = timer_read32();
-    for (uint8_t step = 0; step < 4; step++) {{
-        uint8_t turn = (rpc_turn + step) & 3;
+    for (uint8_t step = 0; step < 5; step++) {{
+        uint8_t turn = (rpc_turn + step) % 5;
         if (turn == 0) {{
 #ifdef STUDIO_KEYMAP
             if (memcmp(keys_sent, keymask, sizeof(keymask)) != 0 || timer_elapsed32(keys_ok) >= 1000) {{
@@ -868,7 +991,7 @@ void housekeeping_task_user(void) {{
                     memcpy(keys_sent, keymask, sizeof(keymask));
                     keys_ok = last_try;
                 }}
-                rpc_turn = (turn + 1) & 3;
+                rpc_turn = (turn + 1) % 5;
                 return;
             }}
 #endif
@@ -878,7 +1001,7 @@ void housekeeping_task_user(void) {{
                     sent    = st;
                     last_ok = last_try;
                 }}
-                rpc_turn = (turn + 1) & 3;
+                rpc_turn = (turn + 1) % 5;
                 return;
             }}
         }} else if (turn == 2) {{
@@ -890,12 +1013,19 @@ void housekeeping_task_user(void) {{
                     if (transaction_rpc_send(STUDIO_TEXT, sizeof(t), &t)) slot_dirty &= ~(1 << i);
                     break;
                 }}
-                rpc_turn = (turn + 1) & 3;
+                rpc_turn = (turn + 1) % 5;
                 return;
             }}
-        }} else {{
+        }} else if (turn == 3) {{
 #ifdef STUDIO_LIVE_ENABLE
             studio_live_send();
+#endif
+        }} else {{
+#ifdef STUDIO_COVER_ENABLE
+            if (studio_cover_send()) {{
+                rpc_turn = (turn + 1) % 5;
+                return;
+            }}
 #endif
         }}
     }}
@@ -1148,6 +1278,13 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     if not el_inits:
         el_inits.append("{0}")
 
+    cover_els = [el for s in SIDES for el in norm["screens"][s]["elements"] if el["type"] == "cover"]
+    if cover_els:
+        L += [
+            "#define STUDIO_COVER_ENABLE 1",
+            f"#define STUDIO_COVER_W {cover_els[0]['w']}",
+            f"#define STUDIO_COVER_H {cover_els[0]['h']}",
+        ]
     L += [
         "#define STUDIO_LIVE_ENABLE 1",
         f"#define STUDIO_HASH 0x{lhash:08X}UL",
@@ -1391,7 +1528,9 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define QUANTUM_PAINTER_NUM_IMAGES {max(8, n_images)}",
         f"#define QUANTUM_PAINTER_CONCURRENT_ANIMATIONS {max(4, res['anims'])}",
         f"#define EECONFIG_USER_DATA_SIZE {live_cfg_size}",
-        "#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT, STUDIO_LIVE" + (", STUDIO_KEYS" if uses_keymap else ""),
+        "#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT, STUDIO_LIVE"
+        + (", STUDIO_KEYS" if uses_keymap else "")
+        + (", STUDIO_COVER" if cover_els else ""),
     ]
     return "\n".join(L), "\n".join(cfg) + "\n"
 
@@ -1512,6 +1651,31 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "    }",
             f"    while (drawn < want) {{ qp_setpixel(surface, px[drawn][0], px[drawn][1], {col}); drawn++; }}",
             f"    while (drawn > want) {{ drawn--; qp_setpixel(surface, px[drawn][0], px[drawn][1], {track}); }}",
+            "}",
+        ]
+    elif t == "cover":
+        bdr = qmk_hsv(el["border"])
+        B += [
+            "{",
+            "    static bool    drawn_ready;",
+            "    static uint8_t drawn_gen;",
+            "    if (force || drawn_ready != cover_ready || (cover_ready && drawn_gen != cover_gen)) {",
+            "        drawn_ready = cover_ready;",
+            "        drawn_gen   = cover_gen;",
+            "        if (cover_ready && cover_w > 0 && cover_h > 0) {",
+            "            uint16_t cw = E->w < cover_w ? E->w : cover_w;",
+            "            uint16_t ch = E->h < cover_h ? E->h : cover_h;",
+            "            qp_viewport(surface, E->x, E->y, E->x + cw - 1, E->y + ch - 1);",
+            "            for (uint16_t row = 0; row < ch; row++) {",
+            "                uint16_t line[64];",
+            "                for (uint16_t col = 0; col < cw; col++) line[col] = cover_pal[cover_pix[row * cover_w + col]];",
+            "                qp_pixdata(surface, line, cw);",
+            "            }",
+            "        } else {",
+            f"            fill(E->x, E->y, E->w, E->h, {bg});",
+            f"            qp_rect(surface, E->x, E->y, E->x + E->w - 1, E->y + E->h - 1, {bdr}, false);",
+            "        }",
+            "    }",
             "}",
         ]
     elif t == "aclock":

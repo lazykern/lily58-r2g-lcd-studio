@@ -197,6 +197,7 @@
   <select id="gridSize" title="Grid size in screen pixels" aria-label="Grid size"><option>4</option><option selected>5</option><option>8</option><option>10</option><option>15</option></select>
   <div class="sep"></div>
   <button id="buildBtn" title="Compile firmware (or use cached build) without flashing (Ctrl+Enter)">Build</button>
+  <button id="pushBtn" title="Push live layout to keyboard RAM (instant, no reflash)">Push live</button>
   <button class="primary" id="flashBtn" title="Build current layout (instant if cached) and flash to keyboard">Build &amp; Flash…</button>
   <button id="companionBtn" title="PC companion setup &amp; status">Companion</button>
   <button class="danger" id="stockBtn" title="Remove the custom display and rebuild the factory firmware">Restore stock</button>
@@ -464,7 +465,7 @@ const S = {
     temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0,
     slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""], down: new Set(), keyUp: {}, hold: false },
   graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null,
-  building: false, lastBuild: null,
+  building: false, lastBuild: null, simOpen: false,
 };
 
 // accent colour: the RGB lighting (default), one fixed colour, or one per layer (mirrors codegen._accent)
@@ -488,10 +489,10 @@ const SOURCES = { wpm: "WPM", peakwpm: "Peak WPM", keys: "Keys pressed", uptime:
 const MAXED = new Set(["wpm", "peakwpm", "keys", "netdown", "netup", "uptime"]); // sources whose 100% point is configurable
 const HOST_SOURCES = new Set(["cpu", "ram", "temp", "vol", "mediapos", "netdown", "netup"]);
 const HOST_LOCKS = new Set(["micmute", "playing", "paused"]);
-const PALETTE_PC = new Set(["ptext", "clock", "aclock"]);
+const PALETTE_PC = new Set(["ptext", "clock", "aclock", "cover"]);
 function needsCompanion(el) {
   if (!el || el.hidden) return false;
-  if (el.type === "ptext" || el.type === "aclock") return true;
+  if (el.type === "ptext" || el.type === "aclock" || el.type === "cover") return true;
   if (el.type === "clock" && el.clockSrc !== "uptime") return true;
   if (el.type === "lock" && HOST_LOCKS.has(el.lock)) return true;
   if (["value", "ring", "bar", "graph"].includes(el.type) && HOST_SOURCES.has(el.source)) return true;
@@ -662,6 +663,7 @@ const TYPES = {
   bar: { label: "Bar", ic: "▬", make: () => ({ source: "wpm", max: 150, x: 10, y: 100, w: 115, h: 12, color: "accent", outline: true, direction: "right" }) },
   graph: { label: "Graph", ic: "∿", make: () => ({ source: "wpm", max: 150, x: 0, y: 100, w: 135, h: 50, color: "accent", every: 1 }) },
   rect: { label: "Shape", ic: "□", make: () => ({ x: 10, y: 100, w: 115, h: 2, color: "#ffffff", filled: true }) },
+  cover: { label: "Cover art", ic: "♫", make: () => ({ x: 43, y: 80, w: 48, h: 48, border: "#232a38" }) },
   image: { label: "Image / GIF", ic: "▣", make: null },
 };
 
@@ -712,6 +714,9 @@ function clampEl(el) {
       const g = keymapGeometry(el.pitch, el.gap); el.w = g.w; el.h = g.h;
       el.x = clampI(el.x, 0, W - g.w, Math.floor((W - g.w) / 2)); el.y = clampI(el.y, 0, H - g.h, 0); break;
     }
+    case "cover":
+      el.w = clampI(el.w, 16, 64, 48); el.h = clampI(el.h, 16, 64, el.w);
+      el.x = clampI(el.x, 0, W - el.w, 0); el.y = clampI(el.y, 0, H - el.h, 0); break;
     case "ring": case "aclock": {
       const w0 = clampI(el.w, 8, W, 60), h0 = clampI(el.h, 8, W, w0);
       let d = Math.min(w0, h0);
@@ -1025,6 +1030,21 @@ function drawEl(R, el, scr) {
       if (el.filled) R.fill(el.x, el.y, el.w, el.h, col); else R.outline(el.x, el.y, el.w, el.h, col);
       return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
     }
+    case "cover": {
+      const bdr = hsvOf(el.border || "#232a38");
+      if (S.sim.host && (S.sim.playing || S.sim.paused)) {
+        for (let py = 0; py < el.h; py++) for (let px = 0; px < el.w; px++) {
+          const r = Math.round(30 + (px / el.w) * 180), g = Math.round(60 + (py / el.h) * 120), b = 180;
+          const d = Math.hypot(px - el.w / 2, py - el.h / 2);
+          const v = d < el.w * 0.14 ? 20 : d < el.w * 0.34 ? 40 : 255;
+          R.fillRgb(el.x + px, el.y + py, 1, 1, v === 255 ? [r, g, b] : [v, v, v]);
+        }
+      } else {
+        R.fill(el.x, el.y, el.w, el.h, bg);
+      }
+      R.outline(el.x, el.y, el.w, el.h, bdr);
+      return { box: { x: el.x, y: el.y, w: el.w, h: el.h }, notes };
+    }
     case "image": {
       const info = S.images[el.asset];
       if (!info) { notes.push("image file missing"); return { box: { x: el.x, y: el.y, w: el.w || 20, h: el.h || 20 }, notes }; }
@@ -1078,7 +1098,7 @@ function applyZoom() {
   renderScreens();
 }
 
-const RESIZABLE = new Set(["image", "rect", "bar", "graph", "ring", "aclock"]);
+const RESIZABLE = new Set(["image", "rect", "bar", "graph", "ring", "aclock", "cover"]);
 const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
 const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 // handle centers in overlay css px, pinned inside the overlay so huge images stay resizable
@@ -1592,6 +1612,7 @@ const FIELDS = {
     ["shape", "Shape", "select", { options: { gauge: "Gauge (270°)", full: "Full circle", half: "Half (180°)" } }], ["diam"],
     ["thickness", "Thickness", "num", { min: 1, max: 67 }], ["color", "Color", "color"], ["track", "Track", "color"]],
   aclock: [["diam"], ["seconds", "Second hand", "bool"], ["color", "Hands", "color"], ["secColor", "Seconds", "color"], ["tickColor", "Face", "color"]],
+  cover: [["border", "Border", "color"]],
   value: [["source", "Shows", "source"], ["template", "Template", "text", { hint: "{} is replaced by the value", primary: true }], ["percent", "As percent", "bool"],
     ["max", "Max (100%)", "num", { min: 1, max: 100000, when: (el) => MAXED.has(el.source) }], ["font"], ["align"], ["color", "Color", "color"]],
   layer: [["mode", "Shows", "select", { options: { all: "A cell per layer", current: "Current layer only" } }],
@@ -1907,7 +1928,13 @@ function fontSelect(cur, onchange) {
 function renderSim() {
   const p = $("#simPanel"); p.innerHTML = "";
   const acc = cssRgb(hsvToRgb(accentHsv()));
-  p.append(h("h3", {}, "Simulate keyboard state"));
+  const hdr = h("h3", { style: "cursor:pointer;display:flex;justify-content:space-between;align-items:center", role: "button", tabindex: "0",
+    "aria-expanded": String(S.simOpen),
+    onclick: () => { S.simOpen = !S.simOpen; renderSim(); },
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); S.simOpen = !S.simOpen; renderSim(); } } },
+    h("span", {}, "Simulate keyboard state"), h("span", { style: "color:var(--muted)" }, S.simOpen ? "▾" : "▸"));
+  p.append(hdr);
+  if (!S.simOpen) return;
   const slider = (k, label, max, fmt = (v) => v) => {
     const out = h("output", {}, fmt(S.sim[k]));
     return h("div", { class: "field" }, h("span", {}, label), h("input", { type: "range", min: 0, max, value: S.sim[k], "aria-label": label, oninput: (e) => { S.sim[k] = +e.target.value; out.textContent = fmt(S.sim[k]); if (k === "hue" || k === "sat") $("#accSw").style.background = cssRgb(hsvToRgb(accentHsv())); scheduleRenderScreens(); } }), out);
@@ -2048,6 +2075,7 @@ function renderBuildPanel() {
       status(res.saved ? `Saved ${res.count} element(s) to keyboard EEPROM.` : `Live updated ${res.count} element(s) (RAM preview).`, "ok");
     } catch (err) { status(err.message, "err"); }
   };
+  window._liveAct = liveAct;
   p.append(field("Live HID", h("div", { class: "row" },
     h("button", { title: "Update positions, colors, compiled fonts, dim & sleep on the keyboard without reflashing", onclick: () => liveAct("push") }, "Push live"),
     h("button", { title: "Save live layout to keyboard EEPROM so it persists across reboots", onclick: () => liveAct("save") }, "Save EEPROM"))));
@@ -2574,7 +2602,7 @@ function wire() {
   $("#undoBtn").onclick = undo; $("#redoBtn").onclick = redo;
   $("#gridOn").onchange = (e) => { S.grid.on = e.target.checked; saveGrid(); SIDES.forEach(drawOverlay); };
   $("#gridSize").onchange = (e) => { S.grid.size = +e.target.value; saveGrid(); SIDES.forEach(drawOverlay); };
-  $("#buildBtn").onclick = doBuild; $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
+  $("#buildBtn").onclick = doBuild; $("#pushBtn").onclick = () => window._liveAct?.("push"); $("#flashBtn").onclick = doFlash; $("#stockBtn").onclick = doStock;
   $("#fileBtn").onclick = (e) => { e.stopPropagation(); $("#ctxMenu") ? closeMenu() : fileMenu(); };
   $("#layoutsClose").onclick = () => $("#layoutsDlg").close(); $("#layoutSave").onclick = saveLayoutAs;
   $("#layoutName").onkeydown = (e) => { if (e.key === "Enter") saveLayoutAs(); };
