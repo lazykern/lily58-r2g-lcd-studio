@@ -137,6 +137,7 @@ async function openBuilds() {
 }
 
 let flashPoll = null;
+const FLASH_RUNNING = new Set(["backup", "waiting", "copying", "verifying", "restoring"]);
 async function openFlash(buildId = null, meta = null) {
   S.flashBuild = buildId;
   $("#flashTitle").textContent = buildId ? "Flash an older build" : "Build & Flash current layout";
@@ -149,7 +150,8 @@ async function openFlash(buildId = null, meta = null) {
   $("#flashCancel").hidden = true;
   $("#flashDlg").showModal();
   const st = await api("GET", "/api/flash/status").catch(() => null);
-  if (st && (st.state === "waiting" || st.state === "copying")) trackFlash(); // a flash is already running
+  $("#flashVialUnlock").hidden = true;
+  if (st && FLASH_RUNNING.has(st.state)) trackFlash(); // a flash is already running
 }
 async function startFlash(halves) {
   try {
@@ -159,7 +161,8 @@ async function startFlash(halves) {
       $("#flashBoth").disabled = $("#flashOne").disabled = true;
       await saveNow();
     }
-    await api("POST", "/api/flash", S.flashBuild ? { build: S.flashBuild, halves } : { layout: S.doc, halves });
+    const vialBackup = $("#flashVial").checked;
+    await api("POST", "/api/flash", S.flashBuild ? { build: S.flashBuild, halves, vialBackup } : { layout: S.doc, halves, vialBackup });
     trackFlash();
   } catch (e) {
     $("#flashBoth").disabled = $("#flashOne").disabled = false; $("#flashSpin").style.display = "none";
@@ -175,7 +178,8 @@ function trackFlash() {
     const st = await api("GET", "/api/flash/status").catch(() => null); if (!st) return;
     $("#flashMsg").textContent = st.message;
     box.className = "flashbox" + (st.state === "done" ? " ok" : st.state === "error" ? " err" : "");
-    const running = st.state === "waiting" || st.state === "copying";
+    const running = FLASH_RUNNING.has(st.state);
+    $("#flashVialUnlock").hidden = !(st.state === "done" && st.vialUnlock);
     cancelBtn.hidden = st.state !== "waiting";
     cancelBtn.disabled = false;
     busy(running);
@@ -188,6 +192,20 @@ function trackFlash() {
   tick(); flashPoll = setInterval(tick, 400);
 }
 async function doFlash() { openFlash(null); }
+async function vialAct(kind, unlock = false) {
+  try {
+    if (kind === "backup") { const r = await api("POST", "/api/vial/backup"); status(`Vial keymap backed up (${r.name}).`, "ok"); return; }
+    let r = await api("POST", "/api/vial/restore", { unlock });
+    if (!unlock && r.skipped.length) {
+      if (!await confirmDlg("Unlock Vial to finish?", `${r.skipped.join(", ")} can only be written while Vial is unlocked. After clicking OK, hold the two top-left keys of the left half until it finishes (up to 30 s).`)) {
+        status(`Vial keymap restored except ${r.skipped.join(", ")}.`, "err"); return;
+      }
+      status("Hold the two top-left keys of the left half…", "");
+      r = await api("POST", "/api/vial/restore", { unlock: true });
+    }
+    status(r.changed.length ? (r.remaining.length ? `Restored, but still different: ${r.remaining.join(", ")}.` : `Vial keymap restored (${r.changed.join(", ")}).`) : "Vial keymap already matches the backup.", r.remaining.length ? "err" : "ok");
+  } catch (e) { status("Vial " + kind + " failed: " + e.message, "err"); }
+}
 async function doStock() {
   if (!await confirmDlg("Restore stock display?", "Removes the custom display code from the keymap and rebuilds the factory Mechboards firmware. Your layout here is kept.")) return;
   status("Restoring stock firmware…", "busy");

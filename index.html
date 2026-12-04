@@ -115,10 +115,12 @@
 <dialog id="flashDlg">
   <h2 id="flashTitle">Flash firmware</h2>
   <div id="flashBody" class="muted" style="margin-bottom:12px"></div>
-  <div id="flashProgress" class="flashbox" hidden>
+  <label title="Before flashing, read the keymap, macros, combos, tap dance, key overrides and QMK settings from the plugged-in half; afterwards put back anything the new firmware reset"><input type="checkbox" id="flashVial" checked> Back up the Vial keymap and restore it if the flash resets it</label>
+  <div id="flashProgress" class="flashbox" hidden style="margin-top:10px">
     <div class="spin" id="flashSpin"></div><div id="flashMsg"></div>
   </div>
   <div class="row" style="justify-content:flex-end;margin-top:14px">
+    <button id="flashVialUnlock" hidden title="Macros and Bootloader keys can only be written while Vial is unlocked">Restore with unlock…</button>
     <button id="flashCancel" hidden>Cancel</button>
     <button id="flashOne">One half only</button>
     <button id="flashBoth" class="primary">Flash both halves</button>

@@ -48,7 +48,7 @@ DEFAULT_SLOTS = [{"id": 0, "builtin": "media", "every": 2}]
 # --------------------------------------------------------------------------------------------------------------------
 # discovery + HID
 
-def _open_mac_hid(vid: int, pid: int):
+def _open_mac_hid(vid: int, pid: int, any_reply: bool = False):
     """Open the raw HID interface (usage page 0xFF60) on macOS via IOKit, stdlib ctypes only."""
     cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
@@ -139,7 +139,7 @@ def _open_mac_hid(vid: int, pid: int):
 
     def on_report(_ctx, _res, _sender, _rtype, _rid, report_ptr, report_len):
         data = bytes(report_ptr[:report_len])
-        if data[:1] in (bytes([HID_ID]), b"\xfc", b"\xfd", b"\xff"):
+        if any_reply or data[:1] in (bytes([HID_ID]), b"\xfc", b"\xfd", b"\xff"):
             replies.append(data)
             cf.CFRunLoopStop(run_loop)
 
@@ -164,7 +164,7 @@ def _open_mac_hid(vid: int, pid: int):
             deadline = time.monotonic() + timeout
             while not replies and (left := deadline - time.monotonic()) > 0:
                 cf.CFRunLoopRunInMode(mode, min(left, 0.05), True)
-            return next((reply for reply in replies if reply[:1] in (data[:1], b"\xff")), None)
+            return next((reply for reply in replies if any_reply or reply[:1] in (data[:1], b"\xff")), None)
 
         def close(self):
             iokit.IOHIDDeviceUnscheduleFromRunLoop(device, run_loop, mode)
@@ -270,7 +270,7 @@ def find_device(vid: int = VID, pid: int = PID) -> str | None:
     return None
 
 
-def exchange(fd: int, data: bytes, timeout: float = 0.5) -> bytes | None:
+def exchange(fd: int, data: bytes, timeout: float = 0.5, any_reply: bool = False) -> bytes | None:
     os.write(fd, b"\0" + data)  # leading 0 = report id (raw HID uses unnumbered reports)
     deadline = time.monotonic() + timeout
     while (left := deadline - time.monotonic()) > 0:
@@ -278,7 +278,7 @@ def exchange(fd: int, data: bytes, timeout: float = 0.5) -> bytes | None:
         if not r:
             break
         reply = os.read(fd, 64)
-        if reply[:1] in (data[:1], b"\xff"):  # ignore unrelated VIA traffic
+        if any_reply or reply[:1] in (data[:1], b"\xff"):  # ignore unrelated VIA traffic
             return reply
     return None
 

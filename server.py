@@ -58,6 +58,7 @@ from PIL import Image, ImageSequence  # noqa: E402
 
 import codegen
 import qff
+import vialkeep
 
 STUDIO_DIR = Path(__file__).resolve().parent
 DATA_DIR = STUDIO_DIR / "data"
@@ -484,6 +485,25 @@ def build(layout: dict, wait: bool = True, force: bool = False) -> dict:
         return _build(layout, cache_key=_layout_cache_key(layout))
 
 
+# vial-qmk sources that decide how Vial's EEPROM data is laid out and what its keycodes mean; with the git HEAD they key
+# the fingerprint that lets a new studio build keep the Vial keymap (codegen.VIA_KEEP_C)
+QMK_EEPROM_SOURCES = ("quantum/nvm/eeprom/nvm_dynamic_keymap.c", "quantum/nvm/eeprom/nvm_eeprom_eeconfig_internal.h",
+                      "quantum/nvm/eeprom/nvm_eeprom_via_internal.h", "quantum/via.h", "quantum/via.c", "quantum/vial.h",
+                      "quantum/vial.c", "quantum/qmk_settings.h", "quantum/qmk_settings.c", "quantum/keycodes.h",
+                      "quantum/dynamic_keymap.c", "quantum/dynamic_keymap.h")
+
+
+def qmk_eeprom_fingerprint(home: Path | None = None) -> int:
+    home = home or QMK_HOME
+    h = hashlib.sha1()
+    head = subprocess.run(["git", "-C", str(home), "rev-parse", "HEAD"], capture_output=True, text=True)
+    h.update(head.stdout.strip().encode())
+    for rel in QMK_EEPROM_SOURCES:
+        p = home / rel
+        h.update(rel.encode() + b"\0" + (p.read_bytes() if p.exists() else b"-") + b"\0")
+    return int.from_bytes(h.digest()[:4], "little")
+
+
 def _open_kb_hid():
     from companion import lily58_lcd_companion as comp
     ser = comp.open_serial(comp.VID, comp.PID)
@@ -685,6 +705,7 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
     manifest_path.write_text(json.dumps(new_manifest, sort_keys=True))
 
     c_src, cfg_block = codegen.generate(norm, fonts, image_syms)
+    cfg_block += f"\n#define STUDIO_QMK_FP 0x{qmk_eeprom_fingerprint():08X}UL\n"
     ensure_backups()
 
     def _write_if_changed(p: Path, txt: str) -> None:
@@ -821,6 +842,124 @@ def find_rp2_drive(timeout: float = 60) -> Path | None:
     return None
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Vial keymap backup (raw HID only: the virtual serial port reaches the studio handler, not VIA/Vial)
+
+def _open_vial():
+    from companion import lily58_lcd_companion as comp
+    if sys.platform == "darwin":
+        dev = comp._open_mac_hid(comp.VID, comp.PID, any_reply=True)
+        return (lambda pkt: dev.exchange(pkt, 1.0), dev.close) if dev else (None, None)
+    path = comp.find_device(comp.VID, comp.PID)
+    if not path:
+        return None, None
+    fd = os.open(path, os.O_RDWR)
+    return (lambda pkt: comp.exchange(fd, pkt, 1.0, any_reply=True)), lambda: os.close(fd)
+
+
+def _kb_on_usb() -> bool:
+    from companion import lily58_lcd_companion as comp
+    if sys.platform == "darwin":
+        out = subprocess.run(["ioreg", "-p", "IOUSB", "-l", "-w", "0"], capture_output=True, text=True).stdout
+        return f'"idVendor" = {comp.VID}' in out and f'"idProduct" = {comp.PID}' in out
+    for d in Path("/sys/bus/usb/devices").glob("*"):
+        try:
+            if int((d / "idVendor").read_text(), 16) == comp.VID and int((d / "idProduct").read_text(), 16) == comp.PID:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+VIAL_BUSY = "Another app (usually Vial.app) has the keyboard open, so the Vial keymap can't be read. Quit Vial and retry"
+
+
+def vial_store() -> vialkeep.Store:
+    return vialkeep.Store(DATA_DIR / "vial-backups")
+
+
+def vial_read() -> dict | None:
+    """Current Vial data of the connected half, or None when no keyboard is reachable."""
+    xfer, close = _open_vial()
+    if xfer is None:
+        if _kb_on_usb():
+            raise vialkeep.VialError(VIAL_BUSY)
+        return None
+    try:
+        return vialkeep.read_all(vialkeep.Vial(xfer), *vialkeep.geometry(QMK_HOME / "keyboards" / KEYBOARD / "keyboard.json"))
+    finally:
+        close()
+
+
+def vial_backup_now() -> dict:
+    b = vial_read()
+    if b is None:
+        raise vialkeep.VialError("Keyboard not reachable over raw HID (plugged in? running a Vial firmware?)")
+    p = vial_store().save(b)
+    return {"ok": True, "name": p.name, "time": b["time"]}
+
+
+def vial_restore(name: str | None = None, unlock: bool = False, on_wait=None) -> dict:
+    found = vial_store().load(name)
+    if not found:
+        raise ValueError("No Vial backup saved yet.")
+    path, want = found
+    xfer, close = _open_vial()
+    if xfer is None:
+        raise vialkeep.VialError(VIAL_BUSY + "." if _kb_on_usb() else "Keyboard not reachable over raw HID.")
+    try:
+        v = vialkeep.Vial(xfer)
+        cur = vialkeep.read_all(v, want["rows"], want["cols"], want["encoders"])
+        res = vialkeep.restore(v, cur, want, allow_unlock=unlock, on_wait=on_wait)
+        if res["writes"]:
+            after = vialkeep.read_all(v, want["rows"], want["cols"], want["encoders"])
+            res["remaining"] = vialkeep.diff(after, want)["changed"]
+        else:
+            res["remaining"] = list(res["skipped"])
+        return {"ok": True, "name": path.name, **res}
+    finally:
+        close()
+
+
+def vial_status() -> dict:
+    files = vial_store().list()
+    return {"backups": [p.name for p in files[:10]], "last": files[0].name if files else None}
+
+
+def _vial_after_flash(backup: dict) -> str:
+    """Wait for the keyboard to come back, then put back whatever the new firmware reset."""
+    _fs(state="verifying", message="Waiting for the keyboard to reconnect to check the Vial keymap...")
+    deadline, busy = time.monotonic() + VIAL_RECONNECT, False
+    while time.monotonic() < deadline and not flash_cancel.is_set():
+        try:
+            cur = vial_read()
+        except OSError as exc:
+            cur, busy = None, VIAL_BUSY in str(exc)
+        if cur is not None:
+            try:
+                d = vialkeep.diff(cur, backup)
+            except vialkeep.VialError as exc:
+                return f" Vial keymap not compared ({exc}); your backup is {vial_store().list()[0].name}."
+            if not d["changed"]:
+                return " Vial keymap kept."
+            _fs(state="restoring", message=f"Firmware reset the Vial data ({', '.join(d['changed'])}); restoring the backup...")
+            try:
+                res = vial_restore()
+            except Exception as exc:  # noqa: BLE001 -- the flash itself worked
+                return f" Restoring the Vial backup failed ({exc}); use Vial keymap → Restore to retry."
+            if res["skipped"]:
+                flash_state["vialUnlock"] = True
+                return (f" Vial keymap restored, except {', '.join(res['skipped'])}: those need Vial unlocked. "
+                        f"Click Restore with unlock and {vialkeep.UNLOCK_HINT}.")
+            return " Vial keymap restored from the backup."
+        time.sleep(1.0)
+    if busy:
+        return (" Vial.app grabbed the keyboard after it rebooted, so the Vial keymap wasn't checked: quit Vial and use "
+                "Vial keymap → Restore (it only writes what differs).")
+    return " Keyboard didn't reconnect, so the Vial keymap wasn't checked. Plug it in and use Vial keymap → Restore if anything changed."
+
+
+VIAL_RECONNECT = float(os.environ.get("LCDSTUDIO_VIAL_RECONNECT", "60"))
 FLASH_TIMEOUT = float(os.environ.get("LCDSTUDIO_FLASH_TIMEOUT", "120"))
 flash_state = {"state": "idle", "step": 0, "steps": 0, "message": ""}
 flash_lock = threading.Lock()
@@ -836,10 +975,22 @@ def cancel_flash() -> dict:
     return {"ok": True}
 
 
-def _flash_job(uf2: Path, halves: int) -> None:
+def _flash_job(uf2: Path, halves: int, vial_backup: bool = True) -> None:
     """Copy `uf2` to each half in turn. After a copy the RP2040 reboots and its drive vanishes; only then do we wait
     for the next half, so the first half's still-mounted drive can't be mistaken for the second."""
     try:
+        backup, note = None, ""
+        if vial_backup:
+            _fs(state="backup", message="Backing up the Vial keymap...")
+            try:
+                backup = vial_read()
+            except OSError as exc:
+                raise RuntimeError(f"Nothing was flashed: {exc}. Or untick the backup option to flash anyway "
+                                   "(Vial's File → Save current layout is the manual backup).") from exc
+            if backup is None:
+                note = " (No Vial backup: keyboard wasn't reachable before flashing.)"
+            else:
+                vial_store().save(backup)
         for i in range(1, halves + 1):
             if flash_cancel.is_set():
                 _fs(state="cancelled", message="Flash cancelled.")
@@ -866,14 +1017,16 @@ def _flash_job(uf2: Path, halves: int) -> None:
             deadline = time.monotonic() + 30
             while drive.exists() and time.monotonic() < deadline:
                 time.sleep(0.3)
-        _fs(state="done", message=f"Flashed {halves} half{'ves' if halves > 1 else ''}. Done.")
+        if backup is not None:
+            note = _vial_after_flash(backup)
+        _fs(state="done", message=f"Flashed {halves} half{'ves' if halves > 1 else ''}.{note}")
     except Exception as exc:  # noqa: BLE001 -- shown in the UI
         _fs(state="error", message=str(exc))
     finally:
         flash_lock.release()
 
 
-def start_flash(build_id: str | None = None, halves: int = 2) -> None:
+def start_flash(build_id: str | None = None, halves: int = 2, vial_backup: bool = True) -> None:
     uf2 = UF2_PATH
     if build_id:
         if not ID_BUILD.match(build_id) or not (BUILDS_DIR / f"{build_id}.uf2").exists():
@@ -884,8 +1037,9 @@ def start_flash(build_id: str | None = None, halves: int = 2) -> None:
     if not flash_lock.acquire(blocking=False):
         raise BuildBusy("A flash is already in progress.")
     flash_cancel.clear()
+    flash_state.pop("vialUnlock", None)
     _fs(state="waiting", step=1, steps=halves, message="Starting...")
-    threading.Thread(target=_flash_job, args=(uf2, 2 if halves == 2 else 1), daemon=True).start()
+    threading.Thread(target=_flash_job, args=(uf2, 2 if halves == 2 else 1, vial_backup), daemon=True).start()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1070,6 +1224,8 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/layouts/(l[0-9a-f]{10})", p)
             if m and (LAYOUTS_DIR / f"{m[1]}.json").exists():
                 return self._json(200, json.loads((LAYOUTS_DIR / f"{m[1]}.json").read_text()))
+            if p == "/api/vial":
+                return self._json(200, vial_status())
             if p == "/api/flash/status":
                 return self._json(200, flash_state)
             if p == "/api/companion":
@@ -1149,8 +1305,13 @@ class Handler(BaseHTTPRequestHandler):
                     if not res["ok"]:
                         return self._json(500, res)
                     bid = res.get("buildId")
-                start_flash(bid, halves)
+                start_flash(bid, halves, vial_backup=b.get("vialBackup") is not False)
                 return self._json(200, {"ok": True, "buildId": bid})
+            if method == "POST" and p == "/api/vial/backup":
+                return self._json(200, vial_backup_now())
+            if method == "POST" and p == "/api/vial/restore":
+                b = body or {}
+                return self._json(200, vial_restore(b.get("name") or None, unlock=bool(b.get("unlock"))))
             if method == "POST" and p == "/api/flash/cancel":
                 return self._json(200, cancel_flash())
             if method == "POST" and p == "/api/layouts":

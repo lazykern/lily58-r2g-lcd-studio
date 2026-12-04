@@ -25,6 +25,7 @@ server.DATA_DIR, server.LAYOUTS_DIR, server.BUILDS_DIR = tmp, tmp / "layouts", t
 server.UF2_PATH = tmp / "fw.uf2"
 server.IMAGES_DIR = tmp / "images"
 server.LAYOUT_FILE = tmp / "layout.json"
+server._open_vial, server._kb_on_usb = (lambda: (None, None)), (lambda: False)  # never touch a real keyboard
 httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{httpd.server_address[1]}"

@@ -1,7 +1,8 @@
 # Lily58 LCD Studio
 
 Visual editor + firmware builder for the two 135×240 LCDs on the Mechboards Lily58 Pro R2G
-(`~/vial-qmk`, keyboard `mechboards/lily58/r2g`, keymap `vial`). Your Vial keymap is untouched.
+(`~/vial-qmk`, keyboard `mechboards/lily58/r2g`, keymap `vial`). It never edits your `keymap.c`, and flashing keeps
+your Vial keymap (see below).
 
 ```sh
 uv sync                    # first time: installs dependencies + entrypoints
@@ -10,6 +11,29 @@ uv run studio              # http://127.0.0.1:8765 (--open, --reload)
 
 Design → **Build & Flash…** → hold BOOT on one half → repeat for the other half.
 **Restore stock** puts the factory display back.
+
+## Your Vial keymap across flashes
+
+Vial stamps every compile with a random `BUILD_ID` and, on the first boot of a new build, resets everything it keeps in
+EEPROM: keymap, encoders, macros, tap dance, combos, key overrides, QMK settings and layout options (RGB settings
+survive). Two things stop that here:
+
+```
+studio build N boots ─► via_init_kb(): fingerprint stored by build N-1 == this build's?
+                          (vial-qmk HEAD + EEPROM-layout sources, layer/matrix/encoder/macro/entry sizes)
+                          yes, and the last reset finished ─► mark Vial data valid ─► nothing is reset
+                          no  ─► Vial resets as usual
+                        keyboard_post_init: store this build's fingerprint
+```
+
+- **On the keyboard** (both halves): the generated firmware keeps Vial's data when the previous firmware was a
+  studio build with the same EEPROM layout. The first studio build with this, a vial-qmk update, a layer-count or
+  feature change, and *Restore stock* still reset it.
+- **Backup over HID**: *Build & Flash* reads the plugged-in half first (data/vial-backups, newest 30 kept), and after
+  flashing puts back whatever differs. Macros and Bootloader keys in combos/encoders/etc. can only be written while
+  Vial is unlocked; the flash dialog then offers *Restore with unlock* (hold the two top-left keys of the left half).
+  Vial.app holds the keyboard exclusively on macOS: quit it before flashing, or untick the backup option.
+  *Firmware → Vial keymap* has manual Back up / Restore.
 
 ## Live push (no reflash)
 After one Build & Flash, **Push live** sends positions, sizes, colours, compiled fonts, alignment, visibility,
@@ -104,6 +128,7 @@ python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK colo
 python3 test_geometry.py                    # firmware line/polar/marquee helpers (compiled C) == python reference
 python3 test_companion.py                   # companion parsers + packets (stats, text, cover art) vs the compiled receiver
 python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, live push vs a simulated keyboard, guided flash
+python3 test_vialkeep.py                    # Vial backup/restore vs a simulated Vial keyboard, flash keeps it, via_init_kb fingerprint
 python3 test_optimization.py                # asset reuse/invalidation and companion cover transfer
 node test_ui.mjs [--build]                  # headless Chromium drives the running editor (LCDSTUDIO_URL, CHROME env)
 ```

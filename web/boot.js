@@ -14,6 +14,7 @@ function wire() {
   $("#layoutName").onkeydown = (e) => { if (e.key === "Enter") saveLayoutAs(); };
   $("#buildsClose").onclick = () => $("#buildsDlg").close();
   $("#flashClose").onclick = () => $("#flashDlg").close(); $("#flashBoth").onclick = () => startFlash(2); $("#flashOne").onclick = () => startFlash(1);
+  $("#flashVialUnlock").onclick = () => { $("#flashMsg").textContent = "Hold the two top-left keys of the left half until this finishes…"; vialAct("restore", true).then(() => { $("#flashMsg").textContent = $("#status")?.textContent || "Done."; }); };
   $("#fontsBtn").onclick = openFonts; $("#fontClose").onclick = () => $("#fontsDlg").close(); $("#fontCreate").onclick = createFont;
   $("#logClose").onclick = () => $("#logDlg").close();
   $("#helpLink").onclick = (e) => { e.preventDefault(); $("#helpDlg").showModal(); }; $("#helpClose").onclick = () => $("#helpDlg").close();

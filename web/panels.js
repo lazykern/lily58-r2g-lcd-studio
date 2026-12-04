@@ -595,6 +595,9 @@ function renderBuildPanel() {
     h("button", { title: "Update positions, colors, compiled fonts, dim & sleep on the keyboard without reflashing", onclick: () => liveAct("push") }, "Push live"),
     h("button", { title: "Save live layout to keyboard EEPROM so it persists across reboots", onclick: () => liveAct("save") }, "Save EEPROM"))));
   p.append(h("div", { class: "muted" }, "Vial User tab includes LCD On/Off & LCD Dim keycodes."));
+  p.append(field("Vial keymap", h("div", { class: "row" },
+    h("button", { title: "Save the keymap, macros, combos, tap dance, key overrides and QMK settings of the plugged-in half to data/vial-backups (done automatically before each flash)", onclick: () => vialAct("backup") }, "Back up"),
+    h("button", { title: "Write the latest backup back to the keyboard (only what differs)", onclick: () => vialAct("restore") }, "Restore"))));
   const pcCount = companionElements().length;
   p.append(field("PC companion", h("div", { class: "row", style: "justify-content:space-between;width:100%" },
     h("span", { style: `color:${pcCount ? "var(--accent)" : "var(--muted)"}` }, pcCount ? `Needed (${pcCount})` : "Standalone"),

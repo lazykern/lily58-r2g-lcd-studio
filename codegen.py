@@ -695,6 +695,73 @@ HID_ID = 0x5C  # raw HID command id for companion packets (VIA uses 0x01-0x13, V
 
 # Keyboard state the screens need but only the USB (master) half knows -- modifiers, Caps Word, key count and the
 # PC companion's clock/CPU/RAM -- kept in `st` on the master and copied to the other half over a split RPC.
+# Vial marks its EEPROM data invalid whenever the random BUILD_ID changes, i.e. after every compile, and resets the
+# keymap, macros, tap dance, combos, key overrides and QMK settings. A studio build instead keeps them when the previous
+# firmware was a studio build with the same EEPROM layout (fingerprint below, stored at the end of the user datablock).
+VIA_KEEP_C = """
+#include "via.h"
+#include "eeprom.h"
+#include "dynamic_keymap.h"
+#include "nvm_eeprom_eeconfig_internal.h"
+#include "nvm_eeprom_via_internal.h"
+#ifdef QMK_SETTINGS
+#    include "qmk_settings.h"
+#endif
+#ifndef STUDIO_QMK_FP
+#    define STUDIO_QMK_FP 0
+#endif
+#define STUDIO_VIA_FP_OFF (EECONFIG_USER_DATA_SIZE - 4)
+static uint32_t studio_via_fp(void) {
+    const uint32_t v[] = {
+        STUDIO_QMK_FP, EECONFIG_SIZE, VIA_EEPROM_MAGIC_ADDR, VIA_EEPROM_CONFIG_END,
+        DYNAMIC_KEYMAP_LAYER_COUNT, MATRIX_ROWS, MATRIX_COLS,
+        dynamic_keymap_macro_get_count(), dynamic_keymap_macro_get_buffer_size(),
+#ifdef TOTAL_EEPROM_BYTE_COUNT
+        TOTAL_EEPROM_BYTE_COUNT,
+#endif
+#ifdef NUM_ENCODERS
+        NUM_ENCODERS,
+#endif
+#ifdef QMK_SETTINGS
+        0x51000000UL | sizeof(qmk_settings_t),
+#endif
+#ifdef VIAL_TAP_DANCE_ENABLE
+        0x54000000UL | (VIAL_TAP_DANCE_ENTRIES * sizeof(vial_tap_dance_entry_t)),
+#endif
+#ifdef VIAL_COMBO_ENABLE
+        0x43000000UL | (VIAL_COMBO_ENTRIES * sizeof(vial_combo_entry_t)),
+#endif
+#ifdef VIAL_KEY_OVERRIDE_ENABLE
+        0x4B000000UL | (VIAL_KEY_OVERRIDE_ENTRIES * sizeof(vial_key_override_entry_t)),
+#endif
+#ifdef VIAL_ALT_REPEAT_KEY_ENABLE
+        0x52000000UL | (VIAL_ALT_REPEAT_KEY_ENTRIES * sizeof(vial_alt_repeat_key_entry_t)),
+#endif
+    };
+    uint32_t h = 2166136261UL;
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        for (uint8_t b = 0; b < 32; b += 8) {
+            h ^= (v[i] >> b) & 0xFF;
+            h *= 16777619UL;
+        }
+    }
+    return h ? h : 1;
+}
+void via_init_kb(void) {  // runs inside via_init(), just before its validity check
+    uint32_t fp = 0;
+    eeconfig_read_user_datablock(&fp, STUDIO_VIA_FP_OFF, 4);
+    if (fp != studio_via_fp() || via_eeprom_is_valid()) return;
+    uint8_t m[3];
+    eeprom_read_block(m, (void *)VIA_EEPROM_MAGIC_ADDR, 3);
+    if (m[0] == 0xFF && m[1] == 0xFF && m[2] == 0xFF) return;  // the previous reset was interrupted: let Vial redo it
+    via_eeprom_set_valid(true);
+}
+static void studio_via_fp_save(void) {  // after via_init(): the data now matches this build's layout
+    uint32_t fp = studio_via_fp();
+    eeconfig_update_user_datablock(&fp, STUDIO_VIA_FP_OFF, 4);
+}
+""".splitlines()
+
 STATE_C = f"""
 #include "transactions.h"
 #include "via.h"
@@ -956,6 +1023,7 @@ void virtser_recv(const uint8_t ch) {{
 #endif
 
 void keyboard_post_init_user(void) {{
+    studio_via_fp_save();
     transaction_register_rpc(STUDIO_SYNC, studio_sync_slave);
     transaction_register_rpc(STUDIO_TEXT, studio_text_slave);
 #ifdef STUDIO_KEYMAP
@@ -1089,7 +1157,7 @@ def layout_hash(norm: dict) -> int:
     return int.from_bytes(digest[:4], "little")
 
 
-LIVE_EE_MAX_ELS = (512 - 19) // 17  # EECONFIG_USER_DATA_SIZE: live overrides past this many elements stay RAM-only
+LIVE_EE_MAX_ELS = (512 - 4 - 19) // 17  # EECONFIG_USER_DATA_SIZE minus the Vial fingerprint: further elements stay RAM-only
 
 
 def full_hash(norm: dict) -> int:
@@ -1416,6 +1484,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "static painter_font_handle_t studio_fonts[STUDIO_N_FONTS];",
         "static inline painter_font_handle_t live_font(uint8_t idx) { return studio_fonts[idx < STUDIO_N_FONTS ? idx : 0]; }",
     ]
+    L += VIA_KEEP_C
     L += STATE_C
     L += [
         "static void live_init(void) {",
