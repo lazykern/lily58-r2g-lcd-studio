@@ -232,7 +232,8 @@ function setupStage(stage, side) {
     const d = S.drag; let dx = Math.round(p.x - d.start.x), dy = Math.round(p.y - d.start.y);
     if (d.resize) {
       const el = getEl({ side, id: d.id });
-      const keep = (el.type === "image" && el.lockAspect !== false) !== e.shiftKey;
+      const sqDef = el.type === "image" || el.type === "cover" || el.type === "ring" || el.type === "aclock";
+      const keep = (el.lockAspect !== undefined ? !!el.lockAspect : sqDef) !== e.shiftKey;
       let nb = resizeBox(d.orig, d.resize, dx, dy, keep);
       S.guides[side] = [];
       if (!e.altKey && !(keep && d.resize.length === 2)) { // snap the moving edges

@@ -152,9 +152,21 @@ function renderInspector() {
       continue;
     }
     if (k === "size") {
-      box.append(field("Size", h("div", { class: "xy" },
-        "w", h("input", { type: "number", min: 1, max: W, value: el.w, oninput: (e) => set("w", e.target.value, "size") }),
-        "h", h("input", { type: "number", min: 1, max: H, value: el.h, oninput: (e) => set("h", e.target.value, "size") }))));
+      const sqDef = el.type === "cover" || el.type === "ring" || el.type === "aclock";
+      const lock = el.lockAspect !== undefined ? !!el.lockAspect : sqDef;
+      const wIn = h("input", { type: "number", min: 1, max: W, value: el.w, oninput: (e) => {
+        const nw = Math.max(1, Math.min(W, Math.round(+e.target.value) || 1));
+        if (lock && el.w) el.h = Math.max(1, Math.min(H, Math.round((nw * el.h) / el.w)));
+        el.w = nw; clampEl(el); commit("size"); renderScreens();
+      } });
+      const hIn = h("input", { type: "number", min: 1, max: H, value: el.h, oninput: (e) => {
+        const nh = Math.max(1, Math.min(H, Math.round(+e.target.value) || 1));
+        if (lock && el.h) el.w = Math.max(1, Math.min(W, Math.round((nh * el.w) / el.h)));
+        el.h = nh; clampEl(el); commit("size"); renderScreens();
+      } });
+      box.append(field("Size", h("div", { class: "xy" }, "w", wIn, "h", hIn,
+        h("button", { class: `icon${lock ? " on" : ""}`, title: lock ? "Aspect locked (corner handles keep it; hold Shift to free)" : "Aspect free",
+          onclick: () => { el.lockAspect = !lock; commit(); renderInspector(); } }, lock ? "🔗" : "⛓︎"))));
       continue;
     }
     if (k === "scale" && el.type === "image") {
