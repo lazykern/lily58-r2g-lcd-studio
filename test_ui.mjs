@@ -344,6 +344,23 @@ try {
   ok(km.fading[1] > km.idle[1] + 20 && km.fading[1] < km.hot[1] && km.cold.join() === km.idle.join(), `heat fades after release (${km.fading.slice(0, 3)}) and returns to idle`);
   ok(km.h0 === 0 && km.h1 > 70 && km.h1 < 100 && km.h3 === 0 && km.hf[0] > 150 && km.hr, `accent: per-layer (${km.h0}/${km.h1}, unset layer → default ${km.h3}), fixed (${km.hf[0]}), follow RGB`);
 
+  // legends: a half per screen with real keycodes, OS-aware modifier glyphs, and the last-key value
+  const lg = await ev(`
+    setDoc({ screens: { left: { bg: '#000000', elements: [{ id: 'k', type: 'keymap', scope: 'left', pitch: 16, gap: 1, legends: true, legendColor: '#ffffff', idle: '#000000', hot: '#000000', x: 0, y: 0 },
+      { id: 'v', type: 'value', source: 'lastkey', template: '{}', font: 'px18', x: 67, y: 200, color: '#ffffff' }] }, right: { bg: '#000000', elements: [] } } }); commit();
+    const el = S.doc.screens.left.elements[0], g = keymapGeometry(el.pitch, el.gap, el.scope);
+    const ctx = document.querySelector('.stage[data-side=left] .lcd').getContext('2d');
+    const lit = (j) => { const [rx, ry, rw, rh] = g.rects[j]; const d = ctx.getImageData(el.x + rx, el.y + ry, rw, rh).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] > 128; return n; };
+    const gui = g.keys.findIndex((i) => keyCodeAt(i) === 0xE3);
+    S.sim.layer = 0; S.sim.os = 'macos'; renderScreens(); const mac = gui >= 0 ? lit(gui) : -1, all = g.keys.map((_, j) => lit(j));
+    S.sim.os = 'windows'; renderScreens(); const win = gui >= 0 ? lit(gui) : -1;
+    S.sim.os = 'macos'; S.sim.lastKc = 0x06; S.sim.lastMods = 0x08; renderScreens();
+    return { n: g.keys.length, w: el.w, pitch: el.pitch, gui, mac, win, lit: all.filter((n) => n > 0).length, mk: legendQpText(legendLast(0x06, 0x08, 'mac'), S.fonts.px18), wk: legendQpText(legendLast(0x06, 0x01, 'win'), S.fonts.px18) }`);
+  ok(lg.n === 30 && lg.pitch === 16 && lg.w <= 135, `left-half key map: ${lg.n} keys at ${lg.pitch}px (${lg.w}px wide)`);
+  ok(lg.lit >= 25, `legends drawn on ${lg.lit}/${lg.n} keys from the keymap`);
+  ok(lg.gui >= 0 && lg.mac > 0 && lg.win > 0 && lg.mac !== lg.win, `GUI key glyph follows the host OS (⌘ ${lg.mac}px vs ⊞ ${lg.win}px)`);
+  ok(/C$/.test(lg.mk) && /C$/.test(lg.wk) && lg.mk !== lg.wk, `last key value: ${lg.mk} on macOS, ${lg.wk} on Windows`);
+
   // pixel editor: real mouse drawing, fill, frames, undo, save as an image, then edit it again
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.blank.layout))); commit(); pixOpen({ w: 8, h: 8 }); P.color = '#ff0000'; pixSync(); return 1`);
   await sleep(200);

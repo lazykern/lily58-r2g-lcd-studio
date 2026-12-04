@@ -109,6 +109,25 @@ automatically. **Screen sleep** turns the panels and backlight off when idle, **
 first, and Vial gets LCD On/Off and LCD Dim keycodes. The **accent** colour can follow the RGB lighting, be fixed,
 change per layer, or follow the album cover. The **boot screen** can be instant, custom text or an image.
 
+### Key legends
+A key map can show the whole board (≤8 px keys) or one half per screen (up to 16 px keys), and can draw **legends**:
+what each key sends on the current layer, read live from the keyboard (so Vial edits show up without a rebuild).
+Legends use a built-in 3×5 pixel font plus glyphs that follow the detected host OS:
+
+```
+            macOS   Windows   Linux     any OS
+GUI         ⌘       ⊞         ◆         Enter ⏎  Bksp ⌫  Tab ⇥  Del ⌦  Caps ⇪  Space ␣
+Alt         ⌥       ALT       ALT       arrows ← → ↑ ↓  Home/End ⇱ ⇲  PgUp/PgDn ⇞ ⇟
+Ctrl        ⌃       CTL       CTL       media ▶ ⏭ ⏮ ■, volume, brightness, layer keys MO1/TG2/…
+Esc         ⎋       ESC       ESC
+```
+
+Big keys show up to 4 characters (`F12`, `MO1`, `⌘C`), small keys a single glyph. Shifted symbols show as the
+symbol (`!` for Shift+1). The **Value** element's *Last key pressed* source shows the latest key with the modifiers
+held, e.g. `⇧⌘4` on macOS or `Ctrl+C` on Windows. It uses the font's own ⌘/⌥/⇧ glyphs when the font has them (add
+them in **Fonts**), else words (`Cmd+C`). The editor previews legends from your latest Vial backup, or from
+`keymap.c` when there is none.
+
 ## Editor
 **Text**, **Layer** and **Gauge** each cover several widgets: pick one from the palette, then switch with **Kind**
 in the inspector (position, conditions and shared settings are kept). Pixel **rulers** frame both screens and mirror
@@ -121,7 +140,7 @@ flashing of both halves; PNG mockup export. `packaging/install.sh` adds an app-m
 services (nothing is enabled unless you pass `--enable-studio` / `--enable-companion`).
 
 ## Not done
-Key legends and GPU stats are not implemented. Live push doesn't cover compiled-in content (see above).
+GPU stats are not implemented. Live push doesn't cover compiled-in content (see above).
 
 ## Tests
 ```sh
@@ -131,6 +150,7 @@ python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK colo
 python3 test_geometry.py                    # firmware line/polar/marquee helpers (compiled C) == python reference
 python3 test_companion.py                   # companion parsers + packets (stats, text, cover art) vs the compiled receiver
 python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, live push vs a simulated keyboard, guided flash
+python3 test_legends.py                     # key legends: firmware C == python == preview JS, every keycode × OS, pixels
 python3 test_vialkeep.py                    # Vial backup/restore vs a simulated Vial keyboard, flash keeps it, via_init_kb fingerprint
 python3 test_optimization.py                # asset reuse/invalidation and companion cover transfer
 node test_ui.mjs [--build]                  # headless Chromium drives the running editor (LCDSTUDIO_URL, CHROME env)

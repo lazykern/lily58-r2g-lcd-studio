@@ -89,7 +89,9 @@ const FIELDS = {
     ...MARQUEE_FIELDS],
   encoder: [["cw", "Clockwise", "text", { primary: true }], ["ccw", "Counter-cw", "text"], ["idle", "Idle", "text", { hint: "shown when not turning" }],
     ["hold", "Hold (ms)", "num", { min: 100, max: 10000 }], ["font"], ["align"], ["color", "Turning", "color"], ["idleColor", "Idle", "color"]],
-  keymap: [["mode", "Shows", "select", { options: { heat: "Heat trail (fades out)", press: "Only while held" } }], ["pitch", "Key size", "num", { min: 4, max: 8, hint: "px incl. gap; 8 fills the screen width" }],
+  keymap: [["scope", "Keys", "select", { options: { board: "Whole keyboard", left: "Left half", right: "Right half" } }],
+    ["mode", "Shows", "select", { options: { heat: "Heat trail (fades out)", press: "Only while held" } }], ["pitch", "Key size", "num", { min: 4, max: (el) => keymapMaxPitch(el.scope), hint: "px incl. gap; the max fills the screen width" }],
+    ["legends", "Legends", "bool"], ["legendColor", "Legend", "color", { when: (el) => el.legends }],
     ["gap", "Gap", "num", { min: 0, max: 4 }], ["decay", "Fade speed", "num", { min: 1, max: 255, hint: "heat lost per 100ms", when: (el) => el.mode === "heat" }],
     ["idle", "Idle key", "color"], ["hot", "Pressed key", "color"]],
   ring: [["source", "Shows", "source"], MAX_FIELD,
@@ -280,11 +282,12 @@ function renderInspector() {
     if (kind === "text") {
       box.append(field(label, h("input", { type: "text", value: el[k] ?? "", placeholder: opt.hint || "", "data-primary": opt.primary ? "" : null, maxlength: MAX_TEXT, oninput: (e) => set(k, e.target.value) })));
     } else if (kind === "num") {
-      box.append(field(label, h("input", { type: "number", min: opt.min, max: opt.max, value: el[k], oninput: (e) => set(k, e.target.value) }), opt.hint ? h("span", { class: "muted" }, opt.hint) : null));
+      const mx = typeof opt.max === "function" ? opt.max(el) : opt.max;
+      box.append(field(label, h("input", { type: "number", min: opt.min, max: mx, value: el[k], oninput: (e) => set(k, e.target.value) }), opt.hint ? h("span", { class: "muted" }, opt.hint) : null));
     } else if (kind === "bool") {
       box.append(field(label, h("input", { type: "checkbox", checked: !!el[k], onchange: (e) => set(k, e.target.checked) })));
     } else if (kind === "select" || kind === "source") {
-      const opts = kind === "source" ? SOURCES : opt.options;
+      const opts = kind === "source" ? (el.type === "value" ? { ...SOURCES, lastkey: "Last key pressed" } : SOURCES) : opt.options;
       box.append(field(label, h("select", { onchange: (e) => { set(k, e.target.value); renderInspector(); } }, ...Object.entries(opts).map(([v, t]) => h("option", { value: v, selected: String(el[k]) === v }, t)))));
     } else if (kind === "color") {
       box.append(field(label, colorCtl(el, k, el.id + k)));

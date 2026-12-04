@@ -10,6 +10,7 @@ import json
 import math
 import re
 
+import legends
 import qff
 
 LCD_W, LCD_H = 135, 240
@@ -242,11 +243,33 @@ def load_keys(keyboard_json) -> list[tuple]:
     return KEYS
 
 
-def keymap_geometry(pitch: int, gap: int) -> tuple[list[tuple], int, int]:
+KEYMAP_SCOPES = ("board", "left", "right")
+
+
+def keymap_keys(scope: str = "board") -> list[int]:
+    """Indices into KEYS shown by a key map: all of them, or one half (split boards: the first half of the matrix rows
+    is the left half)."""
+    if scope == "board":
+        return list(range(len(KEYS)))
+    half = (max(k[0] for k in KEYS) + 1) // 2
+    return [i for i, k in enumerate(KEYS) if (k[0] < half) == (scope == "left")]
+
+
+def keymap_max_pitch(scope: str = "board") -> int:
+    idx = keymap_keys(scope)
+    x0 = min(KEYS[i][2] for i in idx)
+    units = max(KEYS[i][2] + KEYS[i][4] for i in idx) - x0
+    return max(4, min(24, int(LCD_W / units)))
+
+
+def keymap_geometry(pitch: int, gap: int, scope: str = "board") -> tuple[list[tuple], int, int]:
     """Key rectangles (x, y, w, h) relative to the element, plus its total width/height. Preview mirrors this."""
+    idx = keymap_keys(scope)
+    x0, y0 = min(KEYS[i][2] for i in idx), min(KEYS[i][3] for i in idx)
     rects = []
-    for _, _, kx, ky, kw, kh in KEYS:
-        rx, ry = math.floor(kx * pitch + 0.5), math.floor(ky * pitch + 0.5)
+    for i in idx:
+        _, _, kx, ky, kw, kh = KEYS[i]
+        rx, ry = math.floor((kx - x0) * pitch + 0.5), math.floor((ky - y0) * pitch + 0.5)
         rects.append((rx, ry, max(1, math.floor(kw * pitch + 0.5) - gap), max(1, math.floor(kh * pitch + 0.5) - gap)))
     return rects, max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
 
@@ -475,7 +498,10 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
         n["hold"] = _int(el.get("hold"), 100, 10000, 800)
         n["y"] = _int(el.get("y"), 0, LCD_H - lh, 0)
     elif t == "value":
-        n["source"] = _choice(el.get("source"), SOURCES, "wpm")
+        n["source"] = _choice(el.get("source"), (*SOURCES, "lastkey"), "wpm")
+        if n["source"] == "lastkey":  # icons this font can draw, else their words (Cmd+C)
+            g = font["glyphs"]
+            n["iconText"] = [(uni if uni and uni in g else qff.sanitize(font, word)) for uni, word, _ in legends.ICONS.values()]
         tpl = str(el.get("template", "{}"))[:MAX_TEXT]
         pre, sep, post = tpl.partition("{}")
         if not sep:
@@ -539,9 +565,14 @@ def _normalize_element(el: dict, fonts: dict, images: dict) -> dict | None:
     elif t == "keymap":
         if not KEYS:
             raise LayoutError("key layout unknown (keyboard.json not loaded)")
-        n["pitch"] = _int(el.get("pitch"), 4, 8, 8)
+        n["scope"] = _choice(el.get("scope"), KEYMAP_SCOPES, "board")
+        cap = keymap_max_pitch(n["scope"])
+        n["pitch"] = _int(el.get("pitch"), 4, cap, min(8, cap) if n["scope"] == "board" else cap)
         n["gap"] = _int(el.get("gap"), 0, max(0, n["pitch"] // 2), 1)
-        rects, kw, kh = keymap_geometry(n["pitch"], n["gap"])
+        n["keys"] = keymap_keys(n["scope"])
+        n["legends"] = bool(el.get("legends"))
+        n["legendColor"] = _color(el.get("legendColor"), "#ffffff")
+        rects, kw, kh = keymap_geometry(n["pitch"], n["gap"], n["scope"])
         n["w"], n["h"] = kw, kh
         n["x"] = _int(el.get("x"), 0, LCD_W - kw, (LCD_W - kw) // 2)
         n["y"] = _int(el.get("y"), 0, LCD_H - kh, 0)
@@ -762,6 +793,44 @@ static void studio_via_fp_save(void) {  // after via_init(): the data now matche
 }
 """.splitlines()
 
+LEGEND_DRAW_C = r"""
+// one key's legend centred in its box: the full label if it fits, else the 1-glyph form; doubled when there's room
+__attribute__((unused)) static void legend_draw(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t kc, uint8_t os, uint8_t lh, uint8_t ls, uint8_t lv) {
+    uint8_t full[4], tiny;
+    uint8_t n = legend_label(kc, os, full, &tiny);
+    const uint8_t *cs = full;
+    if (!n) return;
+    int16_t lw = legend_width(full, n);
+    if (lw > w - 2) {
+        if (!tiny) return;
+        cs = &tiny;
+        n  = 1;
+        lw = legend_width(cs, 1);
+        if (lw > w) return;
+    }
+    uint8_t sc = (lw * 2 <= w - 2 && h >= 12) ? 2 : 1;
+    int16_t gx = x + (w - lw * sc) / 2, gy = y + (h - 5 * sc) / 2;
+    for (uint8_t i = 0; i < n; i++) {
+        const legend_glyph_t *g = legend_glyph(cs[i]);
+        for (uint8_t r = 0; r < 5; r++)
+            for (uint8_t c = 0; c < g->w; c++)
+                if (g->rows[r] & (1 << c)) fill(gx + c * sc, gy + r * sc, sc, sc, lh, ls, lv);
+        gx += (g->w + 1) * sc;
+    }
+}
+// what the "last key" value shows: held mods + the key (codes), mirrors legends.last_key()
+__attribute__((unused)) static uint8_t legend_last(uint16_t kc, uint8_t mods8, uint8_t os, uint8_t out[8]) {
+    uint8_t f[4], t;
+    if (kc >= 0xE0 && kc <= 0xE7) return legend_label(kc, os, out, &t);
+    uint8_t m4 = (mods8 | (mods8 >> 4)) & 0x0F;
+    if (m4 == 0x02 && kc < 0x100 && legend_shifted[kc]) { out[0] = legend_shifted[kc]; return 1; }
+    uint8_t n  = legend_prefix_codes(out, m4, os);
+    uint8_t fn = legend_label(kc, os, f, &t);
+    for (uint8_t i = 0; i < fn; i++) out[n++] = f[i];
+    return n;
+}
+"""
+
 STATE_C = f"""
 #include "transactions.h"
 #include "via.h"
@@ -771,6 +840,8 @@ typedef struct __attribute__((packed)) {{
     uint16_t year, net_down, net_up;
     uint8_t  mods, caps_word, host_ok, cpu, ram, month, day, wday, hour, min, sec;
     uint8_t  temp, vol, mic_mute, media, media_pos, enc_seq, enc_dir, lcd_off, lcd_dim;
+    uint16_t last_kc;    // last key pressed (keycode as resolved through the layers) and the mods held with it
+    uint8_t  last_mods;
 }} studio_state_t;
 typedef struct __attribute__((packed)) {{
     uint8_t slot, len;
@@ -783,6 +854,13 @@ static uint32_t       host_rx, host_sod;          // master: when the last compa
 static bool           host_seen;
 #ifdef STUDIO_KEYMAP
 static uint8_t        keymask[8];  // bit i = key i of the layout is held (the master sees both halves' matrices)
+#endif
+#ifdef STUDIO_LEGENDS
+static uint16_t       studio_kc[STUDIO_NKEYS];  // keycode each key sends now (master computes, copied to the other half)
+typedef struct __attribute__((packed)) {{
+    uint8_t  off, n;
+    uint16_t kc[14];
+}} studio_kc_chunk_t;
 #endif
 #ifdef STUDIO_LIVE_ENABLE
 static void live_init(void);
@@ -999,6 +1077,12 @@ static void studio_keys_slave(uint8_t in_len, const void *in, uint8_t out_len, v
     if (in_len == sizeof(keymask)) memcpy(keymask, in, sizeof(keymask));
 }}
 #endif
+#ifdef STUDIO_LEGENDS
+static void studio_kc_slave(uint8_t in_len, const void *in, uint8_t out_len, void *out) {{
+    const studio_kc_chunk_t *c = in;
+    if (in_len == sizeof(*c) && c->n <= 14 && c->off + c->n <= STUDIO_NKEYS) memcpy(studio_kc + c->off, c->kc, c->n * 2);
+}}
+#endif
 #ifdef VIRTSER_ENABLE
 void virtser_recv(const uint8_t ch) {{
     static uint8_t  vpos, vbuf[32];
@@ -1029,6 +1113,9 @@ void keyboard_post_init_user(void) {{
 #ifdef STUDIO_KEYMAP
     transaction_register_rpc(STUDIO_KEYS, studio_keys_slave);
 #endif
+#ifdef STUDIO_LEGENDS
+    transaction_register_rpc(STUDIO_KC, studio_kc_slave);
+#endif
 #ifdef STUDIO_LIVE_ENABLE
     live_init();
     transaction_register_rpc(STUDIO_LIVE, studio_live_slave);
@@ -1055,6 +1142,12 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {{
             st.enc_dir = record->event.type == ENCODER_CW_EVENT ? 1 : 2;
         }} else {{
             st.keys++;
+            st.last_kc   = keycode;
+            st.last_mods = get_mods()
+#ifndef NO_ACTION_ONESHOT
+                           | get_oneshot_mods()
+#endif
+                ;
         }}
     }}
     return true;
@@ -1087,6 +1180,21 @@ void housekeeping_task_user(void) {{
     }}
     memcpy(keymask, m, sizeof(m));
 #endif
+#ifdef STUDIO_LEGENDS
+    static uint16_t kc_sent[STUDIO_NKEYS];
+    static uint32_t kc_at, kc_refresh;
+    if (timer_elapsed32(kc_at) >= 100) {{  // what each key sends on the current layers (follows Vial edits)
+        kc_at = timer_read32();
+        for (uint8_t i = 0; i < STUDIO_NKEYS; i++) {{
+            keypos_t kp  = {{.row = key_rc[i][0], .col = key_rc[i][1]}};
+            studio_kc[i] = keymap_key_to_keycode(layer_switch_get_layer(kp), kp);
+        }}
+    }}
+    if (timer_elapsed32(kc_refresh) >= 2000) {{  // resend everything now and then, in case the other half restarted
+        kc_refresh = timer_read32();
+        memset(kc_sent, 0xFF, sizeof(kc_sent));
+    }}
+#endif
     static studio_state_t sent;
     static uint32_t       last_try, last_ok;
     static uint8_t        rpc_turn;
@@ -1099,8 +1207,8 @@ void housekeeping_task_user(void) {{
 #endif
     if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms, round-robin so typing never starves text/live
     last_try = timer_read32();
-    for (uint8_t step = 0; step < 5; step++) {{
-        uint8_t turn = (rpc_turn + step) % 5;
+    for (uint8_t step = 0; step < 6; step++) {{
+        uint8_t turn = (rpc_turn + step) % 6;
         if (turn == 0) {{
 #ifdef STUDIO_KEYMAP
             if (memcmp(keys_sent, keymask, sizeof(keymask)) != 0 || timer_elapsed32(keys_ok) >= 1000) {{
@@ -1108,7 +1216,7 @@ void housekeeping_task_user(void) {{
                     memcpy(keys_sent, keymask, sizeof(keymask));
                     keys_ok = last_try;
                 }}
-                rpc_turn = (turn + 1) % 5;
+                rpc_turn = (turn + 1) % 6;
                 return;
             }}
 #endif
@@ -1118,7 +1226,7 @@ void housekeeping_task_user(void) {{
                     sent    = st;
                     last_ok = last_try;
                 }}
-                rpc_turn = (turn + 1) % 5;
+                rpc_turn = (turn + 1) % 6;
                 return;
             }}
         }} else if (turn == 2) {{
@@ -1130,17 +1238,29 @@ void housekeeping_task_user(void) {{
                     if (transaction_rpc_send(STUDIO_TEXT, sizeof(t), &t)) slot_dirty &= ~(1 << i);
                     break;
                 }}
-                rpc_turn = (turn + 1) % 5;
+                rpc_turn = (turn + 1) % 6;
                 return;
             }}
         }} else if (turn == 3) {{
 #ifdef STUDIO_LIVE_ENABLE
             studio_live_send();
 #endif
+        }} else if (turn == 5) {{
+#ifdef STUDIO_LEGENDS
+            for (uint8_t off = 0; off < STUDIO_NKEYS; off += 14) {{
+                uint8_t n = STUDIO_NKEYS - off < 14 ? STUDIO_NKEYS - off : 14;
+                if (!memcmp(kc_sent + off, studio_kc + off, n * 2)) continue;
+                studio_kc_chunk_t c = {{.off = off, .n = n}};
+                memcpy(c.kc, studio_kc + off, n * 2);
+                if (transaction_rpc_send(STUDIO_KC, sizeof(c), &c)) memcpy(kc_sent + off, c.kc, n * 2);
+                rpc_turn = (turn + 1) % 6;
+                return;
+            }}
+#endif
         }} else {{
 #ifdef STUDIO_COVER_ENABLE
             if (studio_cover_send()) {{
-                rpc_turn = (turn + 1) % 5;
+                rpc_turn = (turn + 1) % 6;
                 return;
             }}
 #endif
@@ -1403,9 +1523,14 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     if uses_peak:
         L.append("static uint8_t peak_wpm;")
     uses_keymap = "keymask[" in code
+    uses_legends = "legend_draw(" in code
     if uses_keymap:
         L += ["#define STUDIO_KEYMAP 1", f"#define STUDIO_NKEYS {len(KEYS)}",
               f"static const uint8_t key_rc[STUDIO_NKEYS][2] = {{{','.join('{%d,%d}' % (k[0], k[1]) for k in KEYS)}}};  // matrix row, col of key i"]
+    if uses_legends:
+        L.append("#define STUDIO_LEGENDS 1")
+    if uses_legends or "legend_last(" in code:
+        L += [legends.c_tables(), LEGEND_DRAW_C]
 
     bl = hex_to_hsv(norm["screens"]["left"]["bg"])
     br = hex_to_hsv(norm["screens"]["right"]["bg"])
@@ -1693,10 +1818,10 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         f"#define EECONFIG_USER_DATA_SIZE {live_cfg_size}",
         "#define SPLIT_TRANSACTION_IDS_USER STUDIO_SYNC, STUDIO_TEXT, STUDIO_LIVE"
         + (", STUDIO_KEYS" if uses_keymap else "")
+        + (", STUDIO_KC" if uses_legends else "")
         + (", STUDIO_COVER" if has_cover else ""),
     ]
-    if right_cover:
-        cfg.append("#define RPC_M2S_BUFFER_SIZE 128")
+    cfg.append(f"#define RPC_M2S_BUFFER_SIZE {128 if right_cover else 48}")  # studio_state_t is 33 bytes
     return "\n".join(L), "\n".join(cfg) + "\n"
 
 
@@ -1781,20 +1906,27 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
         idle, hot = qmk_hsv(el["idle"]), qmk_hsv(el["hot"])
         hot_c = hot.split(", ")
         n = len(el["rects"])
+        leg = el["legends"]
         B += [
             "{",
             f"    static const uint8_t k[{n}][4] = {{{rects}}};",
+            f"    static const uint8_t ki[{n}] = {{{','.join(map(str, el['keys']))}}};  // index into the layout's keys",
             f"    static uint8_t level[{n}];",
             "    static bool    init;",
             "    if (force) init = false;",
+            *([f"    static uint16_t shown[{n}];", "    static uint8_t  shown_os;", "    uint8_t         os = legend_os_index();",
+               "    bool            os_new = os != shown_os;", "    shown_os = os;"] if leg else []),
             f"    uint8_t is, iv, hh = {hot_c[0]}, hs = {hot_c[1]}, hv = {hot_c[2]};",
             f"    {{ uint8_t t[3] = {{{idle}}}; is = t[1]; iv = t[2]; }}  // idle hue is unused: the key keeps the pressed colour's hue",
             f"    for (uint8_t i = 0; i < {n}; i++) {{",
-            "        bool    down = keymask[i >> 3] & (1 << (i & 7));",
+            "        bool    down = keymask[ki[i] >> 3] & (1 << (ki[i] & 7));",
             f"        uint8_t lv   = down ? 255 : {'(level[i] > ' + str(el['decay']) + ' ? level[i] - ' + str(el['decay']) + ' : 0)' if el['mode'] == 'heat' else '0'};",
-            "        if (!init || lv != level[i]) {",
+            *(["        uint16_t kc = studio_kc[ki[i]];",
+               "        if (!init || lv != level[i] || kc != shown[i] || os_new) {",
+               "            shown[i] = kc;"] if leg else ["        if (!init || lv != level[i]) {"]),
             "            level[i] = lv;",
             "            fill(k[i][0], k[i][1], k[i][2], k[i][3], hh, mix_u8(is, hs, lv), mix_u8(iv, hv, lv));",
+            *([f"            legend_draw(k[i][0], k[i][1], k[i][2], k[i][3], kc, os, {qmk_hsv(el['legendColor'])});"] if leg else []),
             "        }",
             "    }",
             "    init = true;",
@@ -1910,6 +2042,37 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "    if (force) sp.w = 0;",
             "    if (force || strcmp(b, last)) {",
             "        strcpy(last, b);",
+            f"        text_at(&sp, {ax}, {y}, {al}, {font}, b, {fg}, {bg});",
+            "    }",
+            "}",
+        ]
+    elif t == "value" and el["source"] == "lastkey":
+        icons = ", ".join(c_str(x) for x in el["iconText"])
+        uni = [u for u, _, _ in legends.ICONS.values()]
+        words = "".join("1" if c in legends.MOD_ICONS and el["iconText"][c - 0x80] != uni[c - 0x80] else "0"
+                        for c in range(0x80, 0x80 + len(uni)))
+        size = len(el["pre"].encode()) + len(el["post"].encode()) + 8 * 8 + 1
+        B += [
+            "{",
+            f"    static const char *const icon_txt[] = {{{icons}}};",
+            f"    static const char icon_plus[] = {c_str(words)};  // '1': a modifier drawn as a word, joined with '+'",
+            "    static span_t   sp;",
+            "    static uint16_t last_kc = 0xFFFF;",
+            "    static uint8_t  last_mods, last_os;",
+            "    uint8_t         os = legend_os_index();",
+            "    if (force) sp.w = 0;",
+            "    if (force || st.last_kc != last_kc || st.last_mods != last_mods || os != last_os) {",
+            "        last_kc = st.last_kc; last_mods = st.last_mods; last_os = os;",
+            f"        char    b[{size}];",
+            f"        size_t  n = strlcpy(b, {c_str(el['pre'])}, sizeof(b));",
+            "        uint8_t cs[8];",
+            "        uint8_t cn = st.last_kc ? legend_last(st.last_kc, st.last_mods, os, cs) : 0;",
+            "        for (uint8_t i = 0; i < cn && n + 1 < sizeof(b); i++) {",
+            "            if (cs[i] < 0x80) { b[n++] = cs[i]; b[n] = 0; continue; }",
+            "            n = strlcat(b, icon_txt[cs[i] - 0x80], sizeof(b));",
+            "            if (icon_plus[cs[i] - 0x80] == '1' && i + 1 < cn) n = strlcat(b, \"+\", sizeof(b));",
+            "        }",
+            f"        strlcat(b, {c_str(el['post'])}, sizeof(b));",
             f"        text_at(&sp, {ax}, {y}, {al}, {font}, b, {fg}, {bg});",
             "    }",
             "}",

@@ -7,7 +7,7 @@ const S = {
   undo: [], redo: [], lastCommit: { key: null, t: 0 }, fw: null, layoutHashes: null,
   sim: { layer: 0, caps: false, num: true, scroll: false, wpm: 72, hue: 129, sat: 189, val: 200, speed: 128, bl: 6, os: "linux", mode: "CYCLE_LEFT_RIGHT", demo: false,
     capsword: false, shift: false, ctrl: false, alt: false, gui: false, idle: 0, cpu: 23, ram: 41, keys: 1234, peakwpm: 96, host: true,
-    temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0,
+    temp: 62, vol: 55, mediapos: 40, netdown: 320, netup: 45, micmute: false, playing: true, paused: false, encDir: 0, lastKc: 0x06, lastMods: 0x08,
     slots: ["Daft Punk - Harder, Better, Faster, Stronger", "main", "", ""], down: new Set(), keyUp: {}, hold: false },
   graphs: {}, bboxes: { left: [], right: [] }, drag: null, guides: { left: [], right: [] }, hover: null, xferGhost: null,
   building: false, lastBuild: null, simOpen: false, liveMusic: true, npCover: null, npCoverUrl: null, npAccent: "#ffc600",
@@ -113,10 +113,24 @@ const CLOCK_TOKEN = /YYYY|YY|MMM|MM|M|DD|D|ddd|HH|H|hh|h|mm|ss|A|\[[^\]]*\]/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 // ---- geometry shared with codegen.py (integer maths; test_preview.py compares every function) -------------------------
-function keymapGeometry(pitch, gap) { // key rectangles relative to the element (mirrors codegen.keymap_geometry)
-  const rects = (S.keys || []).map(([, , kx, ky, kw, kh]) => [Math.floor(kx * pitch + 0.5), Math.floor(ky * pitch + 0.5),
-    Math.max(1, Math.floor(kw * pitch + 0.5) - gap), Math.max(1, Math.floor(kh * pitch + 0.5) - gap)]);
-  return { rects, w: rects.length ? Math.max(...rects.map((r) => r[0] + r[2])) : 1, h: rects.length ? Math.max(...rects.map((r) => r[1] + r[3])) : 1 };
+function keymapKeys(scope = "board") { // indices into S.keys (mirrors codegen.keymap_keys)
+  const keys = S.keys || [], all = keys.map((_, i) => i);
+  if (scope !== "left" && scope !== "right") return all;
+  const half = Math.floor((Math.max(...keys.map((k) => k[0])) + 1) / 2);
+  return all.filter((i) => (keys[i][0] < half) === (scope === "left"));
+}
+function keymapMaxPitch(scope = "board") {
+  const idx = keymapKeys(scope), k = S.keys || [];
+  if (!idx.length) return 8;
+  const x0 = Math.min(...idx.map((i) => k[i][2])), units = Math.max(...idx.map((i) => k[i][2] + k[i][4])) - x0;
+  return Math.max(4, Math.min(24, Math.trunc(W / units)));
+}
+function keymapGeometry(pitch, gap, scope = "board") { // key rectangles relative to the element (mirrors codegen.keymap_geometry)
+  const idx = keymapKeys(scope), k = S.keys || [];
+  const x0 = idx.length ? Math.min(...idx.map((i) => k[i][2])) : 0, y0 = idx.length ? Math.min(...idx.map((i) => k[i][3])) : 0;
+  const rects = idx.map((i) => { const [, , kx, ky, kw, kh] = k[i]; return [Math.floor((kx - x0) * pitch + 0.5), Math.floor((ky - y0) * pitch + 0.5),
+    Math.max(1, Math.floor(kw * pitch + 0.5) - gap), Math.max(1, Math.floor(kh * pitch + 0.5) - gap)]; });
+  return { rects, keys: idx, w: rects.length ? Math.max(...rects.map((r) => r[0] + r[2])) : 1, h: rects.length ? Math.max(...rects.map((r) => r[1] + r[3])) : 1 };
 }
 const mixU8 = (a, b, lv) => { const d = (b - a) * lv; return a + (d >= 0 ? Math.floor(d / 255) : -Math.floor(-d / 255)); }; // C integer division
 const SHAPES = { full: [0, 360], gauge: [-135, 270], half: [-90, 180] };
@@ -209,7 +223,7 @@ const TYPES = {
   ptext: { label: "Companion text", ic: "✎", make: () => ({ slot: 0, placeholder: "--", font: "px18", align: "center", x: 67, y: 100, color: "#ffffff", marquee: true, width: 125, speed: 4 }) },
   ring: { label: "Ring gauge", ic: "◯", make: () => ({ source: "wpm", max: 150, w: 60, h: 60, x: 37, y: 100, thickness: 6, shape: "gauge", color: "accent", track: "#232a38" }) },
   aclock: { label: "Analog clock", ic: "⌚", make: () => ({ w: 71, h: 71, x: 32, y: 100, color: "#ffffff", secColor: "#ff4040", tickColor: "#6b7280", seconds: true }) },
-  keymap: { label: "Key map", ic: "⌨", make: () => ({ pitch: 8, gap: 1, mode: "heat", decay: 16, idle: "#2a3040", hot: "accent", x: 2, y: 100 }) },
+  keymap: { label: "Key map", ic: "⌨", make: () => ({ scope: S.side === "right" ? "right" : "left", pitch: 18, gap: 1, mode: "heat", decay: 16, idle: "#2a3040", hot: "accent", legends: true, legendColor: "#ffffff", x: 0, y: 100 }) },
   encoder: { label: "Knob feedback", ic: "↻", make: () => ({ cw: "VOL+", ccw: "VOL-", idle: "", hold: 800, font: "px24", align: "center", x: 67, y: 100, color: "accent", idleColor: "#505050" }) },
   clock: { label: "Clock / date", ic: "◷", make: () => ({ format: "HH:mm", font: "px24", align: "center", x: 67, y: 100, color: "#ffffff" }) },
   os: { label: "Host OS", ic: "⌘", make: () => ({ font: "px18", align: "center", x: 67, y: 100, color: "accent", names: {} }) },
@@ -263,9 +277,12 @@ function clampEl(el) {
     case "encoder":
       el.hold = clampI(el.hold, 100, 10000, 800); el.y = clampI(el.y, 0, H - lh, 0); break;
     case "keymap": {
-      el.pitch = clampI(el.pitch, 4, 8, 8); el.gap = clampI(el.gap, 0, Math.max(0, el.pitch >> 1), 1); el.decay = clampI(el.decay, 1, 255, 16);
+      if (!["board", "left", "right"].includes(el.scope)) el.scope = "board";
+      const cap = keymapMaxPitch(el.scope);
+      el.pitch = clampI(el.pitch, 4, cap, el.scope === "board" ? Math.min(8, cap) : cap); el.gap = clampI(el.gap, 0, Math.max(0, el.pitch >> 1), 1); el.decay = clampI(el.decay, 1, 255, 16);
       if (el.mode !== "press" && el.mode !== "heat") el.mode = "heat";
-      const g = keymapGeometry(el.pitch, el.gap); el.w = g.w; el.h = g.h;
+      el.legends = !!el.legends;
+      const g = keymapGeometry(el.pitch, el.gap, el.scope); el.w = g.w; el.h = g.h;
       el.x = clampI(el.x, 0, W - g.w, Math.floor((W - g.w) / 2)); el.y = clampI(el.y, 0, H - g.h, 0); break;
     }
     case "cover":

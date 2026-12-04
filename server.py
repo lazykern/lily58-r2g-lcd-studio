@@ -57,6 +57,7 @@ if not _has_deps():
 from PIL import Image, ImageSequence  # noqa: E402
 
 import codegen
+import legends
 import qff
 import vialkeep
 
@@ -892,6 +893,117 @@ def vial_read() -> dict | None:
         close()
 
 
+_KC_CACHE: dict = {}
+_KC_FUNCS = {"MO": 0x5220, "TG": 0x5260, "TO": 0x5200, "TT": 0x52C0, "OSL": 0x5280, "DF": 0x5240}
+_KC_MODS = {"LCTL": 0x01, "C": 0x01, "LSFT": 0x02, "S": 0x02, "LALT": 0x04, "A": 0x04, "LOPT": 0x04, "LGUI": 0x08, "G": 0x08,
+            "LCMD": 0x08, "RCTL": 0x11, "RSFT": 0x12, "RALT": 0x14, "ROPT": 0x14, "RGUI": 0x18, "RCMD": 0x18}
+
+
+def qmk_keycode_names() -> dict[str, int]:
+    """Keycode names from QMK's generated keycodes.h (enum values and their aliases)."""
+    if "names" not in _KC_CACHE:
+        raw, names = {}, {"_______": 1, "XXXXXXX": 0}
+        for f in ("quantum/keycodes.h", "quantum/keymap_extras/keymap_us.h"):
+            path = QMK_HOME / f
+            if path.exists():
+                for m in re.finditer(r"^\s*(\w+)\s*=\s*(\w+)\s*,", path.read_text(errors="replace"), re.M):
+                    raw[m.group(1)] = m.group(2)
+        def val(n, depth=0):
+            v = raw.get(n)
+            if v is None or depth > 8:
+                return None
+            return int(v, 0) if v[0].isdigit() else val(v, depth + 1)
+        for n in raw:
+            v = val(n)
+            if v is not None:
+                names[n] = v
+        _KC_CACHE["names"] = names
+        us = QMK_HOME / "quantum/keymap_extras/keymap_us.h"
+        if us.exists():
+            for m in re.finditer(r"^#define\s+(KC_\w+)\s+([^/\n]+)", us.read_text(errors="replace"), re.M):
+                names[m.group(1)] = parse_keycode(m.group(2))
+    return _KC_CACHE["names"]
+
+
+def parse_keycode(expr: str) -> int:
+    expr = expr.strip()
+    names = qmk_keycode_names()
+    if expr in names:
+        return names[expr]
+    if re.fullmatch(r"0x[0-9a-fA-F]+|\d+", expr):
+        return int(expr, 0)
+    m = re.fullmatch(r"(\w+)\((.*)\)", expr, re.S)
+    if not m:
+        return 0
+    fn, args = m.group(1), [a.strip() for a in m.group(2).split(",")]
+    num = lambda a: int(a, 0) if re.fullmatch(r"0x[0-9a-fA-F]+|\d+", a) else 0
+    if fn in _KC_FUNCS:
+        return _KC_FUNCS[fn] | (num(args[0]) & 0x1F)
+    if fn == "LT" and len(args) == 2:
+        return 0x4000 | (num(args[0]) & 0x0F) << 8 | (parse_keycode(args[1]) & 0xFF)
+    if fn in _KC_MODS and len(args) == 1:
+        return (_KC_MODS[fn] << 8) | parse_keycode(args[0])
+    if fn.endswith("_T") and fn[:-2] in _KC_MODS and len(args) == 1:
+        return 0x2000 | (_KC_MODS[fn[:-2]] << 8) | (parse_keycode(args[0]) & 0xFF)
+    return 0
+
+
+def _split_args(body: str) -> list[str]:
+    out, depth, cur = [], 0, ""
+    for ch in body:
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+            continue
+        depth += (ch == "(") - (ch == ")")
+        cur += ch
+    if cur.strip():
+        out.append(cur)
+    return [a.strip() for a in out]
+
+
+def keymap_c_layers(path: Path) -> list[list[int]]:
+    """Each LAYOUT(...) of a keymap.c as keycodes in keyboard.json layout order (comments stripped)."""
+    src = re.sub(r"//[^\n]*|/\*.*?\*/", "", path.read_text(errors="replace"), flags=re.S)
+    m = re.search(r"keymaps\s*\[\s*\]\s*\[[^]]*\]\s*\[[^]]*\]\s*=\s*\{", src)
+    if not m:
+        return []
+    layers, i = [], m.end()
+    while True:
+        lm = re.compile(r"LAYOUT\w*\s*\(").search(src, i)
+        if not lm:
+            break
+        depth, j = 1, lm.end()
+        while j < len(src) and depth:
+            depth += (src[j] == "(") - (src[j] == ")")
+            j += 1
+        layers.append([parse_keycode(a) for a in _split_args(src[lm.end():j - 1])])
+        i = j
+    return layers
+
+
+def keymap_layers() -> dict:
+    """The keycodes the preview labels keys with: the latest Vial backup if there is one, else the keymap.c defaults."""
+    n = len(codegen.KEYS)
+    got = vial_store().load()
+    if got:
+        path, b = got
+        try:
+            km, rows, cols = bytes.fromhex(b["keymap"]), b["rows"], b["cols"]
+            layers = [[int.from_bytes(km[((layer * rows + r) * cols + c) * 2:][:2], "big") if r < rows and c < cols else 0
+                       for r, c, *_ in codegen.KEYS] for layer in range(b["layers"])]
+            return {"source": "vial", "time": b.get("time"), "layers": layers}
+        except (KeyError, ValueError, TypeError):
+            pass
+    km = KEYMAP_DIR / "keymap.c"
+    if km.exists():
+        key = km.stat().st_mtime
+        if _KC_CACHE.get("kmc", (None,))[0] != key:
+            _KC_CACHE["kmc"] = (key, [(l + [0] * n)[:n] for l in keymap_c_layers(km)])
+        return {"source": "keymap.c", "layers": _KC_CACHE["kmc"][1]}
+    return {"source": None, "layers": []}
+
+
 def vial_backup_now() -> dict:
     b = vial_read()
     if b is None:
@@ -1207,6 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {
                     "rgbModes": rgb_mode_names(), "backlightLevels": BACKLIGHT_LEVELS, "keys": [list(k) for k in codegen.KEYS],
                     "uf2Exists": UF2_PATH.exists(), "customActive": (KEYMAP_DIR / "custom_display.c").exists(),
+                    "legends": legends.meta(), "keymapLayers": keymap_layers(),
                 })
             if p == "/api/fonts":
                 return self._json(200, font_payload(load_fonts()))

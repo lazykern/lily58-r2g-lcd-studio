@@ -31,14 +31,15 @@ images = {"a" * 40: {"w": 50, "h": 30, "frames": 3}, "b" * 40: {"w": 300, "h": 9
 def rnd():
     return random.choice([random.randint(-50, 400), random.uniform(-5, 300), "abc", None, 0, 135, 240])
 
-types = ["text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image"]
+types = ["text", "value", "layer", "layername", "lock", "os", "rgbmode", "bar", "graph", "rect", "image", "keymap"]
 els = []
 for i in range(600):
     t = random.choice(types)
     el = {"id": f"e{i}", "type": t, "x": rnd(), "y": rnd(), "w": rnd(), "h": rnd(), "font": random.choice(["px18", "px24", "nope"]),
           "count": rnd(), "cellW": rnd(), "step": rnd(), "lines": rnd(), "gap": rnd(), "style": random.choice(["box", "underline", "glyph"]), "mode": random.choice(["all", "current", None]), "rot": random.choice([0, 90, 180, 270, 45, None]), "flipH": random.choice([True, 0]),
           "max": rnd(), "every": rnd(), "scale": random.choice([0.5, 1, 2, 3, 7.3, 100, -1]), "asset": random.choice(list(images)),
-          "text": random.choice(["Hello", "x" * 60, "café ☃", ""]), "source": "wpm"}
+          "text": random.choice(["Hello", "x" * 60, "café ☃", ""]), "source": "wpm",
+          "scope": random.choice(["board", "left", "right", "both", None]), "pitch": rnd(), "legends": random.choice([True, 0, "yes", None])}
     els.append(el)
 
 colors = ["#%06x" % random.randint(0, 0xFFFFFF) for _ in range(300)] + ["#000000", "#ffffff", "#ff0000", "#505050"]
@@ -46,7 +47,8 @@ texts = ["LAYER", "WPM:72", "Hello ☃ world", "~`!@#$%^&*()", "éè"]
 clocks = ["HH:mm", "HH:mm:ss", "h:mm A", "hh A", "ddd D MMM", "DD/MM/YYYY", "YY-M-D", "[Today:] H.mm ☃ 5%", "[MMM]MMM"]
 
 
-KEYMAPS = [(p, g) for p in (4, 5, 6, 7, 8) for g in (0, 1, 2)]
+KEYMAPS = [(p, g, s) for s in ("board", "left", "right") for p in (4, 5, 6, 7, 8, 12, 17, 18) for g in (0, 1, 2)]
+SCOPES = ["board", "left", "right"]
 MIXES = [(random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)) for _ in range(400)] + [(0, 255, 255), (255, 0, 255), (10, 10, 128), (200, 40, 128)]
 RINGS = [(40, 5, "gauge"), (60, 6, "full"), (31, 15, "half"), (8, 1, "gauge"), (135, 30, "gauge"), (51, 25, "full"), (21, 1, "full")]
 POLAR = [(random.randint(0, 134), random.randint(0, 239), random.randint(0, 67), random.randint(-400, 800)) for _ in range(300)]
@@ -86,7 +88,8 @@ const out = {
   hsv: input.colors.map(hexToHsv),
   els: input.els.map((e) => clampEl(JSON.parse(JSON.stringify(e)))),
   widths: input.texts.map((t) => { const f = S.fonts.px18; const s = sanitize(f, t); return [s, textWidth(f, s)]; }),
-  keymaps: input.keymaps.map(([p, g]) => keymapGeometry(p, g)),
+  keymaps: input.keymaps.map(([p, g, s]) => keymapGeometry(p, g, s)),
+  maxPitch: ["board", "left", "right"].map((s) => [keymapMaxPitch(s), keymapKeys(s)]),
   mixes: input.mixes.map(([a, b, lv]) => mixU8(a, b, lv)),
   rings: input.rings.map(([d, t, shape]) => ringPixels(d, t, ...SHAPES[shape])),
   polar: input.polar.map(([cx, cy, len, deg]) => polar(cx, cy, len, deg)),
@@ -123,10 +126,15 @@ for f, (ph, t1, t2) in zip(clocks, out["clocks"]):
     assert t2 == ref_clock(f, (2026, 12, 27, 6, 23, 59, 59)), (f, t2)  # Sun 27 Dec 2026 23:59:59
 
 # key map geometry and colour mix
-for (pitch, gap), js in zip(KEYMAPS, out["keymaps"]):
-    rects, w, h = codegen.keymap_geometry(pitch, gap)
-    assert [tuple(r) for r in js["rects"]] == rects and (js["w"], js["h"]) == (w, h), (pitch, gap)
-    assert w <= 135 and all(r[2] >= 1 and r[3] >= 1 for r in rects)
+for s, (mp, keys) in zip(SCOPES, out["maxPitch"]):
+    assert mp == codegen.keymap_max_pitch(s) and keys == codegen.keymap_keys(s), (s, mp, keys)
+assert len(codegen.keymap_keys("left")) + len(codegen.keymap_keys("right")) == len(codegen.KEYS)
+for (pitch, gap, scope), js in zip(KEYMAPS, out["keymaps"]):
+    rects, w, h = codegen.keymap_geometry(pitch, gap, scope)
+    assert [tuple(r) for r in js["rects"]] == rects and (js["w"], js["h"]) == (w, h), (pitch, gap, scope)
+    assert js["keys"] == codegen.keymap_keys(scope)
+    assert pitch > codegen.keymap_max_pitch(scope) or w <= 135, (pitch, scope, w)
+    assert all(r[2] >= 1 and r[3] >= 1 for r in rects)
 for (a, b, lv), js in zip(MIXES, out["mixes"]):
     assert js == codegen.mix(a, b, lv), (a, b, lv, js, codegen.mix(a, b, lv))
 # geometry (ring/analog clock/marquee/slideshow): JS must equal the python reference exactly
@@ -186,7 +194,7 @@ for raw, js in zip(els, out["els"]):
         continue
     # the JS-clamped element must be a fixed point of the python normalizer, and agree on geometry
     py2 = codegen._normalize_element(js, fonts, images)
-    for k in ("x", "y", "w", "h", "count", "step", "cellW", "lines", "gap"):
+    for k in ("x", "y", "w", "h", "count", "step", "cellW", "lines", "gap", "scope", "pitch", "legends"):
         if k in py2:
             assert js.get(k) == py2[k], (raw["type"], k, js.get(k), py2[k], raw)
     checked += 1
