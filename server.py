@@ -425,22 +425,59 @@ def _live_hid_xfer(dev, payload: bytes) -> bytes:
     return dev.xfer(bytes(pkt))
 
 
+def _open_kb_hid():
+    from companion import lily58_lcd_companion as comp
+    if sys.platform == "darwin":
+        dev = comp._open_mac_hid(comp.VID, comp.PID)
+        return (dev.xfer, dev.close) if dev else (None, None)
+    path = comp.find_hidraw(comp.VID, comp.PID)
+    if not path:
+        return None, None
+    fd = os.open(path, os.O_RDWR)
+    def xfer(pkt):
+        os.write(fd, b"\x00" + pkt)
+        return os.read(fd, 32)
+    return xfer, lambda: os.close(fd)
+
+
+def companion_check(action: str = "check") -> dict:
+    from companion import lily58_lcd_companion as comp
+    if action == "install":
+        if sys.platform != "darwin":
+            return {"ok": False, "error": "One-click install is macOS only; on Linux use systemctl --user enable --now."}
+        rc = comp._install_launchagent()
+        if rc != 0:
+            return {"ok": False, "error": "LaunchAgent install failed."}
+    running = False
+    if sys.platform == "darwin":
+        r = subprocess.run(["launchctl", "list", "com.lily58.lcd-companion"], capture_output=True, text=True)
+        running = r.returncode == 0
+    if not running:
+        r = subprocess.run(["pgrep", "-f", "lily58_lcd_companion"], capture_output=True)
+        running = r.returncode == 0
+    xfer, close = _open_kb_hid()
+    if xfer is None:
+        return {"ok": True, "running": running, "connected": False, "firmware": False, "message": "Keyboard not connected (or HID busy)."}
+    try:
+        s = comp.Stats.__new__(comp.Stats)
+        for k in ("cpu", "ram", "temp", "vol", "media", "media_pos", "net_down", "net_up"):
+            setattr(s, k, 0)
+        s.mic_mute = False
+        pkt = comp.stats_packet(time.localtime(), s)
+        rep = xfer(pkt)
+        fw_ok = len(rep) >= 2 and rep[0] == comp.HID_ID and rep[1] == 0xAC
+        live_rep = xfer(b"\xFD\x01" + b"\x00" * 30)
+        live_ok = len(live_rep) >= 8 and live_rep[0] == 0xFD and live_rep[1] == 0xAC
+        return {"ok": True, "running": running, "connected": True, "firmware": fw_ok, "live": live_ok}
+    finally:
+        close()
+
+
 def live_hid(body: dict) -> dict:
     from companion import lily58_lcd_companion as comp
     action = (body or {}).get("action", "ping")
-    if sys.platform == "darwin":
-        dev = comp._open_mac_hid(comp.VID, comp.PID)
-        xfer = dev.xfer if dev else None
-        close = dev.close if dev else None
-    else:
-        path = comp.find_hidraw(comp.VID, comp.PID)
-        fd = os.open(path, os.O_RDWR) if path else None
-        dev = fd
-        def xfer(pkt):
-            os.write(fd, b"\x00" + pkt)
-            return os.read(fd, 32)
-        close = lambda: os.close(fd)
-    if dev is None:
+    xfer, close = _open_kb_hid()
+    if xfer is None:
         return {"ok": False, "error": "Keyboard not connected (or HID busy)."}
     try:
         ping = xfer(b"\xFD\x01" + b"\x00" * 30)
@@ -816,6 +853,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, json.loads((LAYOUTS_DIR / f"{m[1]}.json").read_text()))
             if p == "/api/flash/status":
                 return self._json(200, flash_state)
+            if p == "/api/companion":
+                return self._json(200, companion_check("check"))
             if p == "/api/download":
                 if not UF2_PATH.exists():
                     return self._json(404, {"error": "not built"})
@@ -871,6 +910,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200 if result["ok"] else 500, result)
             if method == "POST" and p == "/api/live":
                 res = live_hid(body or {})
+                return self._json(200 if res.get("ok") else 400, res)
+            if method == "POST" and p == "/api/companion":
+                res = companion_check((body or {}).get("action", "check"))
                 return self._json(200 if res.get("ok") else 400, res)
             if method == "POST" and p == "/api/reset":
                 proc = restore_stock(wait=False)

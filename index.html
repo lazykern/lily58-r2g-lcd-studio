@@ -343,6 +343,7 @@
   <div style="display:flex;flex-direction:column;gap:10px">
     <div class="muted">Elements marked <span class="pctag" style="margin-left:0">PC</span> read live clock, CPU, RAM, temp, volume, network, or media info from your computer over USB raw HID (<code style="color:var(--text)">0xFF60</code>). Without the companion running, they show <code style="color:var(--text)">--</code> or their placeholder.</div>
     <div id="companionStatus" class="stepbox"></div>
+    <div id="companionCheck" class="stepbox"></div>
     <div class="stepbox">
       <b>1. Build &amp; flash firmware with a PC element</b>
       <div class="muted">Add any <span class="pctag" style="margin-left:0">PC</span> element (Clock, Analog clock, Companion text, or PC CPU/RAM/Media stats), click <b>Build</b>, then <b>Flash…</b> both halves.</div>
@@ -360,7 +361,11 @@
       <div class="cmdbox">systemctl --user enable --now "$PWD/companion/lily58-lcd-companion.service"</div>
     </div>
   </div>
-  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="companionClose">Close</button></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button id="companionInstallBtn">Install / Restart service</button>
+    <button id="companionCheckBtn" class="primary">Check connection</button>
+    <button id="companionClose">Close</button>
+  </div>
 </dialog>
 
 <script>
@@ -498,6 +503,29 @@ function companionElements() {
   for (const side of SIDES) for (const el of S.doc.screens[side].elements) if (needsCompanion(el)) out.push({ side, el });
   return out;
 }
+async function refreshCompanionCheck(action = "check") {
+  const cbox = $("#companionCheck");
+  cbox.innerHTML = "";
+  cbox.append(h("div", { class: "muted" }, action === "install" ? "Installing / restarting companion service…" : "Checking companion & keyboard…"));
+  try {
+    const r = action === "install" ? await api("POST", "/api/companion", { action: "install" }) : await api("GET", "/api/companion");
+    cbox.innerHTML = "";
+    cbox.append(h("div", { style: `color:${r.running ? "var(--ok)" : "var(--warn)"}` }, `Companion service: ${r.running ? "running" : "not running"}`));
+    if (!r.connected) {
+      cbox.append(h("div", { class: "muted" }, r.message || "Keyboard not connected."));
+    } else {
+      cbox.append(h("div", { style: `color:${r.firmware ? "var(--ok)" : "var(--warn)"}` },
+        `Keyboard HID (0xFF60): connected · ${r.firmware ? "companion firmware active (0xAC)" : "stock firmware (Build & Flash to enable)"}`));
+      if (r.live !== undefined) {
+        cbox.append(h("div", { style: `color:${r.live ? "var(--ok)" : "var(--muted)"}` },
+          `Live EEPROM/HID: ${r.live ? "supported" : "not active"}`));
+      }
+    }
+  } catch (err) {
+    cbox.innerHTML = "";
+    cbox.append(h("div", { style: "color:var(--danger)" }, err.message));
+  }
+}
 function openCompanionDlg() {
   const items = companionElements();
   const box = $("#companionStatus"); box.innerHTML = "";
@@ -508,7 +536,10 @@ function openCompanionDlg() {
     box.append(h("b", { style: "color:var(--ok)" }, "Standalone layout — no PC companion needed right now."));
     box.append(h("div", { class: "muted" }, "Add a Clock, Analog clock, Companion text, or PC stat (CPU, RAM, Vol, Media, Net) to use live host data."));
   }
+  $("#companionCheckBtn").onclick = () => refreshCompanionCheck("check");
+  $("#companionInstallBtn").onclick = () => refreshCompanionCheck("install");
   $("#companionDlg").showModal();
+  refreshCompanionCheck("check");
 }
 const srcMax = (el) => (MAXED.has(el.source) ? el.max || 150 : { hue: 255, sat: 255, val: 255, speed: 255, backlight: S.meta.backlightLevels, layer: MAX_LAYERS, cpu: 100, ram: 100, temp: 100, vol: 100, mediapos: 100 }[el.source]);
 const srcVal = (src) => ({ wpm: S.sim.wpm, peakwpm: S.sim.peakwpm, keys: S.sim.keys, uptime: Math.floor(simNow() / 60000), hue: S.sim.hue, sat: S.sim.sat, val: S.sim.val,
