@@ -296,9 +296,51 @@ def stats_packet(t: time.struct_time, s: "Stats") -> bytes:
     return bytes(b)
 
 
+_MAC_LATIN = None
+
+
+def _to_latin(text: str) -> str:
+    if text.isascii():
+        return text
+    if sys.platform == "darwin":
+        global _MAC_LATIN
+        try:
+            if _MAC_LATIN is None:
+                cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+                cf.CFStringCreateMutableCopy.restype = ctypes.c_void_p
+                cf.CFStringCreateMutableCopy.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p]
+                cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+                cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+                cf.CFStringTransform.restype = ctypes.c_bool
+                cf.CFStringTransform.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool]
+                cf.CFStringGetCString.restype = ctypes.c_bool
+                cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+                cf.CFRelease.argtypes = [ctypes.c_void_p]
+                t_ref = cf.CFStringCreateWithCString(None, b"Any-Latin; Latin-ASCII", 0x08000100)
+                _MAC_LATIN = (cf, t_ref)
+            cf, t_ref = _MAC_LATIN
+            src = cf.CFStringCreateWithCString(None, text.encode(), 0x08000100)
+            if src:
+                m = cf.CFStringCreateMutableCopy(None, 0, src)
+                if m:
+                    cf.CFStringTransform(m, None, t_ref, False)
+                    buf = ctypes.create_string_buffer(len(text.encode()) * 4 + 16)
+                    ok = cf.CFStringGetCString(m, buf, len(buf), 0x08000100)
+                    cf.CFRelease(m)
+                    cf.CFRelease(src)
+                    if ok:
+                        return buf.value.decode("utf-8", errors="ignore")
+                else:
+                    cf.CFRelease(src)
+        except OSError:
+            pass
+    import unicodedata
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode() or text
+
+
 def ascii_text(text: str) -> bytes:
-    """Printable ASCII, one line, at most 28 bytes: the firmware can't draw glyphs a font doesn't have."""
-    text = " ".join(text.split())
+    """Printable ASCII, one line, at most 28 bytes: transliterates non-ASCII (JP/TH/KR/accents) to Latin."""
+    text = " ".join(_to_latin(text).split())
     return "".join(c if 0x20 <= ord(c) < 0x7F else "?" for c in text).encode()[:SLOT_CHARS]
 
 
@@ -654,7 +696,17 @@ class Stats:
                 if now < self._due.get(s["id"], 0):
                     continue
                 self._due[s["id"]] = now + float(s.get("every", 10))
-                val = cur_media_text if s.get("builtin") == "media" else sh(s["cmd"]) if s.get("cmd") else ""
+                b_type = s.get("builtin")
+                if b_type == "media":
+                    val = cur_media_text
+                elif b_type == "title":
+                    _, _, t = cur_media_text.partition(" - ")
+                    val = t or cur_media_text
+                elif b_type == "artist":
+                    a, sep, _ = cur_media_text.partition(" - ")
+                    val = a if sep else ""
+                else:
+                    val = sh(s["cmd"]) if s.get("cmd") else ""
                 if val != self.texts.get(s["id"]):
                     self.texts[s["id"]] = val
                     changed = True

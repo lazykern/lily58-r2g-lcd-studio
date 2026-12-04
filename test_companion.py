@@ -27,7 +27,10 @@ NET = """Inter-|   Receive                                                |  Tra
   eth0: 10 5 0 0 0 0 0 0 20 6 0 0 0 0 0 0
 """
 assert comp.parse_net_dev(NET) == (1010, 2020)
-assert comp.ascii_text("  café\n  ☃ song  by   me  ") == b"caf? ? song by me"
+assert comp.ascii_text("  café\n  ☃ song  by   me  ") == b"cafe ? song by me"
+if sys.platform == "darwin":
+    assert b"?" not in comp.ascii_text("YOASOBI - 夜に駆ける")
+    assert b"?" not in comp.ascii_text("สวัสดีครับ")
 assert len(comp.ascii_text("x" * 100)) == 28
 slots = comp.load_slots(Path("/nonexistent.toml"))
 assert slots == comp.DEFAULT_SLOTS
