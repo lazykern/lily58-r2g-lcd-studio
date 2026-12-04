@@ -762,7 +762,7 @@ def find_rp2_drive(timeout: float = 60) -> Path | None:
     user = os.environ.get("USER", "")
     label_dev = Path("/dev/disk/by-label/RPI-RP2")
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and not flash_cancel.is_set():
         if sys.platform == "darwin":
             volumes = Path("/Volumes")
             if volumes.exists():
@@ -783,10 +783,16 @@ def find_rp2_drive(timeout: float = 60) -> Path | None:
 FLASH_TIMEOUT = float(os.environ.get("LCDSTUDIO_FLASH_TIMEOUT", "120"))
 flash_state = {"state": "idle", "step": 0, "steps": 0, "message": ""}
 flash_lock = threading.Lock()
+flash_cancel = threading.Event()
 
 
 def _fs(**kw) -> None:
     flash_state.update(kw)
+
+
+def cancel_flash() -> dict:
+    flash_cancel.set()
+    return {"ok": True}
 
 
 def _flash_job(uf2: Path, halves: int) -> None:
@@ -794,9 +800,15 @@ def _flash_job(uf2: Path, halves: int) -> None:
     for the next half, so the first half's still-mounted drive can't be mistaken for the second."""
     try:
         for i in range(1, halves + 1):
+            if flash_cancel.is_set():
+                _fs(state="cancelled", message="Flash cancelled.")
+                return
             _fs(state="waiting", step=i, steps=halves,
                 message=f"Half {i} of {halves}: hold BOOT (or double-tap reset) on {'the first half' if i == 1 and halves > 1 else 'the other half' if i > 1 else 'a half'}...")
             drive = find_rp2_drive(FLASH_TIMEOUT)
+            if flash_cancel.is_set():
+                _fs(state="cancelled", message="Flash cancelled.")
+                return
             if not drive:
                 raise RuntimeError(f"RPI-RP2 drive not found after {int(FLASH_TIMEOUT)} s. Hold BOOT (or double-tap reset) and try again.")
             _fs(state="copying", message=f"Half {i} of {halves}: copying {uf2.name}...")
@@ -830,6 +842,7 @@ def start_flash(build_id: str | None = None, halves: int = 2) -> None:
         raise ValueError("No .uf2 built yet.")
     if not flash_lock.acquire(blocking=False):
         raise BuildBusy("A flash is already in progress.")
+    flash_cancel.clear()
     _fs(state="waiting", step=1, steps=halves, message="Starting...")
     threading.Thread(target=_flash_job, args=(uf2, 2 if halves == 2 else 1), daemon=True).start()
 
@@ -1097,6 +1110,8 @@ class Handler(BaseHTTPRequestHandler):
                     bid = res.get("buildId")
                 start_flash(bid, halves)
                 return self._json(200, {"ok": True, "buildId": bid})
+            if method == "POST" and p == "/api/flash/cancel":
+                return self._json(200, cancel_flash())
             if method == "POST" and p == "/api/layouts":
                 return self._json(200, save_layout(body))
             m = re.fullmatch(r"/api/layouts/(l[0-9a-f]{10})", p)
