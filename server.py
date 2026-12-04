@@ -144,7 +144,8 @@ def qmk_painter_cmd() -> list[str]:
 
 def compile_firmware() -> subprocess.CompletedProcess:
     """Callers must hold qmk_lock()."""
-    return subprocess.run(["qmk", "compile", "-kb", KEYBOARD, "-km", KEYMAP], cwd=QMK_HOME, capture_output=True, text=True)
+    jobs = str(max(1, os.cpu_count() or 4))
+    return subprocess.run(["qmk", "compile", "-j", jobs, "-kb", KEYBOARD, "-km", KEYMAP], cwd=QMK_HOME, capture_output=True, text=True)
 
 
 FLASH_MAX, RAM_MAX = 2048 * 1024, 256 * 1024  # RP2040_FLASH_TIMECRIT.ld: flash1 (XIP) and ram0
@@ -650,15 +651,20 @@ def _build(layout: dict, cache_key: str | None = None) -> dict:
 
     c_src, cfg_block = codegen.generate(norm, fonts, image_syms)
     ensure_backups()
-    (KEYMAP_DIR / "custom_display.c").write_text(c_src)
-    (KEYMAP_DIR / "config.h").write_text((KEYMAP_DIR / "config.h.orig").read_text().rstrip() + "\n\n" + cfg_block)
-    (KEYMAP_DIR / "rules.mk").write_text(
-        (KEYMAP_DIR / "rules.mk.orig").read_text().rstrip() + "\nVIRTSER_ENABLE = yes\n" + "".join(f"SRC += {s}\n" for s in srcs))
+
+    def _write_if_changed(p: Path, txt: str) -> None:
+        if not p.exists() or p.read_text() != txt:
+            p.write_text(txt)
+
+    _write_if_changed(KEYMAP_DIR / "custom_display.c", c_src)
+    _write_if_changed(KEYMAP_DIR / "config.h", (KEYMAP_DIR / "config.h.orig").read_text().rstrip() + "\n\n" + cfg_block)
+    _write_if_changed(KEYMAP_DIR / "rules.mk",
+                      (KEYMAP_DIR / "rules.mk.orig").read_text().rstrip() + "\nVIRTSER_ENABLE = yes\n" + "".join(f"SRC += {s}\n" for s in srcs))
     vial_src = KEYMAP_DIR / "vial.json.orig"
     if vial_src.exists():
         vj = json.loads(vial_src.read_text())
         vj["customKeycodes"] = VIAL_KEYCODES
-        (KEYMAP_DIR / "vial.json").write_text(json.dumps(vj, indent=4) + "\n")
+        _write_if_changed(KEYMAP_DIR / "vial.json", json.dumps(vj, indent=4) + "\n")
 
     proc = compile_firmware()
     out = (proc.stdout + "\n" + proc.stderr).strip()
