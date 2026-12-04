@@ -366,9 +366,40 @@ def normalize(layout: dict, fonts: dict, images: dict) -> dict:
     """
     if not isinstance(layout, dict):
         raise LayoutError("layout must be an object")
+    boot_raw = layout.get("boot") if isinstance(layout.get("boot"), dict) else {}
+    default_mode = "stock" if bool(layout.get("splash", True)) else "none"
+    bmode = _choice(boot_raw.get("mode"), ("stock", "none", "text", "image"), default_mode)
+    bfont = _font(boot_raw, fonts)
+    bbg = _color(boot_raw.get("bg"), "#000000")
+    boot = {
+        "mode": bmode,
+        "secs": _int(boot_raw.get("secs"), 1, 30, 3),
+        "text": qff.sanitize(fonts[bfont]["data"], str(boot_raw.get("text", "LILY58"))[:MAX_TEXT]),
+        "font": bfont,
+        "color": _color(boot_raw.get("color"), "#ffffff"),
+        "bg": bbg,
+        "asset": str(boot_raw.get("asset", "")),
+        "el": None,
+    }
+    if bmode == "image":
+        basset = boot["asset"]
+        if basset in images:
+            im = images[basset]
+            sc = min(1.0, LCD_W / im["w"], LCD_H / im["h"])
+            bw, bh = max(1, round(im["w"] * sc)), max(1, round(im["h"] * sc))
+            bx, by = (LCD_W - bw) // 2, (LCD_H - bh) // 2
+            boot["el"] = {
+                "type": "image", "w": bw, "h": bh, "x": bx, "y": by,
+                "crop": (bx, by, bw, bh), "bg": bbg, "smooth": True,
+                "flipH": False, "flipV": False, "rot": 0,
+                "slides": [basset], "anim": im["frames"] > 1,
+            }
+        else:
+            boot["mode"] = "none"
     out = {
         "format": _choice(layout.get("format"), ("pal256", "pal16", "rgb565"), "pal256"),
-        "splash": bool(layout.get("splash", True)),
+        "splash": boot["mode"] == "stock",
+        "boot": boot,
         "accent": _accent(layout.get("accent")),
         "sleepMins": _int((layout.get("sleep") or {}).get("mins") if isinstance(layout.get("sleep"), dict) else 0, 0, 600, 0),
         "dimSecs": _int((layout.get("dim") or {}).get("secs") if isinstance(layout.get("dim"), dict) else 0, 0, 3600, 0),
@@ -598,7 +629,15 @@ def resource_counts(norm: dict) -> dict:
             if "font" in el and not el["font"].startswith("px"):
                 fonts.add(el["font"])
         anims_per_side.append(a)
-    return {"images": images, "anims": max(anims_per_side), "fonts": fonts}
+    boot = norm.get("boot") or {}
+    if boot.get("mode") == "text" and not boot["font"].startswith("px"):
+        fonts.add(boot["font"])
+    if boot.get("mode") == "image" and boot.get("el"):
+        bel = boot["el"]
+        images.add(image_key(bel, bel["slides"][0]))
+        if bel["anim"]:
+            anims_per_side.append(max(anims_per_side or [0]) + 1)
+    return {"images": images, "anims": max(anims_per_side or [0]), "fonts": fonts}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1182,14 +1221,44 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         loads.append(f"    if (!fonts[{font_index[fid]}]) fonts[{font_index[fid]}] = qp_load_font_mem({fonts[fid]['symbol']});")
     for idx, fid in enumerate(font_ids):
         loads.append(f"    studio_fonts[{idx}] = {F(fid)};")
+
+    boot = norm["boot"]
+    if boot["mode"] != "stock":
+        L += ["", "bool display_init_user(void) {"]
+        L += ["    " + ln for ln in loads]
+        bbg = qmk_hsv(boot["bg"])
+        L.append(f"    fill(0, 0, LCD_W, LCD_H, {bbg});")
+        if boot["mode"] == "text":
+            bf = F(boot["font"])
+            bh = LH(boot["font"])
+            by = max(0, (LCD_H - bh) // 2)
+            bfg = qmk_hsv(boot["color"])
+            L.append(f"    text_at(NULL, 67, {by}, 1, {bf}, {c_str(boot['text'])}, {bfg}, {bbg});")
+        elif boot["mode"] == "image" and boot["el"]:
+            bel = boot["el"]
+            binfo = image_syms[image_key(bel, bel["slides"][0])]
+            k = binfo["index"]
+            bx, by = bel["x"], bel["y"]
+            L += [
+                f"    if (!images[{k}]) images[{k}] = qp_load_image_mem({binfo['symbol']});",
+                f"    if (images[{k}]) " + (f"qp_animate(surface, {bx}, {by}, images[{k}]);" if bel["anim"] else f"qp_drawimage(surface, {bx}, {by}, images[{k}]);"),
+            ]
+        L += [
+            "    qp_surface_draw(surface, lcd, 52, 40, false);",
+            "    return false;",
+            "}",
+        ]
+
     L += [
         "",
         "bool display_task_user(void) {",
         "    static bool ready = false;",
     ]
-    if norm["splash"]:
+    if boot["mode"] == "stock":
         L.append("    // keep the stock splash (drawn by display_init_kb on the USB half) up for its 7s")
         L.append("    if (!ready && is_keyboard_master() && timer_read32() < 7000) return false;")
+    elif boot["mode"] in ("text", "image"):
+        L.append(f"    if (!ready && timer_read32() < {boot['secs'] * 1000}UL) return false;")
     L += [
         "    // auto-sleep / auto-dim + Vial LCD_TOG / LCD_DIM",
         "    static bool    asleep, dimmed;",

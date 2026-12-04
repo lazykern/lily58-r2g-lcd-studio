@@ -1998,7 +1998,25 @@ function renderBuildPanel() {
   p.append(h("h3", {}, "Firmware"));
   p.append(field("Image format", h("select", { onchange: (e) => { S.doc.format = e.target.value; commit(); renderAll(); } },
     ...[["pal256", "256 colors (pixel art)"], ["pal16", "16 colors (smallest)"], ["rgb565", "full color (biggest)"]].map(([v, t]) => h("option", { value: v, selected: S.doc.format === v }, t)))));
-  p.append(field("Splash", h("label", { title: "Show the Mechboards build-info splash for 7s on the USB half at boot" }, h("input", { type: "checkbox", checked: S.doc.splash !== false, onchange: (e) => { S.doc.splash = e.target.checked; commit(); } }), " stock boot splash")));
+  const boot = (S.doc.boot ||= { mode: S.doc.splash === false ? "none" : "stock", secs: 3, text: "LILY58", font: "px24", color: "#ffffff", bg: "#000000", asset: "" });
+  p.append(field("Boot screen", h("select", { title: "What appears on the screens when powered on", onchange: (e) => { boot.mode = e.target.value; S.doc.splash = boot.mode === "stock"; commit(); renderBuildPanel(); } },
+    ...[["stock", "Stock splash (7s)"], ["none", "Instant (no splash)"], ["text", "Custom text"], ["image", "Custom image / GIF"]].map(([v, t]) =>
+      h("option", { value: v, selected: boot.mode === v }, t)))));
+  if (boot.mode === "text" || boot.mode === "image") {
+    p.append(field("Boot secs", h("input", { type: "number", min: 1, max: 30, value: boot.secs ?? 3, onchange: (e) => { boot.secs = clampI(e.target.value, 1, 30, 3); commit(); } }), h("span", { class: "muted" }, "1–30s")));
+    p.append(field("Boot bg", colorCtl(boot, "bg", "bootbg", true)));
+  }
+  if (boot.mode === "text") {
+    p.append(field("Boot text", h("input", { type: "text", value: boot.text ?? "LILY58", maxlength: MAX_TEXT, oninput: (e) => { boot.text = e.target.value; commit("boottext"); } })));
+    p.append(field("Boot font", fontSelect(boot.font || "px24", (v) => { boot.font = v; commit(); renderBuildPanel(); })));
+    p.append(field("Boot color", colorCtl(boot, "color", "bootcol", true)));
+  }
+  if (boot.mode === "image") {
+    const curImg = boot.asset && S.images[boot.asset] ? `${boot.asset.slice(0, 8)} (${S.images[boot.asset].w}×${S.images[boot.asset].h})` : "none";
+    p.append(field("Boot image", h("div", { class: "row", style: "justify-content:space-between;width:100%" },
+      h("span", { class: "muted" }, curImg),
+      h("button", { onclick: () => { S.bootTarget = true; $("#imgFile").click(); } }, "Choose…"))));
+  }
   const acc = (S.doc.accent ||= { mode: "rgb" });
   p.append(field("Accent color", h("select", { title: "What the 'RGB accent' color follows on the keyboard", onchange: (e) => { acc.mode = e.target.value; commit(); renderAll(); } },
     ...[["rgb", "Follow RGB lighting"], ["fixed", "One fixed color"], ["layer", "A color per layer"]].map(([v, t]) => h("option", { value: v, selected: acc.mode === v }, t)))));
@@ -2562,6 +2580,15 @@ function wire() {
   for (const b of $$(".sideTab")) b.onclick = () => { S.side = b.dataset.side; renderAll(); renderPalette(); };
   $("#imgFile").onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = "";
+    if (S.bootTarget && files[0]) {
+      S.bootTarget = false;
+      try {
+        const dataUrl = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(files[0]); });
+        const info = await api("POST", "/api/images", { dataUrl }); S.images[info.id] = info;
+        (S.doc.boot ||= {}).asset = info.id; S.doc.boot.mode = "image"; S.doc.splash = false; commit(); renderBuildPanel();
+      } catch (err) { status(err.message, "err"); }
+      return;
+    }
     if (S.slideTarget && files[0]) {
       const ref = S.slideTarget; S.slideTarget = null;
       try {
