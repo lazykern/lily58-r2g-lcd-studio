@@ -1755,6 +1755,7 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "            uint16_t dh = (uint16_t)cover_h * STUDIO_COVER_SCALE;",
             "            if (dw > E->w) dw = E->w;",
             "            if (dh > E->h) dh = E->h;",
+            f"            if (dw < E->w || dh < E->h) fill(E->x, E->y, E->w, E->h, {bg});",
             "            qp_viewport(surface, E->x, E->y, E->x + dw - 1, E->y + dh - 1);",
             "            for (uint16_t row = 0; row < dh; row++) {",
             "                uint16_t srow = row / STUDIO_COVER_SCALE;",
@@ -1764,8 +1765,8 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
             "            }",
             "        } else {",
             f"            fill(E->x, E->y, E->w, E->h, {bg});",
-            f"            qp_rect(surface, E->x, E->y, E->x + E->w - 1, E->y + E->h - 1, {bdr}, false);",
             "        }",
+            f"        qp_rect(surface, E->x, E->y, E->x + E->w - 1, E->y + E->h - 1, {bdr}, false);",
             "    }",
             "}",
         ]
