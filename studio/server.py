@@ -34,7 +34,7 @@ def _has_deps() -> bool:
 
 
 def _find_qmk_python() -> Path | None:
-    venv_py = Path(__file__).resolve().parent / ".venv/bin/python"
+    venv_py = Path(__file__).resolve().parent.parent / ".venv/bin/python"
     if venv_py.exists():
         return venv_py
     uv_py = Path.home() / ".local/share/uv/tools/qmk/bin/python"
@@ -56,14 +56,15 @@ if not _has_deps():
         os.execv(str(QMK_PY), [str(QMK_PY), *sys.orig_argv[1:]])  # keeps -c / -m / flags intact
 from PIL import Image, ImageSequence  # noqa: E402
 
-import codegen
-import legends
-from companion import imgproc
-import qff
-import vialkeep
+if not __package__:  # run as `python studio/server.py`: make the project root importable
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from companion import imgproc  # noqa: E402
+from studio import codegen, legends, qff, vialkeep  # noqa: E402
 
-STUDIO_DIR = Path(__file__).resolve().parent
-DATA_DIR = STUDIO_DIR / "data"
+STUDIO_DIR = Path(__file__).resolve().parent  # the studio package: web/, assets/, presets.json, qmk_shim.py
+ROOT_DIR = STUDIO_DIR.parent
+# a checkout keeps your data next to the code (data/, git-ignored); an installed package uses ~/.local/share
+DATA_DIR = ROOT_DIR / "data" if (ROOT_DIR / "pyproject.toml").exists() else Path.home() / ".local/share/lily58-lcd-studio"
 FONTS_DIR = DATA_DIR / "fonts"
 IMAGES_DIR = DATA_DIR / "images"
 LAYOUT_FILE = DATA_DIR / "layout.json"
@@ -693,7 +694,7 @@ def _image_converter_fingerprint() -> str:
     h = hashlib.sha256()
     import PIL
     h.update(PIL.__version__.encode())
-    h.update((STUDIO_DIR / "companion" / "imgproc.py").read_bytes())
+    h.update((ROOT_DIR / "companion" / "imgproc.py").read_bytes())
     h.update(sys.version.encode())
     h.update(os.environ.get("PYTHONPATH", "").encode())
     for executable in qmk_painter_cmd():
@@ -1370,7 +1371,7 @@ class Handler(BaseHTTPRequestHandler):
         p, _, query = self.path.partition("?")
         try:
             if p in ("/", "/index.html"):
-                return self._bytes((STUDIO_DIR / "index.html").read_bytes(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+                return self._bytes((STUDIO_DIR / "web" / "index.html").read_bytes(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if p == "/DepartureMono-Regular.otf":
                 return self._bytes((STUDIO_DIR / "assets/DepartureMono-Regular.otf").read_bytes(), "font/otf",
                                    {"Cache-Control": "max-age=31536000, immutable"})
@@ -1562,7 +1563,7 @@ def main() -> None:
     if args.open:
         threading.Timer(0.3, webbrowser.open, args=(url,)).start()
     if args.reload:
-        threading.Thread(target=_watch_py, args=([STUDIO_DIR / n for n in ("server.py", "codegen.py", "qff.py")],), daemon=True).start()
+        threading.Thread(target=_watch_py, args=([STUDIO_DIR / n for n in ("server.py", "codegen.py", "qff.py", "legends.py", "vialkeep.py")],), daemon=True).start()
     server.serve_forever()
 
 

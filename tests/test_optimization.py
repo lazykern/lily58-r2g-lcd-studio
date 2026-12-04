@@ -1,3 +1,6 @@
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import subprocess
 import tempfile
 import threading
@@ -8,7 +11,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-import server
+from studio import server
 from companion import lily58_lcd_companion as comp
 
 

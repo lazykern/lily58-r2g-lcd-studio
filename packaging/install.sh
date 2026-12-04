@@ -6,7 +6,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/share/applications"
-cp "$here/lily58-lcd-studio.service" "$root/companion/lily58-lcd-companion.service" "$HOME/.config/systemd/user/"
+for unit in "$here/lily58-lcd-studio.service" "$root/companion/lily58-lcd-companion.service"; do
+  sed "s#@ROOT@#$root#" "$unit" > "$HOME/.config/systemd/user/$(basename "$unit")"
+done
 sed "s#@ROOT@#$root#" "$here/lily58-lcd-studio.desktop" > "$HOME/.local/share/applications/lily58-lcd-studio.desktop"
 systemctl --user daemon-reload
 for arg in "$@"; do

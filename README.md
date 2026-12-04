@@ -48,4 +48,4 @@ companion text slots, the build, and the tests.
 ## License
 
 MIT, see [LICENSE](LICENSE). The bundled Departure Mono font keeps its own licence
-([assets/DepartureMono-LICENSE.txt](assets/DepartureMono-LICENSE.txt)).
+([studio/assets/DepartureMono-LICENSE.txt](studio/assets/DepartureMono-LICENSE.txt)).

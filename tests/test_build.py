@@ -2,6 +2,9 @@
 
     python3 test_build.py      (re-execs under qmk's python like server.py)
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import base64
 import io
 import json
@@ -10,17 +13,17 @@ import shutil
 import tempfile
 from pathlib import Path
 
-import server  # noqa: E402 -- re-execs under qmk python if needed
+from studio import server  # noqa: E402 -- re-execs under qmk python if needed
 from PIL import Image, ImageDraw
 
-import codegen
-import qff
+from studio import codegen
+from studio import qff
 
 tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-test-"))
 server.DATA_DIR, server.FONTS_DIR, server.IMAGES_DIR = tmp, tmp / "fonts", tmp / "images"
 server.LAYOUTS_DIR, server.BUILDS_DIR = tmp / "layouts", tmp / "builds"  # never touch the real history
 server.LAYOUT_FILE = tmp / "layout.json"
-PRESETS = json.loads((Path(__file__).parent / "presets.json").read_text())
+PRESETS = json.loads((Path(__file__).resolve().parent.parent / "studio" / "presets.json").read_text())
 
 
 def data_url(frames, fmt="GIF"):

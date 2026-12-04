@@ -3,6 +3,9 @@ against a simulated RP2040 bootloader drive (it appears, takes the .uf2, vanishe
 
     python3 test_server.py
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import json
 import shutil
 import tempfile
@@ -18,7 +21,7 @@ import io
 
 from PIL import Image
 
-import server
+from studio import server
 
 tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-api-"))
 server.DATA_DIR, server.LAYOUTS_DIR, server.BUILDS_DIR = tmp, tmp / "layouts", tmp / "builds"
@@ -172,7 +175,7 @@ try:
     # ---- content hash vs generated C: an edit that changes the compiled code must change the content hash ---------
     import copy
     import re as _re
-    import codegen
+    from studio import codegen
     fonts = server.load_fonts()
 
     def gen(layout):

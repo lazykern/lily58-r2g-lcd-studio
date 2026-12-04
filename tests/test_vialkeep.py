@@ -4,6 +4,9 @@ on the host with stub QMK headers.
 
     python3 test_vialkeep.py
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import json
 import shutil
 import subprocess
@@ -14,9 +17,9 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-import codegen
-import server
-import vialkeep
+from studio import codegen
+from studio import server
+from studio import vialkeep
 
 ROWS, COLS, ENC, LAYERS = 10, 6, 2, 4
 SIZES = {"tapDance": (10, 4), "combos": (10, 4), "keyOverrides": (10, 2), "altRepeat": (6, 2)}

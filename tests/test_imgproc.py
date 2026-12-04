@@ -1,5 +1,8 @@
 """Image quality pipeline (companion/imgproc.py): scaling, sharpening, RGB565 palettes, and that QMK's own converter
 keeps the palette we pick exactly. Also the cover art path: companion packets, firmware reply flags, editor preview."""
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import io
 import random
 import sys
@@ -7,8 +10,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-import codegen
-import server
+from studio import codegen
+from studio import server
 from companion import imgproc
 from companion import lily58_lcd_companion as comp
 

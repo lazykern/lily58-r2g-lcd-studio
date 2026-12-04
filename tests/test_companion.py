@@ -3,6 +3,9 @@ receive code (raw_hid_receive_kb pulled out of codegen.STATE_C), so both ends ar
 
     python3 test_companion.py        (needs gcc)
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import struct
 import subprocess
 import sys
@@ -10,10 +13,10 @@ import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent / "companion"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "companion"))
 import lily58_lcd_companion as comp  # noqa: E402
 
-import codegen  # noqa: E402
+from studio import codegen  # noqa: E402
 
 # ---- parsers ---------------------------------------------------------------------------------------------------------
 assert comp.parse_wpctl("Volume: 0.45") == (45, False)
@@ -35,7 +38,7 @@ if sys.platform == "darwin":
     assert b"?" not in comp.ascii_text("สวัสดีครับ")
     assert comp.ascii_text("サニーボーイ・ラプソディ") == b"saniboi rapusodi"
 assert len(comp.ascii_text("x" * 100)) == 28
-assert [s["id"] for s in comp.load_slots(Path(__file__).parent / "companion" / "slots.example.toml")] == [0, 1, 2, 3]
+assert [s["id"] for s in comp.load_slots(Path(__file__).resolve().parent.parent / "companion" / "slots.example.toml")] == [0, 1, 2, 3]
 slots = comp.load_slots(Path("/nonexistent.toml"))
 assert slots == comp.DEFAULT_SLOTS
 with tempfile.TemporaryDirectory() as td:

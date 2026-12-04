@@ -101,31 +101,33 @@ code. Don't define them in `keymap.c`.
 The build writes `custom_display.c`, `assets/` and generated blocks in `rules.mk` / `config.h` (originals kept as
 `*.orig`) in the keymap folder; it never edits `keymap.c`. Image conversions are reused when their inputs match.
 Newer Pillow crashes QMK's image converter (trimmed palettes, float APNG delays), so conversion runs through
-`qmk_shim.py`, which fixes both in-process: `~/vial-qmk` needs no patches.
+`studio/qmk_shim.py`, which fixes both in-process: `~/vial-qmk` needs no patches.
 
 | File | Role |
 |---|---|
-| `index.html`, `web/` | editor; the preview is a software model of the firmware (same fonts, clamping, HSV→RGB565 maths) |
-| `codegen.py` | validates the layout and writes the Quantum Painter C code |
-| `server.py` | fonts, images, build, flash, export/import, live push, Vial backup |
-| `legends.py` | key labels and the legend font (Python, C and JS mirrors) |
-| `vialkeep.py` | Vial keymap backup/restore over HID |
+| `studio/web/` | editor; the preview is a software model of the firmware (same fonts, clamping, HSV→RGB565 maths) |
+| `studio/codegen.py` | validates the layout and writes the Quantum Painter C code |
+| `studio/server.py` | fonts, images, build, flash, export/import, live push, Vial backup |
+| `studio/legends.py` | key labels and the legend font (Python, C and JS mirrors) |
+| `studio/vialkeep.py` | Vial keymap backup/restore over HID |
 | `companion/` | PC companion and the shared image pipeline |
+| `tests/` | the test suites below |
+| `packaging/` | Linux app-menu launcher and systemd user services |
 | `data/` | your layout, images, fonts, builds and Vial backups (not in git) |
 
 ## Tests
 
 ```sh
-python3 test_build.py                       # every element/preset/hostile input through a real qmk compile
-python3 test_preview.py <colortest-binary>  # preview == firmware maths (colortest prints QMK hsv_to_rgb rows)
-python3 test_geometry.py                    # firmware drawing helpers (compiled C) == python
-python3 test_companion.py                   # companion packets vs the compiled receiver
-python3 test_server.py                      # HTTP API against a simulated keyboard
-python3 test_imgproc.py                     # image pipeline; palettes survive QMK's converter
-python3 test_legends.py                     # legends: C == python == JS for every keycode × OS
-python3 test_vialkeep.py                    # Vial backup/restore vs a simulated keyboard
-python3 test_optimization.py                # asset reuse, cover transfer
-node test_ui.mjs [--build]                  # headless Chrome drives the editor (LCDSTUDIO_URL, CHROME)
+python3 tests/test_build.py                       # every element/preset/hostile input through a real qmk compile
+python3 tests/test_preview.py <colortest-binary>  # preview == firmware maths (colortest prints QMK hsv_to_rgb rows)
+python3 tests/test_geometry.py                    # firmware drawing helpers (compiled C) == python
+python3 tests/test_companion.py                   # companion packets vs the compiled receiver
+python3 tests/test_server.py                      # HTTP API against a simulated keyboard
+python3 tests/test_imgproc.py                     # image pipeline; palettes survive QMK's converter
+python3 tests/test_legends.py                     # legends: C == python == JS for every keycode × OS
+python3 tests/test_vialkeep.py                    # Vial backup/restore vs a simulated keyboard
+python3 tests/test_optimization.py                # asset reuse, cover transfer
+node tests/test_ui.mjs [--build]                  # headless Chrome drives the editor (LCDSTUDIO_URL, CHROME)
 ```
 
 ## Not done

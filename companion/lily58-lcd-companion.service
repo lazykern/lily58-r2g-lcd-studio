@@ -2,7 +2,7 @@
 Description=Lily58 LCD companion (clock, CPU and RAM for the keyboard screens)
 
 [Service]
-ExecStart=/usr/bin/python3 %h/lab/lily58-lcd-studio/companion/lily58_lcd_companion.py
+ExecStart=/usr/bin/python3 @ROOT@/companion/lily58_lcd_companion.py
 Restart=always
 RestartSec=3
 

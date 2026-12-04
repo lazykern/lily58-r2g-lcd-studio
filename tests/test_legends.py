@@ -3,6 +3,9 @@
 Labels are compared for every keycode on every OS; last_key() over keycode/mod combos; legend_draw() pixel for pixel.
 Needs cc and node.
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import json
 import random
 import subprocess
@@ -10,10 +13,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-import codegen
-import legends
+from studio import codegen
+from studio import legends
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parent.parent / "studio"
 FAILS = []
 
 

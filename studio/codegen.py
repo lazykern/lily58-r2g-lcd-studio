@@ -10,8 +10,7 @@ import json
 import math
 import re
 
-import legends
-import qff
+from studio import legends, qff
 
 LCD_W, LCD_H = 135, 240
 SIDES = ("left", "right")

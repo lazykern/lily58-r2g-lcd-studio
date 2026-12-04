@@ -7,6 +7,9 @@ Runs the page's scripts in Node with a stub DOM, then compares:
   - text width / sanitize against qff.py
     python3 test_preview.py /path/to/colortest
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import json
 import random
 import re
@@ -15,11 +18,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-import server  # re-execs under qmk python
-import codegen
-import qff
+from studio import server  # re-execs under qmk python
+from studio import codegen
+from studio import qff
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent.parent / "studio"
 colortest = sys.argv[1]
 random.seed(7)
 
@@ -75,7 +78,7 @@ def ref_clock(fmt, t):  # reference for what the generated C prints (printf sema
 
 f18 = fonts["px18"]["data"]
 
-script = "\n".join((HERE / "web" / f"{n}.js").read_text() for n in re.findall(r'<script src="/web/(\w+)\.js"', (HERE / "index.html").read_text()))
+script = "\n".join((HERE / "web" / f"{n}.js").read_text() for n in re.findall(r'<script src="/web/(\w+)\.js"', (HERE / "web" / "index.html").read_text()))
 harness = """
 const stub = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : stub), apply: () => stub, set: () => true });
 globalThis.document = stub; globalThis.window = stub; globalThis.localStorage = { getItem: () => null, setItem() {} };

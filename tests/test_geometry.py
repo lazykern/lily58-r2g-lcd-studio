@@ -3,14 +3,17 @@ reference that the preview is tested against (test_preview.py: JS == python). To
 
     python3 test_geometry.py        (needs gcc)
 """
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 import random
 import subprocess
 import tempfile
 from pathlib import Path
 
-import codegen
-import qff
-import server
+from studio import codegen
+from studio import qff
+from studio import server
 
 random.seed(11)
 f18 = server.load_fonts()["px18"]["data"]
