@@ -1627,33 +1627,20 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
 
     def marquee_text(src_expr):  # shared by text and ptext
         if el["marquee"]:
-            if al == 0:
-                return [
-                    "{",
-                    "    static span_t sp;",
-                    "    static char   last[48];",
-                    "    char          b[48];",
-                    f"    marquee_window(b, sizeof(b), {src_expr}, {el['width']}, {font}, timer_read32() / {1000 // el['speed']}UL);",
-                    "    if (force) sp.w = 0;",
-                    "    if (force || strcmp(b, last)) {",
-                    "        snprintf(last, sizeof(last), \"%s\", b);",
-                    f"        text_at(&sp, {ax}, {y}, 0, {font}, b, {fg}, {bg});",
-                    "    }",
-                    "}",
-                ]
-            mx = f"{ax} + {el['width'] // 2}" if al == 1 else f"{ax} + {el['width']}"
             return [
                 "{",
                 "    static span_t sp;",
                 "    static char   last[48];",
                 "    char          b[48];",
                 f"    const char   *s = {src_expr};",
-                f"    bool          fits = qp_textwidth({font}, s) <= {el['width']};",
+                f"    uint8_t       cur_al = {al};",
+                f"    bool          fits = (cur_al != 0) && (qp_textwidth({font}, s) <= {el['width']});",
                 f"    marquee_window(b, sizeof(b), s, {el['width']}, {font}, timer_read32() / {1000 // el['speed']}UL);",
                 "    if (force) sp.w = 0;",
                 "    if (force || strcmp(b, last)) {",
                 "        snprintf(last, sizeof(last), \"%s\", b);",
-                f"        text_at(&sp, fits ? ({mx}) : ({ax}), {y}, fits ? {al} : 0, {font}, b, {fg}, {bg});",
+                f"        int16_t mx = fits ? (cur_al == 1 ? ({ax}) + {el['width'] // 2} : ({ax}) + {el['width']}) : ({ax});",
+                f"        text_at(&sp, mx, {y}, fits ? cur_al : 0, {font}, b, {fg}, {bg});",
                 "    }",
                 "}",
             ]
