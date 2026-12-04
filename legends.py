@@ -41,7 +41,7 @@ ICONS = {
     "PGUP": ("⇞", "PgUp", ["#####", "..#..", ".###.", "#.#.#", "..#.."]),
     "PGDN": ("⇟", "PgDn", ["..#..", "#.#.#", ".###.", "..#..", "#####"]),
     "STOP": ("■", "Stop", ["....", "####", "####", "####", "####"]),
-    "ALTW": ("", "Alt", ["##.##", "..#..", "..#..", "...#.", "...##"]),  # Windows/Linux Alt in a combo
+    "ALTW": ("", "Alt", [".#.", "###", "#.#", "...", "..."]),  # Windows/Linux Alt in a combo (raised A)
     "CTRLW": ("", "Ctrl", [".#.", "#.#", "...", "...", "..."]),  # Windows/Linux Ctrl in a combo (^)
 }
 ICON_NAMES = list(ICONS)

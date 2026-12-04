@@ -173,7 +173,7 @@ function drawEl(R, el, scr) {
         const since = S.sim.keyUp[i] == null ? Infinity : Math.floor((now - S.sim.keyUp[i]) / 100);
         const lv = S.sim.down.has(i) || S.sim.hold && HELD_KEYS.includes(i) ? 255 : el.mode === "heat" ? Math.max(0, 255 - el.decay * since) : 0;
         R.fill(el.x + rx, el.y + ry, rw, rh, [hot[0], mixU8(idle[1], hot[1], lv), mixU8(idle[2], hot[2], lv)]);
-        if (el.legends) legendDraw(R, el.x + rx, el.y + ry, rw, rh, keyCodeAt(i), os, lc);
+        if (el.legends && S.meta.legends) legendDraw(R, el.x + rx, el.y + ry, rw, rh, keyCodeAt(i), os, lc);
       });
       if (el.legends && !S.meta.keymapLayers?.layers?.length) notes.push("no keymap to preview legends with (back up the Vial keymap)");
       return { box: { x: el.x, y: el.y, w: g.w, h: g.h }, notes };
@@ -201,7 +201,7 @@ function drawEl(R, el, scr) {
       const tpl = cps(el.template ?? "{}", MAX_TEXT); const i = tpl.indexOf("{}");
       const pre = san(i < 0 ? tpl : tpl.slice(0, i)), post = san(i < 0 ? "" : tpl.slice(i + 2));
       if (el.source === "lastkey") {
-        const os = legendOs(S.sim.os), s = S.sim.lastKc ? legendQpText(legendLast(S.sim.lastKc, S.sim.lastMods, os), font) : "";
+        const os = legendOs(S.sim.os), s = S.sim.lastKc && S.meta.legends ? legendQpText(legendLast(S.sim.lastKc, S.sim.lastMods, os), font) : "";
         const b = textEl(pre + s + post, el.color); return { box: b || anchorBox(el.y, font.lineHeight), notes };
       }
       let v = srcVal(el.source); if (el.percent) v = Math.trunc((v * 100) / srcMax(el));
