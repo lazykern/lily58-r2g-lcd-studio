@@ -5,6 +5,7 @@ Run:  python3 server.py   (re-launches itself with qmk's Python, which has Pillo
 Open: http://127.0.0.1:8765
 """
 import base64
+import errno
 import hashlib
 import io
 import json
@@ -659,8 +660,13 @@ def _flash_job(uf2: Path, halves: int) -> None:
             _fs(state="copying", message=f"Half {i} of {halves}: copying {uf2.name}...")
             try:
                 shutil.copyfile(uf2, drive / "lily58-lcd-studio.uf2")
-            except OSError:
-                if drive.exists():  # the RP2040 reboots as soon as it has the whole file, yanking the mount mid-close
+            except OSError as exc:
+                if exc.errno == errno.EROFS and shutil.which("picotool"):
+                    _fs(state="copying", message=f"Half {i} of {halves}: flashing via picotool...")
+                    proc = subprocess.run(["picotool", "load", "-v", "-x", str(uf2)], capture_output=True, text=True)
+                    if proc.returncode != 0:
+                        raise RuntimeError((proc.stderr or proc.stdout).strip() or "picotool flash failed")
+                elif drive.exists():  # the RP2040 reboots as soon as it has the whole file, yanking the mount mid-close
                     raise
             deadline = time.monotonic() + 30
             while drive.exists() and time.monotonic() < deadline:
