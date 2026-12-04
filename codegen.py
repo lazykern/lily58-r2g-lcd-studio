@@ -6,6 +6,7 @@ The browser preview (index.html) mirrors the same rules so what you see is what 
 """
 import colorsys
 import hashlib
+import json
 import math
 import re
 
@@ -1061,6 +1062,29 @@ def layout_hash(norm: dict) -> int:
     return int.from_bytes(digest[:4], "little")
 
 
+LIVE_EE_MAX_ELS = (512 - 19) // 17  # EECONFIG_USER_DATA_SIZE: live overrides past this many elements stay RAM-only
+
+
+def full_hash(norm: dict) -> int:
+    """32-bit signature of the whole compiled layout; saved EEPROM overrides only apply to the exact build they came from."""
+    return int.from_bytes(hashlib.sha1(json.dumps(norm, sort_keys=True, default=str).encode()).digest()[:4], "little")
+
+
+LIVE_EL_KEYS = frozenset({"x", "y", "w", "h", "color", "offColor", "idleColor", "font", "align", "hidden"})
+LIVE_TOP_KEYS = frozenset({"screens", "sleepMins", "dimSecs", "dimLevel"})
+BAKED_KEYS = {"layer": {"x", "y", "color"}, "ring": {"color"}, "aclock": {"color"}, "cover": {"w", "h"}}  # compiled in despite live_el_t
+
+
+def content_hash(norm: dict, fonts: dict) -> int:
+    """32-bit signature of everything Push live can't change; if it differs from the flashed one, only a reflash applies the edit."""
+    sig = {k: v for k, v in norm.items() if k not in LIVE_TOP_KEYS}
+    sig["els"] = [{k: v for k, v in el.items() if k not in LIVE_EL_KEYS or k in BAKED_KEYS.get(el["type"], ())}
+                  for s in SIDES for el in norm["screens"][s]["elements"]]
+    sig["fonts"] = live_font_list(norm, fonts)
+    digest = hashlib.sha1(json.dumps(sig, sort_keys=True, default=str).encode()).digest()
+    return int.from_bytes(digest[:4], "little") or 1
+
+
 def _pack_hsv4(c) -> tuple[int, int, int, int]:
     if c == "accent":
         return (0, 0, 255, 1)
@@ -1246,8 +1270,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     n_els = len(all_els)
     lhash = layout_hash(norm)
     live_cfg_size = 512
-    if 19 + 17 * max(1, n_els) > live_cfg_size:
-        raise LayoutError(f"too many elements ({n_els}) for live EEPROM buffer (max {(live_cfg_size - 19) // 17})")
+    ee_els = min(max(1, n_els), LIVE_EE_MAX_ELS)
 
     # element drawing first: whether keymap hooks are needed depends on what the elements use
     anim_slot, D, conds = 0, [], {}
@@ -1325,8 +1348,11 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     L += [
         "#define STUDIO_LIVE_ENABLE 1",
         f"#define STUDIO_HASH 0x{lhash:08X}UL",
+        f"#define STUDIO_CONTENT_HASH 0x{content_hash(norm, fonts):08X}UL",
         f"#define STUDIO_N_ELS {n_els}",
         f"#define STUDIO_N_FONTS {len(font_ids)}",
+        f"#define STUDIO_EE_HASH 0x{full_hash(norm):08X}UL",
+        f"#define STUDIO_LIVE_EE_SIZE {19 + 17 * ee_els}",
         "typedef struct __attribute__((packed)) {",
         "    int16_t x, y;",
         "    uint8_t w, h;",
@@ -1347,7 +1373,7 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "    uint8_t  data[24];",
         "} studio_live_chunk_t;",
         "static const live_cfg_t live_defaults = {",
-        "    .magic = 0x4C353831UL, .hash = STUDIO_HASH,",
+        "    .magic = 0x4C353831UL, .hash = STUDIO_EE_HASH,",
         f"    .sleep_mins = {norm['sleepMins']}, .dim_secs = {norm['dimSecs']}, .dim_level = {norm['dimLevel']},",
         f"    .bg_l = {{{bl[0]}, {bl[1]}, {bl[2]}}}, .bg_r = {{{br[0]}, {br[1]}, {br[2]}}},",
         "    .els = {" + ", ".join(el_inits) + "}",
@@ -1366,8 +1392,9 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     L += STATE_C
     L += [
         "static void live_init(void) {",
-        "    eeconfig_read_user_datablock(&live_cfg, 0, sizeof(live_cfg));",
-        "    if (live_cfg.magic != 0x4C353831UL || live_cfg.hash != STUDIO_HASH) {",
+        "    live_cfg = live_defaults;",
+        "    eeconfig_read_user_datablock(&live_cfg, 0, STUDIO_LIVE_EE_SIZE);",
+        "    if (live_cfg.magic != 0x4C353831UL || live_cfg.hash != STUDIO_EE_HASH) {",
         "        live_cfg = live_defaults;",
         "    }",
         "}",
@@ -1378,6 +1405,8 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "        memcpy(data + 2, &h, 4);",
         "        data[6] = STUDIO_N_ELS;",
         "        data[7] = STUDIO_N_FONTS;",
+        "        uint32_t c = STUDIO_CONTENT_HASH;",
+        "        memcpy(data + 8, &c, 4);",
         "        return true;",
         "    }",
         "    if (cmd == 0x02 && len >= 13) {",
@@ -1398,12 +1427,12 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         "        return true;",
         "    }",
         "    if (cmd == 0x04) {",
-        "        eeconfig_update_user_datablock(&live_cfg, 0, sizeof(live_cfg));",
+        "        eeconfig_update_user_datablock(&live_cfg, 0, STUDIO_LIVE_EE_SIZE);",
         "        return true;",
         "    }",
         "    if (cmd == 0x05) {",
         "        live_cfg = live_defaults;",
-        "        eeconfig_update_user_datablock(&live_cfg, 0, sizeof(live_cfg));",
+        "        eeconfig_update_user_datablock(&live_cfg, 0, STUDIO_LIVE_EE_SIZE);",
         "        live_force = true; live_dirty = true;",
         "        return true;",
         "    }",
@@ -1581,16 +1610,33 @@ def _element_c(el, fonts, F, LH, image_syms, anim_slot, bg):
 
     def marquee_text(src_expr):  # shared by text and ptext
         if el["marquee"]:
+            if al == 0:
+                return [
+                    "{",
+                    "    static span_t sp;",
+                    "    static char   last[48];",
+                    "    char          b[48];",
+                    f"    marquee_window(b, sizeof(b), {src_expr}, {el['width']}, {font}, timer_read32() / {1000 // el['speed']}UL);",
+                    "    if (force) sp.w = 0;",
+                    "    if (force || strcmp(b, last)) {",
+                    "        snprintf(last, sizeof(last), \"%s\", b);",
+                    f"        text_at(&sp, {ax}, {y}, 0, {font}, b, {fg}, {bg});",
+                    "    }",
+                    "}",
+                ]
+            mx = f"{ax} + {el['width'] // 2}" if al == 1 else f"{ax} + {el['width']}"
             return [
                 "{",
                 "    static span_t sp;",
                 "    static char   last[48];",
                 "    char          b[48];",
-                f"    marquee_window(b, sizeof(b), {src_expr}, {el['width']}, {font}, timer_read32() / {1000 // el['speed']}UL);",
+                f"    const char   *s = {src_expr};",
+                f"    bool          fits = qp_textwidth({font}, s) <= {el['width']};",
+                f"    marquee_window(b, sizeof(b), s, {el['width']}, {font}, timer_read32() / {1000 // el['speed']}UL);",
                 "    if (force) sp.w = 0;",
                 "    if (force || strcmp(b, last)) {",
                 "        snprintf(last, sizeof(last), \"%s\", b);",
-                f"        text_at(&sp, {ax}, {y}, 0, {font}, b, {fg}, {bg});",
+                f"        text_at(&sp, fits ? ({mx}) : ({ax}), {y}, fits ? {al} : 0, {font}, b, {fg}, {bg});",
                 "    }",
                 "}",
             ]
