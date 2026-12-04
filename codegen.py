@@ -712,11 +712,16 @@ static void studio_live_slave(uint8_t in_len, const void *in, uint8_t out_len, v
 static void studio_live_send(void);
 #endif
 #ifdef STUDIO_COVER_ENABLE
+#ifdef STUDIO_COVER_SLAVE_PIX
+#    define STUDIO_COVER_CHUNK 120
+#else
+#    define STUDIO_COVER_CHUNK 24
+#endif
 typedef struct {{
     uint8_t  kind;
     uint16_t off;
     uint8_t  len;
-    uint8_t  data[24];
+    uint8_t  data[STUDIO_COVER_CHUNK];
 }} studio_cover_t;
 #ifdef STUDIO_COVER_DRAW
 static uint16_t cover_pal[256];
@@ -782,9 +787,9 @@ static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, 
         cover_w = p->data[0];
         cover_h = p->data[1];
 #ifdef STUDIO_COVER_SLAVE_PIX
-    }} else if (p->kind == 1 && p->len <= 24 && p->off + p->len <= sizeof(cover_pal)) {{
+    }} else if (p->kind == 1 && p->len <= STUDIO_COVER_CHUNK && p->off + p->len <= sizeof(cover_pal)) {{
         memcpy(((uint8_t *)cover_pal) + p->off, p->data, p->len);
-    }} else if (p->kind == 2 && p->len <= 24 && p->off + p->len <= sizeof(cover_pix)) {{
+    }} else if (p->kind == 2 && p->len <= STUDIO_COVER_CHUNK && p->off + p->len <= sizeof(cover_pix)) {{
         memcpy(cover_pix + p->off, p->data, p->len);
 #endif
     }} else if (p->kind == 3) {{
@@ -800,37 +805,39 @@ static void studio_cover_slave(uint8_t in_len, const void *in, uint8_t out_len, 
 
 static bool studio_cover_send(void) {{
     if (!cover_dirty_slave) return false;
-    studio_cover_t pkt = {{0}};
+    for (uint8_t burst = 0; burst < 4 && cover_dirty_slave; burst++) {{
+        studio_cover_t pkt = {{0}};
 #ifdef STUDIO_COVER_SLAVE_PIX
-    if (cover_slave_phase == 0) {{
-        pkt.kind = 0;
-        pkt.data[0] = cover_w; pkt.data[1] = cover_h; pkt.data[2] = cover_gen;
-        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) {{ cover_slave_phase = 1; cover_slave_off = 0; }}
-    }} else if (cover_slave_phase == 1) {{
-        uint16_t rem = sizeof(cover_pal) - cover_slave_off;
-        uint8_t  n = rem > 24 ? 24 : (uint8_t)rem;
-        pkt.kind = 1; pkt.off = cover_slave_off; pkt.len = n;
-        memcpy(pkt.data, ((const uint8_t *)cover_pal) + cover_slave_off, n);
-        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) {{
+        if (cover_slave_phase == 0) {{
+            pkt.kind = 0;
+            pkt.data[0] = cover_w; pkt.data[1] = cover_h; pkt.data[2] = cover_gen;
+            if (!transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) break;
+            cover_slave_phase = 1; cover_slave_off = 0;
+        }} else if (cover_slave_phase == 1) {{
+            uint16_t rem = sizeof(cover_pal) - cover_slave_off;
+            uint8_t  n = rem > STUDIO_COVER_CHUNK ? STUDIO_COVER_CHUNK : (uint8_t)rem;
+            pkt.kind = 1; pkt.off = cover_slave_off; pkt.len = n;
+            memcpy(pkt.data, ((const uint8_t *)cover_pal) + cover_slave_off, n);
+            if (!transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) break;
             cover_slave_off += n;
             if (cover_slave_off >= sizeof(cover_pal)) {{ cover_slave_phase = 2; cover_slave_off = 0; }}
-        }}
-    }} else if (cover_slave_phase == 2) {{
-        uint16_t total = (uint16_t)cover_w * cover_h;
-        uint16_t rem = total > cover_slave_off ? total - cover_slave_off : 0;
-        uint8_t  n = rem > 24 ? 24 : (uint8_t)rem;
-        pkt.kind = 2; pkt.off = cover_slave_off; pkt.len = n;
-        if (n) memcpy(pkt.data, cover_pix + cover_slave_off, n);
-        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) {{
+        }} else if (cover_slave_phase == 2) {{
+            uint16_t total = (uint16_t)cover_w * cover_h;
+            uint16_t rem = total > cover_slave_off ? total - cover_slave_off : 0;
+            uint8_t  n = rem > STUDIO_COVER_CHUNK ? STUDIO_COVER_CHUNK : (uint8_t)rem;
+            pkt.kind = 2; pkt.off = cover_slave_off; pkt.len = n;
+            if (n) memcpy(pkt.data, cover_pix + cover_slave_off, n);
+            if (!transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) break;
             cover_slave_off += n;
             if (cover_slave_off >= total) cover_slave_phase = 3;
-        }}
-    }} else
+        }} else
 #endif
-    {{
-        pkt.kind = 3; pkt.data[0] = cover_gen;
-        pkt.data[1] = cover_h_acc; pkt.data[2] = cover_s_acc; pkt.data[3] = cover_acc_ok ? 1 : 0;
-        if (transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) cover_dirty_slave = false;
+        {{
+            pkt.kind = 3; pkt.data[0] = cover_gen;
+            pkt.data[1] = cover_h_acc; pkt.data[2] = cover_s_acc; pkt.data[3] = cover_acc_ok ? 1 : 0;
+            if (!transaction_rpc_send(STUDIO_COVER, sizeof(pkt), &pkt)) break;
+            cover_dirty_slave = false;
+        }}
     }}
     return true;
 }}
@@ -1003,6 +1010,13 @@ void housekeeping_task_user(void) {{
     static studio_state_t sent;
     static uint32_t       last_try, last_ok;
     static uint8_t        rpc_turn;
+#ifdef STUDIO_COVER_ENABLE
+    if (cover_dirty_slave && timer_elapsed32(last_try) >= 10) {{
+        last_try = timer_read32();
+        studio_cover_send();
+        return;
+    }}
+#endif
     if (timer_elapsed32(last_try) < 30) return;  // at most one RPC per 30 ms, round-robin so typing never starves text/live
     last_try = timer_read32();
     for (uint8_t step = 0; step < 5; step++) {{
@@ -1599,6 +1613,8 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
         + (", STUDIO_KEYS" if uses_keymap else "")
         + (", STUDIO_COVER" if has_cover else ""),
     ]
+    if right_cover:
+        cfg.append("#define RPC_M2S_BUFFER_SIZE 128")
     return "\n".join(L), "\n".join(cfg) + "\n"
 
 
