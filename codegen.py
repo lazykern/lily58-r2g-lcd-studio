@@ -1049,7 +1049,9 @@ def generate(norm: dict, fonts: dict, image_syms: dict) -> tuple[str, str]:
     all_els = [(s, el) for s in SIDES for el in norm["screens"][s]["elements"]]
     n_els = len(all_els)
     lhash = layout_hash(norm)
-    live_cfg_size = 19 + 17 * max(1, n_els)
+    live_cfg_size = 512
+    if 19 + 17 * max(1, n_els) > live_cfg_size:
+        raise LayoutError(f"too many elements ({n_els}) for live EEPROM buffer (max {(live_cfg_size - 19) // 17})")
 
     # element drawing first: whether keymap hooks are needed depends on what the elements use
     anim_slot, D, conds = 0, [], {}
