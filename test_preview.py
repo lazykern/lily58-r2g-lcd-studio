@@ -1,6 +1,6 @@
-"""Check the browser preview logic in index.html against the firmware side.
+"""Check the browser preview logic in web/*.js against the firmware side.
 
-Runs the page's <script> in Node with a stub DOM, then compares:
+Runs the page's scripts in Node with a stub DOM, then compares:
   - HSV->RGB against QMK's real quantum/color.c (compiled natively; pass the binary path as argv[1])
   - '#rrggbb' -> QMK HSV against codegen.qmk_hsv
   - element clamping against codegen.normalize on fuzzed elements
@@ -72,7 +72,7 @@ def ref_clock(fmt, t):  # reference for what the generated C prints (printf sema
 
 f18 = fonts["px18"]["data"]
 
-script = re.search(r"<script>(.*)</script>", (HERE / "index.html").read_text(), re.S).group(1)
+script = "\n".join((HERE / "web" / f"{n}.js").read_text() for n in re.findall(r'<script src="/web/(\w+)\.js"', (HERE / "index.html").read_text()))
 harness = """
 const stub = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : stub), apply: () => stub, set: () => true });
 globalThis.document = stub; globalThis.window = stub; globalThis.localStorage = { getItem: () => null, setItem() {} };

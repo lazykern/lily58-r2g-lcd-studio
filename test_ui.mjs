@@ -1,17 +1,17 @@
 // Real-browser smoke test: drives the running studio (python3 server.py) in headless Chromium over CDP.
-//   node test_ui.mjs [--build] [--shots DIR]
+//   node test_ui.mjs [--build] [--shots DIR]      env: LCDSTUDIO_URL, CHROME (browser binary)
 // Restores the saved layout afterwards. --build also compiles firmware then restores the stock keymap.
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const URL = "http://127.0.0.1:8765/";
+const URL = process.env.LCDSTUDIO_URL || "http://127.0.0.1:8765/";
 const args = process.argv.slice(2);
 const doBuild = args.includes("--build");
 const shots = args.includes("--shots") ? args[args.indexOf("--shots") + 1] : null;
 const profile = mkdtempSync(join(tmpdir(), "lcdstudio-chrome-"));
-const chrome = spawn("chromium", ["--headless=new", "--remote-debugging-port=9333", `--user-data-dir=${profile}`, "--window-size=1500,1000", "--no-first-run", "about:blank"], { stdio: "ignore" });
+const chrome = spawn(process.env.CHROME || "chromium", ["--headless=new", "--remote-debugging-port=9333", `--user-data-dir=${profile}`, "--window-size=1500,1000", "--no-first-run", "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, seq = 0;
 const pending = new Map(), errors = [];
@@ -46,6 +46,16 @@ try {
   await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit(); return 1`);
   await sleep(300);
   ok(await ev("return S.doc.screens.left.elements.length") === 8, "stock preset loaded (8 left elements)");
+  const liveBadge = await ev(`await saveNow(); const b = () => document.querySelector("#liveBadge");
+    const out = [b().textContent];
+    S.fw = { ...S.layoutHashes }; renderLiveBadge(); out.push(b().textContent);
+    S.doc.screens.left.elements[0].x += 1; await saveNow(); out.push(b().textContent);
+    S.doc.screens.left.elements[0].text = "changed"; await saveNow(); out.push(b().textContent);
+    S.fw = { hash: S.fw.hash, content: null }; renderLiveBadge(); out.push(b().textContent);
+    S.fw = null; renderLiveBadge(); out.push(b().textContent);
+    return out.join("|")`);
+  ok(liveBadge === "Live ?|● Live|● Live|▲ Flash|Live ~|Live ?", `live badge: unknown → live → move stays live → text edit needs flash → old fw → unknown (${liveBadge})`);
+  await ev(`setDoc(JSON.parse(JSON.stringify(S.presets.stock.layout))); commit(); return 1`);
   await shot("01-stock.png");
 
   // the LAYER title must be drawn with real Pixellari pixels: white ink inside its 71px-wide box, black outside
@@ -57,8 +67,8 @@ try {
 
   // add every element type through the palette buttons
   const before = await ev("return S.doc.screens.left.elements.length");
-  await ev(`for (const b of document.querySelectorAll('#palette button')) if (!/Image|Pixel art/.test(b.textContent)) b.click(); return 1`);
-  ok(await ev("return S.doc.screens.left.elements.length") === before + 17, "added all 16 non-image element types + layer badge");
+  const clicked = await ev(`let n = 0; for (const b of document.querySelectorAll('#palette button')) if (!/Image|Pixel art/.test(b.textContent)) { b.click(); n++; } return n`);
+  ok(clicked >= 18 && await ev("return S.doc.screens.left.elements.length") === before + clicked, `added all ${clicked} non-image palette elements`);
   const badge = await ev(`const e = S.doc.screens.left.elements.find(e => e.name === 'Layer badge'); S.sim.layer = 2; renderScreens();
     const b = S.bboxes.left.find(x => x.id === e.id).box; const d = document.querySelector('.stage[data-side=left] .lcd').getContext('2d').getImageData(b.x, b.y, 1, 1).data;
     S.sim.layer = 0; renderScreens(); return {w: b.w, accent: d[1] > 200 && d[2] > 200}`);

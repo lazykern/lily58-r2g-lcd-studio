@@ -1,0 +1,44 @@
+# Copy to ~/.config/lily58-lcd-companion.toml and keep the slots you want (ids 0-3, one command per id).
+# Each command runs through /bin/sh with a 2 s timeout; the first 28 ASCII characters of stdout are sent.
+# A config file replaces the defaults, so keep slot 0 if you still want the current song.
+
+[[slot]]
+id = 0
+builtin = "media"
+every = 2
+
+# Git branch of a project
+[[slot]]
+id = 1
+cmd = "git -C ~/code branch --show-current"
+every = 30
+
+# Battery (macOS)
+[[slot]]
+id = 2
+cmd = "pmset -g batt | grep -Eo '[0-9]+%' | head -1"
+every = 60
+
+# Weather from wttr.in (sends a request to wttr.in; set your city instead of relying on IP location)
+[[slot]]
+id = 3
+cmd = "curl -fsS --max-time 1.5 'https://wttr.in/?format=%t+%C'"
+every = 900
+
+# --- alternatives (each needs a free id) ---
+
+# Next calendar event (macOS, needs `brew install ical-buddy`)
+# cmd = "icalBuddy -n -nc -nrd -ea -iep title,datetime -df '' -tf '%H:%M' -li 1 eventsToday+1 | head -1"
+# every = 120
+
+# Running Docker containers
+# cmd = "echo \"docker $(docker ps -q | wc -l | tr -d ' ')\""
+# every = 30
+
+# Unread Mail.app messages (macOS)
+# cmd = "osascript -e 'tell application \"Mail\" to unread count of inbox'"
+# every = 120
+
+# Pomodoro: minutes left on a timer you start with `date -v+25M +%s > ~/.pomo`
+# cmd = "[ -f ~/.pomo ] && echo \"pomo $(( ($(cat ~/.pomo) - $(date +%s)) / 60 ))m\""
+# every = 15

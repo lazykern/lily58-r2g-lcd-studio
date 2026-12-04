@@ -8,17 +8,36 @@ uv sync                    # first time: installs dependencies + entrypoints
 uv run studio              # http://127.0.0.1:8765 (--open, --reload)
 ```
 
-Design → **Build** → hold BOOT on one half → **Flash** → repeat for the other half.
+Design → **Build & Flash…** → hold BOOT on one half → repeat for the other half.
 **Restore stock** puts the factory display back.
 
+## Live push (no reflash)
+After one Build & Flash, **Push live** sends positions, sizes, colours, compiled fonts, alignment, visibility,
+backgrounds, dim and sleep straight to the keyboard over USB (**Save EEPROM** keeps them across reboots). Everything
+else (text, formats, conditions, images, clock/gauge geometry, adding or reordering elements) is compiled in.
+
+The badge next to Push live compares your layout with the firmware on the keyboard (click it to re-check):
+
+```
+ ● Live    every change since the flash can be pushed
+ ▲ Flash   something compiled-in changed: Push live won't apply it, Build & Flash
+ Live ~    firmware older than change tracking: only the structure can be checked
+ Live ?    keyboard not connected / not checked
+```
+
+The firmware reports two hashes: one for the element list and one for everything Push live can't change.
+
 ## Files
-- `index.html`: the editor. Its preview is a software model of the generated firmware (real Pixellari
+- `index.html` + `web/`: the editor (markup, `studio.css`, and plain scripts loaded in order: `core`, `model`,
+  `render`, `screens`, `document`, `panels`, `build`, `input`, `pixel`, `boot`). Its preview is a software model of the generated firmware (real Pixellari
   glyphs, same clamping, QMK HSV→RGB565 math), so the preview matches what the LCD shows.
 - `codegen.py`: validates/clamps the layout and writes the Quantum Painter C code. The QP surface has no
   bounds checks, so text and live widgets stay fully on screen; images may hang off the edges because only
   their visible crop is converted and drawn.
-- `server.py`: fonts (TTF→QFF), images (flattened onto the background, nearest-neighbour scaling), build, flash, export/import.
+- `server.py`: fonts (TTF→QFF), images (flattened onto the background, nearest-neighbour scaling), build, flash,
+  export/import, live push. After a build it reports flash/RAM use from the ELF (of 2048 KB / 256 KB).
 - `qff.py`: decoder for QMK `.qff` fonts.
+- `qmk_shim.py`: runs QMK's image converter with Pillow compatibility fixes (see below).
 - `data/`: your layout, uploaded images and generated fonts.
 
 The build writes `custom_display.c`, `assets/` and generated blocks in `rules.mk` / `config.h`
@@ -27,9 +46,10 @@ The build writes `custom_display.c`, `assets/` and generated blocks in `rules.mk
 ## PC companion (clock, stats, now playing, your own text)
 The keyboard has no real-time clock and doesn't know what your PC is doing. `companion/lily58_lcd_companion.py`
 (stdlib only) sends, once a second over the VIA raw HID interface: time/date, CPU %, RAM %, CPU temperature,
-volume, mic mute, media state + song progress, and network speed; plus up to 4 **text slots** (slot 0 = the current
+volume, mic mute, media state + song progress, network speed and **album cover art**; plus up to 4 **text slots** (slot 0 = the current
 song by default, the others run any command you configure in `~/.config/lily58-lcd-companion.toml`).
-The keyboard keeps counting seconds between packets and shows placeholders if packets stop for 5 s.
+The keyboard keeps counting seconds between packets and shows placeholders if packets stop for 5 s. Builds also
+enable a USB serial port (`VIRTSER`), which the companion prefers over HID when present.
 
 ```sh
 uv run companion --dump    # what would be sent (no keyboard needed)
@@ -43,6 +63,8 @@ id = 1
 cmd = "git -C ~/code branch --show-current"
 every = 30
 ```
+More recipes (battery, weather, next calendar event, Docker, unread mail, Pomodoro) are in
+`companion/slots.example.toml`.
 
 Layouts that use the clock, PC stats, text slots, knob feedback, Caps Word or held-modifier features add
 `raw_hid_receive_kb`, `process_record_user`, `housekeeping_task_user` and `keyboard_post_init_user` to the
@@ -52,10 +74,12 @@ generated keymap code (plus split RPCs that copy that state to the other half). 
 text, value, layer boxes / badge, layer name, lock / modifier / mic-mute / playing indicators, host OS, RGB effect,
 bar, graph, **ring gauge**, shape, image / GIF / **slideshow**, clock (PC time or uptime), **analog clock**,
 **companion text** (with **marquee** scrolling), **knob feedback**, **key map** (all 60 keys light up as you type,
-with an optional fading heat trail). Every element can be limited with **Show when**: layers, typing/idle, WPM
+with an optional fading heat trail), **cover art** (current album art from the companion, up to 135×135, 1–4×
+pixel scaling). Every element can be limited with **Show when**: layers, typing/idle, WPM
 range, Caps Lock / Caps Word, held modifiers, companion connected, **blink**, and **pages** that rotate
-automatically. **Screen sleep** turns the panels and backlight off when idle. The **accent** colour can follow the
-RGB lighting, be fixed, or change per layer.
+automatically. **Screen sleep** turns the panels and backlight off when idle, **Screen dim** lowers the backlight
+first, and Vial gets LCD On/Off and LCD Dim keycodes. The **accent** colour can follow the RGB lighting, be fixed,
+change per layer, or follow the album cover. The **boot screen** can be instant, custom text or an image.
 
 ## Editor
 Multi-select (shift-click, rubber band, Ctrl+A) with group move, align, distribute, lock and group; grid snapping;
@@ -65,20 +89,20 @@ flashing of both halves; PNG mockup export. `packaging/install.sh` adds an app-m
 services (nothing is enabled unless you pass `--enable-studio` / `--enable-companion`).
 
 ## Not done
-Live apply (changing the screens without reflashing) would turn the firmware's drawing code into an interpreter fed
-over USB; it needs real hardware to validate, so it is not part of this tool yet. Key legends from a `.vil` file and
-GPU stats are also not implemented.
+Key legends and GPU stats are not implemented. Live push doesn't cover compiled-in content (see above).
 
 ## Tests
 ```sh
 python3 test_build.py                       # every element/preset/hostile input through real qmk compile
 python3 test_preview.py <colortest-binary>  # preview math vs codegen + QMK color.c, JS == python geometry
+                                            # colortest: prints "h s v r g b" rows from QMK's hsv_to_rgb_nocie
 python3 test_geometry.py                    # firmware line/polar/marquee helpers (compiled C) == python reference
-python3 test_companion.py                   # companion parsers + packets accepted by the compiled firmware receiver
-python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, guided flash vs a simulated board
-node test_ui.mjs [--build]                  # headless Chromium drives the running editor
+python3 test_companion.py                   # companion parsers + packets (stats, text, cover art) vs the compiled receiver
+python3 test_server.py                      # HTTP API: layouts, build history, pixel editor, live push vs a simulated keyboard, guided flash
+node test_ui.mjs [--build]                  # headless Chromium drives the running editor (LCDSTUDIO_URL, CHROME env)
 ```
 
-## Local fixes in ~/vial-qmk (Pillow 13 compatibility)
-- `lib/python/qmk/painter.py`: pad short palettes (pal256/pal16 conversion crashed).
-- `lib/python/qmk/painter_qgf.py`: integer frame delays (APNG durations are floats).
+## QMK + Pillow
+Newer Pillow trims palettes to the colours used and reads APNG frame delays as floats, which crashes QMK's image
+converter (pal256/pal16 and every animation). The studio runs `qmk painter-convert-graphics` through `qmk_shim.py`,
+which pads palettes and rounds delays in-process, so `~/vial-qmk` needs no local patches.

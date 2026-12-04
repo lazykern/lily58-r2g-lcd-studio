@@ -5,6 +5,7 @@
 import base64
 import io
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -56,10 +57,12 @@ assert (big_anim["w"], big_anim["h"], big_anim["frames"]) == (540, 540, 3), big_
 with Image.open(server.IMAGES_DIR / f"{big_anim['id']}.bin") as im:
     assert [(im.seek(i), int(im.info["duration"]))[1] for i in range(im.n_frames)] == [120, 80, 200]
 
-jb = next(f["file"] for f in server.system_fonts() if "JetBrainsMonoNerdFontMono-Bold.ttf" in f["file"])
-font_id = server.create_font({"file": jb, "size": 16, "aa": True, "glyphs": ""})  # nerd-font terminal icon
+sys_fonts = [f["file"] for f in server.system_fonts()]
+jb = next((f for f in sys_fonts if "JetBrainsMonoNerdFontMono-Bold.ttf" in f), None)
+ICON = "\uf489" if jb else ""  # nerd-font terminal icon when that font is installed
+font_id = server.create_font({"file": jb or next(f for f in sys_fonts if f.endswith(".ttf")), "size": 16, "aa": True, "glyphs": ICON})
 font = server.load_fonts()[font_id]["data"]
-assert font["bpp"] == 2 and "" in font["glyphs"]
+assert font["bpp"] == 2 and (not ICON or ICON in font["glyphs"])
 
 E = lambda **kw: kw  # noqa: E731
 KITCHEN = {
@@ -192,6 +195,9 @@ print("OK  export/import round trip")
 # ---- real compiles --------------------------------------------------------------------------------------------------
 cases = {f"preset {k}": p["layout"] for k, p in PRESETS.items()}
 cases.update({"kitchen sink (every element, custom AA font, anims, masks)": KITCHEN, "hostile input (clamped)": HOSTILE})
+cases["pal256 + pal16-sized images (palette padding, APNG delays via qmk_shim)"] = {"format": "pal256", "screens": {
+    "left": {"elements": [E(type="image", asset=anim["id"], w=48, h=48, x=10, y=10), E(type="image", asset=still["id"], w=40, h=30, x=10, y=80)]},
+    "right": {"elements": [E(type="text", text="pal", x=67, y=10)]}}}
 try:
     for name, layout in cases.items():
         r = server.build(layout)
@@ -199,7 +205,12 @@ try:
             Path(tempfile.gettempdir(), "lcdstudio-failed-build.log").write_text(r["log"])
             shutil.copy(server.KEYMAP_DIR / "custom_display.c", Path(tempfile.gettempdir(), "lcdstudio-failed-custom_display.c"))
         assert r["ok"], f"{name} failed (full log: {tempfile.gettempdir()}/lcdstudio-failed-build.log):\n{r['log'][-4000:]}"
-        print(f"OK  {name}  uf2={r['uf2Bytes']}  assets={sum(a['bytes'] for a in r['assets'])}B")
+        c_src = (server.KEYMAP_DIR / "custom_display.c").read_text()
+        fw = {k: re.search(rf"#define STUDIO_{d} 0x([0-9A-F]{{8}})UL", c_src)[1].lower() for k, d in (("hash", "HASH"), ("content", "CONTENT_HASH"))}
+        assert fw == server.layout_hashes(layout), f"{name}: firmware hashes {fw} != editor {server.layout_hashes(layout)}"
+        assert r["usage"] and 0 < r["usage"]["flash"] < r["usage"]["flashMax"] and 0 < r["usage"]["ram"] < r["usage"]["ramMax"], r.get("usage")
+        print(f"OK  {name}  uf2={r['uf2Bytes']}  assets={sum(a['bytes'] for a in r['assets'])}B  "
+              f"flash={r['usage']['flash'] // 1024}K ram={r['usage']['ram'] // 1024}K")
 finally:
     assert server.restore_stock().returncode == 0, "stock rebuild failed"
     shutil.rmtree(tmp, ignore_errors=True)

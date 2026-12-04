@@ -1069,8 +1069,9 @@
     }
   },
   "nowplaying": {
-    "label": "Now Playing + Cover Art (requires PC companion)",
-    "doc": {
+    "name": "Now Playing + Cover Art",
+    "description": "Album cover, song title and progress from the PC companion (requires the companion).",
+    "layout": {
       "format": "pal256",
       "accent": { "mode": "cover", "fixed": "#ffc600", "syncRgb": true },
       "screens": {

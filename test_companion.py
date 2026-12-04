@@ -3,6 +3,7 @@ receive code (raw_hid_receive_kb pulled out of codegen.STATE_C), so both ends ar
 
     python3 test_companion.py        (needs gcc)
 """
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ if sys.platform == "darwin":
     assert b"?" not in comp.ascii_text("YOASOBI - 夜に駆ける")
     assert b"?" not in comp.ascii_text("สวัสดีครับ")
 assert len(comp.ascii_text("x" * 100)) == 28
+assert [s["id"] for s in comp.load_slots(Path(__file__).parent / "companion" / "slots.example.toml")] == [0, 1, 2, 3]
 slots = comp.load_slots(Path("/nonexistent.toml"))
 assert slots == comp.DEFAULT_SLOTS
 with tempfile.TemporaryDirectory() as td:
@@ -94,4 +96,41 @@ with tempfile.TemporaryDirectory() as td:
     out = subprocess.run([f"{td}/fw", bad.hex(), long_.hex(), wrongtype.hex()], capture_output=True, text=True, check=True).stdout.splitlines()
     assert out[:3] == ["reply ff 02", "reply ff 02", "reply ff 09"] or all(l.startswith("reply ff") for l in out[:3]), out
     assert "seen 0" in out[3] and "dirty 0" in out[-1], out
-print("OK  companion: parsers, config, and packets accepted by the compiled firmware receiver")
+
+# ---- cover art: companion encoder -> compiled 0xFC receiver (palette byte order, pixel indices, accent, size clamp) ----
+cover_main = r"""
+#define STUDIO_COVER_ENABLE 1
+#define STUDIO_COVER_DRAW 1
+#define STUDIO_COVER_W 4
+#define STUDIO_COVER_H 3
+#define STUDIO_COVER 0
+""" + harness.split("static void hex_in")[0].replace("static uint32_t timer_read32", "static bool transaction_rpc_send(int id, uint8_t len, const void *p) { (void)id; (void)len; (void)p; return true; }\nstatic uint32_t timer_read32") + r"""
+static void hex_in(uint8_t *buf, const char *h) { for (int i = 0; i < 32; i++) { unsigned v; sscanf(h + 2 * i, "%2x", &v); buf[i] = v; } }
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) { uint8_t buf[32]; hex_in(buf, argv[i]); raw_hid_receive_kb(buf, 32); if (buf[1] != 0xAC) printf("nack %d\n", i); }
+    printf("wh %u %u ready %d gen %u acc %d %u %u\n", cover_w, cover_h, cover_ready, cover_gen, cover_acc_ok, cover_h_acc, cover_s_acc);
+    for (int i = 0; i < STUDIO_COVER_W * STUDIO_COVER_H; i++) { const uint8_t *c = (const uint8_t *)&cover_pal[cover_pix[i]]; printf("%02x%02x ", c[0], c[1]); }
+    printf("\n");
+    return 0;
+}
+"""
+import io
+from PIL import Image
+cols = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)]
+img = Image.new("RGB", (4, 3))
+img.putdata([cols[(x + y) % 4] for y in range(3) for x in range(4)])
+buf = io.BytesIO(); img.save(buf, format="PNG")
+with tempfile.TemporaryDirectory() as td:
+    (Path(td) / "cover.c").write_text(cover_main)
+    subprocess.run(["gcc", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable",
+                    "-o", f"{td}/cover", f"{td}/cover.c"], check=True)
+    pkts = comp.encode_cover_packets(buf.getvalue(), 4, 3, 7)
+    assert all(len(p) == 32 for p in pkts)
+    out = subprocess.run([f"{td}/cover", *[p.hex() for p in pkts]], capture_output=True, text=True, check=True).stdout.splitlines()
+    assert out[0].startswith("wh 4 3 ready 1 gen 7 acc 1 "), out
+    rgb565 = lambda r, g, b: f"{((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3):04x}"  # big-endian bytes, as QP pushes them
+    assert out[1].split() == [rgb565(*cols[(x + y) % 4]) for y in range(3) for x in range(4)], out[1]
+    oversize = struct.pack("<BBBBHHB", 0xFC, 0x01, 200, 200, 512, 0, 1).ljust(32, b"\0")
+    out = subprocess.run([f"{td}/cover", oversize.hex(), bytes([0xFC, 4, 1]).ljust(32, b"\0").hex()], capture_output=True, text=True, check=True).stdout
+    assert out.startswith("wh 4 3 ready 1"), "a too-large header is clamped to the compiled buffer size"
+print("OK  companion: parsers, config, packets + cover art accepted by the compiled firmware receiver")

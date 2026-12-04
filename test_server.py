@@ -24,6 +24,7 @@ tmp = Path(tempfile.mkdtemp(prefix="lcdstudio-api-"))
 server.DATA_DIR, server.LAYOUTS_DIR, server.BUILDS_DIR = tmp, tmp / "layouts", tmp / "builds"
 server.UF2_PATH = tmp / "fw.uf2"
 server.IMAGES_DIR = tmp / "images"
+server.LAYOUT_FILE = tmp / "layout.json"
 httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -167,7 +168,70 @@ try:
     assert s["state"] == "error" and "RPI-RP2" in s["message"], s
     assert call("POST", "/api/flash", {"halves": 1})[0] == 200, "a failed flash releases the lock"
     time.sleep(0.8)
-    print("OK  server API: pixel editor compose/frames, saved layouts, build history (prune/download/layout/delete), guided 2-half flash, error + lock release")
+    # ---- content hash vs generated C: an edit that changes the compiled code must change the content hash ---------
+    import copy
+    import re as _re
+    import codegen
+    fonts = server.load_fonts()
+
+    def gen(layout):
+        norm = codegen.normalize(layout, fonts, {})
+        c = codegen.generate(norm, fonts, {})[0]
+        c = _re.sub(r"static const live_cfg_t live_defaults = \{.*?\n\};", "", c, flags=_re.S)
+        return _re.sub(r"#define STUDIO_(EE_|CONTENT_)?HASH .*", "", c), codegen.content_hash(norm, fonts)
+    font2 = next(f for f in fonts if f != "px18")
+    muts = {"xy": dict(x=23, y=42), "wh": dict(w=50, h=36), "color": dict(color="#00ff00"), "offColor": dict(offColor="#123456"),
+            "idleColor": dict(idleColor="#654321"), "align": dict(align="left"), "hidden": dict(hidden=True), "font": dict(font=font2)}
+    lies = []
+    for t in codegen.TYPES:
+        if t == "image":
+            continue
+        base = {"screens": {"left": {"elements": [{"id": "a", "type": t, "x": 20, "y": 40, "w": 40, "h": 30, "color": "#ff0000", "text": "hi"}]}}}
+        c1, h1 = gen(base)
+        for name, m in muts.items():
+            other = copy.deepcopy(base); other["screens"]["left"]["elements"][0].update(m)
+            c2, h2 = gen(other)
+            if c1 != c2 and h1 == h2:
+                lies.append(f"{t}.{name}")
+    assert not lies, f"compiled-in edits the badge would call live: {lies}"
+
+    # ---- live push vs a simulated keyboard: structure hash gates the push, content hash flags edits only a flash applies --
+    lay = {"screens": {"left": {"elements": [{"id": "a", "type": "text", "text": "hi", "x": 10, "y": 10}]}, "right": {"elements": []}}}
+    st, saved = call("PUT", "/api/layout", lay)
+    assert st == 200 and len(saved["hash"]) == 8 and len(saved["content"]) == 8, saved
+    flashed, sent = dict(saved), []
+
+    def fake_kb(legacy=False):
+        def xfer(pkt):
+            sent.append(pkt)
+            rep = bytearray(pkt.ljust(32, b"\0")); rep[1] = 0xAC
+            if pkt[1] == 0x01:
+                rep[2:6] = int(flashed["hash"], 16).to_bytes(4, "little"); rep[6] = 1; rep[7] = 1
+                rep[8:12] = b"\0\0\0\0" if legacy else int(flashed["content"], 16).to_bytes(4, "little")
+            return bytes(rep)
+        server._open_kb_hid = lambda: (xfer, lambda: None)
+
+    fake_kb()
+    st, ping = call("POST", "/api/live", {"action": "ping"})
+    assert st == 200 and (ping["hash"], ping["content"]) == (flashed["hash"], flashed["content"]), ping
+    moved = json.loads(json.dumps(lay)); moved["screens"]["left"]["elements"][0].update(x=40, color="#ff0000")
+    assert call("PUT", "/api/layout", moved)[1]["content"] == flashed["content"], "position/colour edits stay live-pushable"
+    st, res = call("POST", "/api/live", {"action": "push", "layout": moved})
+    assert st == 200 and res["count"] == 1 and res["partial"] is False, res
+    assert any(p[1] == 0x03 and int.from_bytes(p[3:5], "little") == 40 for p in sent), "element packet carries the new x"
+    retext = json.loads(json.dumps(lay)); retext["screens"]["left"]["elements"][0]["text"] = "bye"
+    assert call("PUT", "/api/layout", retext)[1]["content"] != flashed["content"], "text is compiled in"
+    assert call("POST", "/api/live", {"action": "push", "layout": retext})[1]["partial"] is True
+    added = json.loads(json.dumps(lay)); added["screens"]["right"]["elements"].append({"id": "b", "type": "text", "text": "x", "x": 5, "y": 5})
+    st, res = call("POST", "/api/live", {"action": "push", "layout": added})
+    assert st == 400 and res.get("mismatch"), res
+    fake_kb(legacy=True)
+    assert call("POST", "/api/live", {"action": "ping"})[1]["content"] is None, "old firmware without content hash"
+    assert call("POST", "/api/live", {"action": "push", "layout": retext})[1]["partial"] is False
+    server._open_kb_hid = lambda: (None, None)
+    assert call("POST", "/api/live", {"action": "ping"})[0] == 400
+
+    print("OK  server API: pixel editor compose/frames, live push hashes, saved layouts, build history (prune/download/layout/delete), guided 2-half flash, error + lock release")
 finally:
     httpd.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)
