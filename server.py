@@ -519,10 +519,12 @@ def companion_check(action: str = "check") -> dict:
         s.mic_muted = False
         pkt = comp.stats_packet(time.localtime(), s)
         rep = xfer(pkt)
-        fw_ok = len(rep) >= 2 and rep[0] == comp.HID_ID and rep[1] == 0xAC
+        fw_ok = bool(rep) and len(rep) >= 2 and rep[0] == comp.HID_ID and rep[1] == 0xAC
         live_rep = xfer(b"\xFD\x01" + b"\x00" * 30)
-        live_ok = len(live_rep) >= 8 and live_rep[0] == 0xFD and live_rep[1] == 0xAC
+        live_ok = bool(live_rep) and len(live_rep) >= 8 and live_rep[0] == 0xFD and live_rep[1] == 0xAC
         return {"ok": True, "running": running, "connected": True, "firmware": fw_ok, "live": live_ok}
+    except OSError as exc:
+        return {"ok": True, "running": running, "connected": True, "firmware": False, "message": f"Probe timed out ({exc})."}
     finally:
         close()
 
@@ -535,14 +537,14 @@ def live_hid(body: dict) -> dict:
         return {"ok": False, "error": "Keyboard not connected (or HID busy)."}
     try:
         ping = xfer(b"\xFD\x01" + b"\x00" * 30)
-        if len(ping) < 8 or ping[0] != 0xFD or ping[1] != 0xAC:
+        if not ping or len(ping) < 8 or ping[0] != 0xFD or ping[1] != 0xAC:
             return {"ok": False, "error": "Flashed firmware doesn't support live updates yet — Build & Flash once first."}
         fw_hash = int.from_bytes(ping[2:6], "little")
         if action == "ping":
             return {"ok": True, "hash": f"{fw_hash:08x}", "els": ping[6], "fonts": ping[7]}
         if action == "reset":
             rep = xfer(b"\xFD\x05" + b"\x00" * 30)
-            return {"ok": len(rep) >= 2 and rep[1] == 0xAC}
+            return {"ok": bool(rep) and len(rep) >= 2 and rep[1] == 0xAC}
         if action in ("push", "save"):
             layout = body.get("layout")
             if not isinstance(layout, dict):
