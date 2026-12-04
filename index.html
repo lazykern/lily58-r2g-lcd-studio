@@ -1452,6 +1452,20 @@ function distribute(axis) {
   }
   commit(); renderAll();
 }
+function stackWithGap(axis, gap) {
+  const els = unlocked(), side = S.sel.side; if (els.length < 2) return;
+  const horiz = axis === "h", g = Math.max(0, Math.round(+gap || 0));
+  const boxes = els.map((e) => ({ e, b: boxOf(side, e.id) })).filter((o) => o.b).sort((a, c) => (horiz ? a.b.x - c.b.x : a.b.y - c.b.y));
+  if (boxes.length < 2) return;
+  let pos = horiz ? boxes[0].b.x : boxes[0].b.y;
+  for (const { e, b } of boxes) {
+    const d = pos - (horiz ? b.x : b.y);
+    if (horiz) e.x += d; else e.y += d;
+    clampEl(e);
+    pos += (horiz ? b.w : b.h) + g;
+  }
+  commit(); renderAll();
+}
 function setLock(on) { const els = selEls(); if (!els.length) return; for (const e of els) e.locked = on || undefined; commit(); renderAll(); }
 function groupSel() {
   const els = selEls(); if (els.length < 2) return;
@@ -1789,6 +1803,10 @@ function renderMultiInspector(box) {
   row("Align", [["left", "⇤", "left edges"], ["hcenter", "↔", "centers horizontally"], ["right", "⇥", "right edges"], ["top", "⤒", "top edges"], ["vcenter", "↕", "centers vertically"], ["bottom", "⤓", "bottom edges"]]
     .map(([k, t, tip]) => btn(t, `Align ${tip}`, () => alignSel(k))));
   row("Distribute", [btn("⇔ Horizontally", "Equal gaps between elements, left to right (3+)", () => distribute("h"), ""), btn("⇕ Vertically", "Equal gaps between elements, top to bottom (3+)", () => distribute("v"), "")]);
+  const gapIn = h("input", { type: "number", min: 0, max: 120, value: S.stackGap ?? 4, style: "width:48px", title: "Gap in pixels", "aria-label": "Stack gap in pixels",
+    onchange: (e) => { S.stackGap = Math.max(0, Math.min(120, +e.target.value || 0)); } });
+  row("Stack", [gapIn, h("span", { class: "muted" }, "px"), btn("→ Horiz", "Place side-by-side with fixed gap", () => stackWithGap("h", gapIn.value), ""),
+    btn("↓ Vert", "Stack top-to-bottom with fixed gap", () => stackWithGap("v", gapIn.value), "")]);
   row("Group", [btn(grouped ? "Regroup" : "Group", "Select and move these together from now on", groupSel, ""), grouped ? btn("Ungroup", "Break the group(s) apart", ungroupSel, "") : null].filter(Boolean));
   row("Lock", [btn(locked === els.length ? "🔒 Unlock" : "Lock", "Locked elements can't be moved, resized or deleted by accident", () => setLock(locked !== els.length), "")]);
   row("Order", [btn("↑ Backward", "Draw earlier [", () => moveOrder(-1), ""), btn("↓ Forward", "Draw later ]", () => moveOrder(1), "")]);
