@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Keymap pane (mock)</title>
+<link rel="stylesheet" href="../kb.css" />
+<style>html, body { height: 100%; margin: 0; background: #0b0b0d; }</style>
+</head>
+<body>
+<!-- Standalone proof that the pane renders from kb/mock.js alone: no server, no LCD editor, no globals from
+     studio/web/*.js. Open it with any static file server, or copy the path into the studio's own /web/kb/. -->
+<div id="kb"></div>
+<script type="module">
+  import { mountKb } from "./index.js";
+  mountKb(document.getElementById("kb")).catch((err) => {
+    document.getElementById("kb").textContent = `Failed to mount: ${err.message}`;
+    throw err;
+  });
+</script>
+</body>
+</html>

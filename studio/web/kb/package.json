@@ -1,0 +1,6 @@
+{
+  "name": "kb-pane",
+  "private": true,
+  "type": "module",
+  "description": "The keymap pane is plain ES modules; this marker lets `node tests/kb_contract.mjs` import them. The browser ignores it."
+}

@@ -1,0 +1,171 @@
+/* The keymap pane, self-contained. Colours come from studio.css's custom properties when the LCD editor is on
+   the page and fall back to their own values when it is not, so the pane renders correctly standalone (see
+   kb/standalone.html) and in light mode without a second stylesheet. State is never carried by colour alone:
+   every cell state also has a glyph, a border style and a word in its accessible name. */
+
+.kb {
+  --kb-unit: var(--kb-unit-base, 44px);
+  --kb-bg: var(--bg, #0b0b0d);
+  --kb-panel: var(--panel2, #131316);
+  --kb-border: var(--border, #26262b);
+  --kb-strong: var(--border-strong, #3a3a42);
+  --kb-text: var(--text, #f2f1ec);
+  --kb-mid: var(--mid, #b9b8b3);
+  --kb-muted: var(--muted, #8a8990);
+  --kb-accent: var(--accent, #ffc600);
+  --kb-danger: var(--danger, #ff4d45);
+  --kb-ok: var(--ok, #3fd486);
+  --kb-warn: var(--warn, #ffb340);
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  min-height: 0;
+  height: 100%;
+  background: var(--kb-bg);
+  color: var(--kb-text);
+  font: 12px/1.35 var(--kb-font, "Departure Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+/* Light mode is only a fallback: when studio.css is loaded its dark palette wins because the variables exist. */
+@media (prefers-color-scheme: light) {
+  .kb:not([data-theme="dark"]) {
+    --kb-bg: var(--bg, #faf9f6);
+    --kb-panel: var(--panel2, #f1f0ec);
+    --kb-border: var(--border, #dcdad3);
+    --kb-strong: var(--border-strong, #b6b3a9);
+    --kb-text: var(--text, #14140f);
+    --kb-mid: var(--mid, #3f3e39);
+    --kb-muted: var(--muted, #6a6960);
+  }
+}
+
+/* header -------------------------------------------------------------------------------------------------- */
+.kb-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--kb-border); }
+.kb-title { display: inline-flex; align-items: baseline; gap: 8px; margin-right: 4px; }
+.kb-title b { font-size: 13px; letter-spacing: .02em; }
+.kb-badge { border: 1px solid var(--kb-border); padding: 1px 6px; color: var(--kb-muted); text-transform: uppercase; font-size: 10px; letter-spacing: .06em; }
+.kb-badge[data-mode="live"] { color: var(--kb-ok); border-color: color-mix(in srgb, var(--kb-ok) 45%, var(--kb-border)); }
+.kb-sep { width: 1px; height: 18px; background: var(--kb-border); margin: 0 2px; }
+.kb-btn {
+  appearance: none; background: var(--kb-bg); color: inherit; font: inherit; cursor: pointer;
+  border: 1px solid var(--kb-strong); border-radius: 0; padding: 4px 9px; min-height: 26px;
+}
+.kb-btn:hover:not(:disabled) { background: var(--kb-panel); }
+.kb-btn:disabled { opacity: .4; cursor: default; }
+.kb-btn.primary { color: var(--kb-accent); border-color: var(--kb-accent); }
+.kb-btn:focus-visible, .kb-grid:focus-visible, .kbc:focus-visible, .kbt-list:focus-visible {
+  outline: 2px solid var(--kb-text); outline-offset: 1px;
+}
+.kb-status { margin-left: auto; color: var(--kb-muted); max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-status.ok { color: var(--kb-ok); } .kb-status.err { color: var(--kb-danger); }
+
+/* layer bar ----------------------------------------------------------------------------------------------- */
+.kb-layers { display: flex; gap: 4px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--kb-border); }
+.kbl-tab { display: inline-flex; align-items: center; border: 1px solid var(--kb-border); background: var(--kb-bg); }
+.kbl-tab.on { border-color: var(--kb-accent); }
+.kbl-pick { appearance: none; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; display: inline-flex; gap: 8px; align-items: baseline; padding: 4px 8px; min-height: 26px; }
+.kbl-tab.on .kbl-pick { color: var(--kb-accent); }
+.kbl-pick:focus-visible, .kbl-rename:focus-visible { outline: 2px solid var(--kb-text); outline-offset: -2px; }
+.kbl-count { color: var(--kb-muted); font-size: 10px; }
+.kbl-rename { appearance: none; background: none; border: 0; border-left: 1px solid var(--kb-border); color: var(--kb-muted); cursor: pointer; font: inherit; padding: 4px 7px; }
+.kbl-rename:hover { color: var(--kb-text); }
+.kbl-input { background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 3px 6px; margin: 2px; }
+
+/* main ---------------------------------------------------------------------------------------------------- */
+.kb-main { display: grid; grid-template-columns: minmax(0, 1fr) 268px; min-height: 0; }
+.kb-gridwrap { padding: 16px 12px; overflow: auto; min-width: 0; }
+.kb-side { border-left: 1px solid var(--kb-border); min-height: 0; display: flex; flex-direction: column; }
+
+/* grid ---------------------------------------------------------------------------------------------------- */
+.kbg { position: relative; margin: 0 auto; }
+.kbg-empty { color: var(--kb-muted); padding: 24px; margin: 0; }
+.kbg-row { position: absolute; inset: 0; pointer-events: none; }
+.kbg-row > * { pointer-events: auto; }
+.kbc {
+  position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; border: 1px solid var(--kb-strong); background: var(--kb-panel); color: var(--kb-text);
+  padding: 2px; overflow: hidden; cursor: pointer; user-select: none; text-align: center;
+}
+.kbc:hover { border-color: var(--kb-muted); }
+.kbc[aria-selected="true"] { border-color: var(--kb-accent); background: color-mix(in srgb, var(--kb-accent) 12%, var(--kb-panel)); }
+.kbc:focus-visible { outline: 2px solid var(--kb-text); outline-offset: 1px; }
+.kbc-label { font-size: clamp(8px, calc(var(--kb-unit) * .24), 13px); line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kbc-legend { font-size: clamp(7px, calc(var(--kb-unit) * .18), 10px); line-height: 1.1; color: var(--kb-muted); max-width: 100%; overflow: hidden; white-space: nowrap; }
+.kbc-trns .kbc-label { color: var(--kb-muted); font-style: italic; }
+.kbc-enc { border-style: dashed; }
+.kbc-enc::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid var(--kb-muted); }
+/* states: shape + glyph + wording, never colour alone */
+.kbc-badge { font-size: 10px; line-height: 10px; color: var(--kb-muted); }
+.kbc[data-state="dirty"] { border-style: solid; box-shadow: inset 0 -3px 0 color-mix(in srgb, var(--kb-warn) 70%, transparent); }
+.kbc[data-state="dirty"] .kbc-badge { color: var(--kb-warn); }
+.kbc[data-state="pending"] { border-style: dotted; }
+.kbc[data-state="pending"] .kbc-badge { color: var(--kb-accent); }
+.kbc[data-state="rejected"] { border-style: double; border-width: 3px; border-color: var(--kb-danger); }
+.kbc[data-state="rejected"] .kbc-badge { color: var(--kb-danger); }
+
+/* tray ---------------------------------------------------------------------------------------------------- */
+.kb-tray { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.kbt { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.kbt-head { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--kb-border); }
+.kbt-search { flex: 1; min-width: 0; background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 4px 7px; }
+.kbt-search:focus { outline: none; border-color: var(--kb-text); }
+.kbt-pin { appearance: none; background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 4px 8px; cursor: pointer; }
+.kbt-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--kb-border); }
+.kbt-tab { appearance: none; background: none; border: 1px solid transparent; color: var(--kb-muted); font: inherit; font-size: 10px; padding: 3px 6px; cursor: pointer; }
+.kbt-tab:hover { color: var(--kb-text); border-color: var(--kb-border); }
+.kbt-tab.on { color: var(--kb-accent); border-color: var(--kb-accent); }
+.kbt-tab:focus-visible, .kbt-opt:focus-visible { outline: 2px solid var(--kb-text); outline-offset: -2px; }
+.kbt-list { flex: 1; overflow: auto; min-height: 0; padding: 4px 0; }
+.kbt-group { color: var(--kb-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px 2px; }
+.kbt-opt {
+  display: flex; gap: 8px; align-items: baseline; padding: 3px 10px; cursor: pointer;
+  content-visibility: auto; contain-intrinsic-size: 20px;
+}
+.kbt-opt:hover { background: var(--kb-panel); }
+.kbt-opt[aria-selected="true"] { background: var(--kb-panel); box-shadow: inset 2px 0 0 var(--kb-accent); }
+.kbt-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kbt-id { color: var(--kb-muted); font-size: 10px; }
+.kbt-opt.pinned .kbt-id::before { content: "\2605 "; color: var(--kb-accent); }
+.kbt-opt.hidden-kc { opacity: .5; }
+.kbt-opt.hidden-kc .kbt-label::after { content: " (needs firmware support)"; font-size: 10px; color: var(--kb-muted); }
+.kbt-empty, .kbt-count { color: var(--kb-muted); padding: 8px 10px; }
+.kbt-count { border-top: 1px solid var(--kb-border); font-size: 10px; }
+
+/* palette (dialog) ---------------------------------------------------------------------------------------- */
+dialog.kbp, dialog.kbh {
+  border: 1px solid var(--kb-strong); background: var(--kb-bg); color: var(--kb-text); padding: 0; width: min(560px, 92vw);
+}
+/* A closed dialog is display:none by UA default, but our display rules would override that: keep them paired. */
+dialog.kbp:not([open]), dialog.kbh:not([open]) { display: none; }
+dialog.kbp[open] { display: block; }
+dialog.kbp::backdrop, dialog.kbh::backdrop { background: rgba(0, 0, 0, .55); }
+.kbp-input { width: 100%; box-sizing: border-box; background: var(--kb-bg); color: inherit; font: inherit; border: 0; border-bottom: 1px solid var(--kb-border); padding: 10px 12px; }
+.kbp-input:focus { outline: none; }
+.kbp-list { max-height: 46vh; overflow: auto; }
+.kbp-group { color: var(--kb-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 8px 12px 2px; }
+.kbp-opt { display: flex; gap: 12px; align-items: baseline; padding: 5px 12px; cursor: pointer; }
+.kbp-opt[aria-selected="true"] { background: var(--kb-panel); box-shadow: inset 2px 0 0 var(--kb-accent); }
+.kbp-label { flex: 1; }
+.kbp-keys { color: var(--kb-muted); font-size: 10px; }
+.kbp-empty { color: var(--kb-muted); padding: 12px; }
+
+/* help sheet ---------------------------------------------------------------------------------------------- */
+dialog.kbh { width: min(720px, 94vw); max-height: 86vh; }
+dialog.kbh[open] { display: flex; flex-direction: column; }
+.kbh-title { margin: 0; padding: 12px 14px 6px; font-size: 13px; }
+.kbh-note { margin: 0; padding: 0 14px 10px; color: var(--kb-muted); }
+.kbh-body { overflow: auto; padding: 0 14px 12px; }
+.kbh-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+.kbh-table caption { text-align: left; color: var(--kb-muted); text-transform: uppercase; font-size: 10px; letter-spacing: .06em; padding: 8px 0 4px; }
+.kbh-table th { text-align: left; font-weight: 400; color: var(--kb-muted); font-size: 10px; border-bottom: 1px solid var(--kb-border); padding: 2px 4px; }
+.kbh-table td { padding: 3px 4px; border-bottom: 1px solid color-mix(in srgb, var(--kb-border) 55%, transparent); vertical-align: top; }
+.kbh-table kbd { border: 1px solid var(--kb-strong); padding: 0 4px; font: inherit; font-size: 10px; }
+.kbh-table em { color: var(--kb-muted); }
+.kbh-scope { color: var(--kb-muted); font-size: 10px; white-space: nowrap; }
+.kbh-foot { display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--kb-border); }
+.kbh-close { appearance: none; background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 5px 12px; cursor: pointer; }
+
+@media (max-width: 860px) {
+  .kb-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; }
+  .kb-side { border-left: 0; border-top: 1px solid var(--kb-border); max-height: 40vh; }
+}
+@media (prefers-reduced-motion: reduce) { .kb * { transition: none !important; animation: none !important; } }
