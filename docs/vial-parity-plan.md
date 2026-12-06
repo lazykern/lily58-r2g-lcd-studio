@@ -234,6 +234,32 @@ Deliberately unbound: `Ctrl+W/T/N`, `Ctrl+Tab`, `Alt+Left/Right`, `Alt+F4`, `⌘
 
 Each milestone ends green: tests pass, the thing works against the real board, and the LCD editor still works.
 
+### How the work runs in parallel
+
+The plan is split into workstreams that own disjoint files, so N people or agents work at once
+without merge pain. `studio/vial/CONTRACTS.md` is the authority on the shapes at each seam; it is
+written before the code, not after.
+
+| WS | owns | depends on | wave |
+|---|---|---|---|
+| M0 vendoring | `studio/vial/upstream/`, `tools/vendor_vial.py`, `tests/test_vial_upstream.py` | Vial upstream | done |
+| contracts | `studio/vial/CONTRACTS.md` | — | done |
+| WS1 transport + firmware simulator | `studio/vial/transport.py`, `studio/vial/fake.py`, `tests/test_transport.py`, `tests/test_fake.py` | M0 | 1 |
+| WS2 definition + catalogues | `studio/vial/definition.py`, `studio/vial/catalog.py`, `tests/test_definition.py`, `tests/test_catalog.py` | M0 | 1 |
+| WS3 web keymap shell | `studio/web/kb/`, `studio/web/kb.css`, `tests/kb_contract.mjs` | contracts only (mock) | 1 |
+| WS4 session + API | `studio/vial/session.py`, `studio/vial/vil.py`, server `/api/kb/*`, tests | WS1, WS2 | 2 |
+| WS5 editor wiring | tray/grid integration with WS4, macros tab, `.vil` file menu | WS3, WS4 | 3 |
+| WS6 dynamic entries, settings, lighting tabs | `studio/web/kb/{macros,dynamic,settings,lighting}.js` + their endpoints | WS4 | 3 |
+| WS7 matrix stream + live highlight | SSE endpoint, `studio/web/kb/matrix.js` | WS4 | 4 |
+| WS8 QoL pass | palette polish, multi-select, layer ops + index rewrite, export | WS5 | 4 |
+
+Rules that keep this working: one file one owner; never edit another workstream's files (add a note
+to `CONTRACTS.md` instead); nobody but the integrator runs git; every workstream ships a test that
+passes standalone, because a workstream whose tests need someone else's half-finished file blocks
+everyone.
+
+### Milestones
+
 **M0 — Vendor and shim (0.5–1 d).** Not written from scratch: upstream PR **#382 "Decouple protocol layer
 from Qt"** (`joshperry:deguify`, +236/−141, 10 files, open since 2026-02) already does exactly this job —
 it moves `hid_send`/`MSG_LEN`/`chunks`/`find_vial_devices`/`pad_for_vibl` into a Qt-free `util_base.py`,
