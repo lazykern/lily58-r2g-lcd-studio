@@ -8,6 +8,7 @@ requires-python = ">=3.11"
 dependencies = [
     "milc>=1.9.0",
     "pillow>=11.0.0",
+    "simpleeval>=1.0.8",
     "unidecode>=1.3",
 ]
 
