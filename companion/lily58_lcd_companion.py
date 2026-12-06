@@ -674,12 +674,22 @@ def _read_art_url(url: str) -> bytes | None:
 
 
 def fetch_cover_bytes() -> bytes | None:
-    """Current track's album art: MPRIS `mpris:artUrl` via playerctl on Linux, Spotify / Apple Music on macOS."""
+    """Current track's album art: MPRIS `mpris:artUrl` via playerctl on Linux, Spotify / Apple Music on macOS.
+
+    Three answers, because the caller acts on them differently: the image bytes, `b""` when there is no art at all
+    (nothing playing, or a source that publishes none) so the keyboard drops the previous song's picture, and None
+    when the art could not be fetched this time (a timeout, a 404, an undecodable file) so the caller keeps what is
+    on screen and tries again instead of blanking it.
+    """
     if sys.platform != "darwin":
         if sh(["playerctl", "status"]) not in ("Playing", "Paused"):
-            return None
+            return b""
         url = sh(["playerctl", "metadata", "mpris:artUrl"])
-        return _read_art_url(url) if url else None
+        if not url:  # Firefox gives no art for YouTube: use the video's own thumbnail
+            m = re.search(r"(?:youtube\.com/watch\?(?:[^ ]*&)?v=|youtu\.be/|music\.youtube\.com/watch\?(?:[^ ]*&)?v=)([\w-]{11})",
+                          sh(["playerctl", "metadata", "xesam:url"]))
+            url = f"https://i.ytimg.com/vi/{m.group(1)}/mqdefault.jpg" if m else ""
+        return _read_art_url(url) if url else b""
     for app in ("Spotify", "Music"):
         if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode != 0:
             continue
@@ -692,7 +702,8 @@ def fetch_cover_bytes() -> bytes | None:
                     with urllib.request.urlopen(url, timeout=3.0) as r:
                         return r.read()
                 except OSError:
-                    return None
+                    return None  # retry: the URL exists, we just could not read it yet
+            return b""  # Spotify is playing something with no artwork
         else:
             tmp = f"/tmp/lily58_cover_{os.getpid()}.img"
             rc = subprocess.run(["osascript", "-e",
@@ -704,10 +715,10 @@ def fetch_cover_bytes() -> bytes | None:
                 try:
                     data = Path(tmp).read_bytes()
                     os.unlink(tmp)
-                    return data if data else None
+                    return data if data else b""
                 except OSError:
-                    pass
-    return None
+                    return None  # retry: the file was there, reading it failed
+    return b""
 
 
 def cover_image(img_bytes: bytes, w: int, h: int, sharpen: int = 0, linear: bool = False, dither: bool = False):
@@ -761,6 +772,12 @@ def encode_cover_packets(img_bytes: bytes, w: int, h: int, gen: int, sharpen: in
     return pkts
 
 
+def clear_cover_packets(gen: int) -> list[bytes]:
+    """A 0x0 cover: the firmware drops the old picture (and accent) instead of showing the previous song's art."""
+    return [struct.pack("<BBBBHHB", 0xFC, 0x01, 0, 0, 0, 0, gen & 0xFF).ljust(REPORT, b"\x00"),
+            struct.pack("<BBBBBB", 0xFC, 0x04, gen & 0xFF, 0, 0, 0).ljust(REPORT, b"\x00")]
+
+
 class CoverTransfer:
     def __init__(self):
         self.results = queue.SimpleQueue()
@@ -792,7 +809,12 @@ class CoverTransfer:
             def prepare():
                 try:
                     raw = fetch_cover_bytes()
-                    packets = encode_cover_packets(raw, *job[1][:2], generation, *job[1][2:]) if raw else []
+                    if raw is None:  # not fetched: keep the picture on screen and retry in 10 s
+                        packets = []
+                    elif raw:
+                        packets = encode_cover_packets(raw, *job[1][:2], generation, *job[1][2:])
+                    else:  # nothing is playing, or the source has no art: drop the old cover
+                        packets = clear_cover_packets(generation)
                 except Exception:
                     packets = []
                 self.results.put((job, packets))
@@ -865,7 +887,7 @@ class Stats:
                     self.mic_muted = m
                     changed = True
             if now >= next_media:
-                next_media = now + 2.0
+                next_media = now + 1.0
                 cur_media_text, mstate, mpos = media_info()
                 if cur_media_text != self.media_title:
                     self.media_title = cur_media_text

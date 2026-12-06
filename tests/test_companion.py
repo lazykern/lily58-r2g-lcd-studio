@@ -155,4 +155,10 @@ with tempfile.TemporaryDirectory() as td:
     oversize = struct.pack("<BBBBHHB", 0xFC, 0x01, 200, 200, 512, 0, 1).ljust(32, b"\0")
     out = subprocess.run([f"{td}/cover", oversize.hex(), bytes([0xFC, 4, 1]).ljust(32, b"\0").hex()], capture_output=True, text=True, check=True).stdout
     assert out.startswith("wh 4 3 ready 1"), "a too-large header is clamped to the compiled buffer size"
+    # A song with no artwork sends a 0x0 header, which the firmware reads as "no cover": the previous song's
+    # picture must not stay on the screen when the next track has none.
+    clear = comp.clear_cover_packets(9)
+    assert len(clear) == 2 and all(len(p) == 32 for p in clear)
+    out = subprocess.run([f"{td}/cover", *[p.hex() for p in clear]], capture_output=True, text=True, check=True).stdout.splitlines()
+    assert out[0].startswith("wh 0 0 ready 0 gen 9 "), out
 print("OK  companion: parsers, config, packets + cover art accepted by the compiled firmware receiver")
