@@ -176,3 +176,18 @@
     .screens { flex-wrap: wrap; justify-content: center; gap: 28px; }
     .pixwrap { grid-template-columns: 1fr; }
   }
+
+/* mode switch: the LCD editor and the keymap editor share the page */
+.modes { display: flex; gap: 0; }
+.modes button {
+  height: 26px; padding: 0 12px; border: 1px solid var(--faint); background: #000; color: var(--muted);
+  border-radius: 0; margin-left: -1px;
+}
+.modes button:first-child { margin-left: 0; }
+.modes button[aria-selected="true"] { color: var(--text); border-color: var(--accent); background: var(--accent-dim); }
+.modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#kbMain { flex: 1; min-height: 0; overflow: auto; display: block; }
+#kbMain[hidden] { display: none; }
+#kbRoot { height: 100%; }
+.kb-loading, .kb-error { margin: 24px; color: var(--muted); }
+.kb-error { color: var(--danger); }

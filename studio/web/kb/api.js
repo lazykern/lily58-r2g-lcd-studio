@@ -30,7 +30,12 @@ export function validateState(s) {
   if (s.geometry) {
     need(typeof s.geometry.width === "number" && typeof s.geometry.height === "number", "geometry.width/height are numbers");
     for (const k of s.geometry.keys || []) {
-      need(Number.isInteger(k.row) && Number.isInteger(k.col), "geometry key has row/col");
+      // a knob has no matrix position: row/col are null and index/direction say which it is
+      if (k.encoder != null) {
+        need(Number.isInteger(k.index) && Number.isInteger(k.direction), "encoder key has index/direction");
+      } else {
+        need(Number.isInteger(k.row) && Number.isInteger(k.col), "geometry key has row/col");
+      }
       need(typeof k.x === "number" && typeof k.y === "number" && typeof k.w === "number" && typeof k.h === "number", "geometry key has x/y/w/h");
       need(typeof k.rot === "number" && typeof k.rx === "number" && typeof k.ry === "number", "geometry key has rot/rx/ry");
       need(Array.isArray(k.labels), "geometry key has labels");

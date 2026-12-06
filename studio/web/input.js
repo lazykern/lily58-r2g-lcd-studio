@@ -2,7 +2,7 @@
 // =====================================================================================================================
 // clipboard: elements travel as JSON on the system clipboard (works across tabs and reloads); pasting an
 // image from another app adds it as an image, pasting plain text adds a Text element
-const isTyping = (t) => /INPUT|TEXTAREA|SELECT/.test(t.tagName) && t.type !== "checkbox" && t.type !== "range";
+const isTyping = (t) => (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName)) && t.type !== "checkbox" && t.type !== "range";
 const clipJson = (els) => JSON.stringify({ lcdStudio: 1, elements: els.map(clone) });
 
 function copySel(cut = false, clipboardData = null) {
@@ -84,9 +84,10 @@ window.addEventListener("blur", closeMenu);
 // =====================================================================================================================
 // keyboard shortcuts
 document.addEventListener("keydown", (e) => {
+  if (document.body.dataset.mode === "kb") return;  // the keymap pane owns the keyboard there
   const typing = isTyping(e.target);
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key === "Enter") { e.preventDefault(); doBuild(); return; }
+  if (mod && e.key === "Enter" && !$("dialog[open]")) { e.preventDefault(); doBuild(); return; }
   if (typing || $("dialog[open]")) return;
   if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }

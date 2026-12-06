@@ -5,10 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Lily58 LCD Studio</title>
 <link rel="stylesheet" href="/web/studio.css" />
+<link rel="stylesheet" href="/web/kb.css" />
 </head>
 <body>
 <header>
   <div class="brand">Lily58 LCD Studio <span>· 135×240 ×2</span></div>
+  <div class="modes" role="tablist" aria-label="Editor">
+    <button id="modeLcd" role="tab" aria-selected="true" title="Design what the screens show">Screens</button>
+    <button id="modeKb" role="tab" aria-selected="false" title="Edit the keymap (Ctrl+K for every command)">Keymap</button>
+  </div>
   <select id="presetSel" title="Start from a preset (undoable)" aria-label="Preset">
     <option value="">Presets…</option>
   </select>
@@ -33,7 +38,7 @@
   <div id="status" role="status" aria-live="polite">Loading…</div>
 </header>
 
-<main>
+<main id="lcdMain">
   <aside class="left">
     <section class="card">
       <h3>Add</h3>
@@ -65,6 +70,10 @@
     <section class="card" id="buildPanel"></section>
     <section class="card sim" id="simPanel"></section>
   </aside>
+</main>
+
+<main id="kbMain" hidden>
+  <div id="kbRoot"></div>
 </main>
 
 <input type="file" id="imgFile" accept="image/png,image/gif,image/webp,image/jpeg" hidden multiple />
@@ -211,5 +220,6 @@
 <script src="/web/input.js"></script>
 <script src="/web/pixel.js"></script>
 <script src="/web/boot.js"></script>
+<script type="module" src="/web/kbmode.js"></script>
 </body>
 </html>
