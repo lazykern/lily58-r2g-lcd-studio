@@ -87,7 +87,7 @@ SETTINGS = {
     1: (1, None, 0),      # grave_esc_override
     2: (2, None, 50),     # combo_term
     3: (1, None, 0),      # auto_shift
-    4: (1, None, 175),    # auto_shift_timeout
+    4: (2, None, 175),    # auto_shift_timeout, uint16_t in qmk_settings.h
     5: (1, None, 5),      # osk_tap_toggle
     6: (2, None, 5000),   # osk_timeout
     7: (2, None, 200),    # tapping_term

@@ -256,3 +256,22 @@ cells, all four dynamic tables and macro actions — so `MO(2)` still opens the 
 clear moves no index and rewrites nothing (a cleared layer is `KC_TRNS`, except layer 0, which is
 `KC_NO`). If any write or read-back fails the whole operation is put back and the answer is a 409;
 the journal keeps no entries from a rolled-back operation.
+
+## Added after WS5: settings defaults and reset
+
+```jsonc
+// GET /api/kb/catalog → settings.defaults
+"settings": {"supported": true, "tabs": [...],
+             "defaults": {"7": 200, "21": null}}   // null = the schema does not know; 0 = the default is zero
+
+// POST /api/kb/settings/reset   (X-Studio: 1, body ignored)
+{"ok": true, "applied": 1, "skipped": 24, "rejected": [], "packets": 27,
+ "values": {"7": 200}, "settings": { /* the refreshed catalogue */ }, "rev": "a1b2c3d4e5f6"}
+```
+
+`defaults` keys are strings because JSON and a JS object lookup both give strings back; an int key
+would silently change type on the wire. The vendored QMK schema ships no `default` on any field, so
+today every entry is `null` and the Settings tab keeps its reset button disabled -- the honest answer.
+The reset itself is the firmware's own command (`0xFE 0x0C`) and is unlock-gated here by policy: it
+blank-writes every stored setting, so a locked board gets a 409 with the keys to hold in `detail`.
+`applied`/`skipped` are read-back based: settings the reset moved, and settings already at default.
