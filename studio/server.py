@@ -1463,6 +1463,121 @@ def import_bundle(bundle: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Keymap API: one Vial session, and the routes that drive it (studio/vial/session.py owns the policy)
+
+KB_SESSION = None                  # the one live studio.vial.session.Session
+KB_SESSION_LOCK = threading.Lock()  # connect/disconnect; writes are serialised by the session's own lock
+_KB_MODULES: dict = {}
+
+
+def kb_modules() -> dict:
+    """The Vial device layer, imported on first use: the LCD editor never needs it."""
+    if not _KB_MODULES:
+        from studio.vial import session as session_py
+        from studio.vial import vil as vil_py
+        _KB_MODULES.update(session=session_py, vil=vil_py)
+    return _KB_MODULES
+
+
+def kb_session():
+    return KB_SESSION
+
+
+def kb_require():
+    sess = KB_SESSION
+    if sess is None or not sess.connected:
+        raise kb_modules()["session"].NotConnected("no keyboard session: POST /api/kb/connect first")
+    return sess
+
+
+def kb_connect() -> dict:
+    """Open the session, or hand back the one that is already open."""
+    global KB_SESSION
+    mods = kb_modules()
+    with KB_SESSION_LOCK:
+        sess = KB_SESSION
+        if sess is not None:
+            try:
+                return {"ok": True, "reused": True, "state": sess.state()}
+            except mods["session"].SessionError:  # it died since the last request: replace it
+                sess.close()
+                KB_SESSION = None
+        sess = mods["session"].Session()
+        sess.open()
+        KB_SESSION = sess
+        return {"ok": True, "reused": False, "state": sess.state()}
+
+
+def kb_disconnect() -> dict:
+    global KB_SESSION
+    with KB_SESSION_LOCK:
+        sess, KB_SESSION = KB_SESSION, None
+        if sess is not None:
+            sess.close()
+    return {"ok": True, "connected": False}
+
+
+def kb_route(method: str, path: str, body) -> tuple[int, dict]:
+    """`/api/kb/*` -> (status, payload). The one place a device problem becomes an HTTP status.
+
+    A missing, busy, unplugged or locked keyboard is a 409 with a message the browser can show; a
+    bad payload is a 400. Neither is a 500, and nothing here writes to a keyboard twice because a
+    request was retried: the session's idempotent skip handles that.
+    """
+    mods = kb_modules()
+    body = body if isinstance(body, dict) else {}
+    try:
+        if method == "GET":
+            if path == "/api/kb/state":
+                return 200, kb_require().state()
+            if path == "/api/kb/capabilities":
+                return 200, kb_require().capabilities()
+            if path == "/api/kb/catalog":
+                sess = kb_require()
+                return 200, {**sess.catalog, "rev": sess.catalog_rev, "settings": sess.settings_catalog}
+            if path == "/api/kb/geometry":
+                return 200, kb_require().geometry
+            return 404, {"ok": False, "error": "not found"}
+
+        if path == "/api/kb/connect":
+            return 200, kb_connect()
+        if path == "/api/kb/disconnect":
+            return 200, kb_disconnect()
+        if path == "/api/kb/keymap":
+            return 200, kb_require().apply_keymap(body.get("changes"))
+        if path == "/api/kb/undo":
+            return 200, kb_require().undo(body.get("layer"), body.get("row"), body.get("col"))
+        if path == "/api/kb/encoder":
+            return 200, kb_require().set_encoder(body.get("layer"), body.get("index"),
+                                                 body.get("direction"), body.get("keycode"))
+        if path == "/api/kb/options":
+            return 200, kb_require().set_options(value=body.get("value"), choices=body.get("options"))
+        if path == "/api/kb/unlock":
+            return 200, kb_require().unlock(timeout=body.get("timeout"))
+        if path == "/api/kb/lock":
+            return 200, kb_require().lock()
+        if path == "/api/kb/settings":
+            return 200, kb_require().set_settings(body.get("changes"))
+        if path == "/api/kb/dynamic":
+            return 200, kb_require().set_dynamic(body.get("kind"), body.get("index"), body.get("entry"))
+        if path == "/api/kb/vil/save":
+            sess = kb_require()
+            text = mods["vil"].save(sess)
+            return 200, {"ok": True, "vil": text, "uid": sess.uid.hex(),
+                         "name": f"lily58-{sess.uid.hex()[:8]}.vil"}
+        if path == "/api/kb/vil/load":
+            return 200, mods["vil"].load(kb_require(), body.get("vil"),
+                                         allow_uid_mismatch=bool(body.get("allowUidMismatch")))
+        return 404, {"ok": False, "error": "not found"}
+    except mods["session"].SessionError as exc:
+        return int(getattr(exc, "status", 400) or 400), {"ok": False, "error": str(exc)}
+    except OSError as exc:  # a transport failure that happened outside the session's own translation
+        return 409, {"ok": False, "error": f"the keyboard is not reachable: {exc}"}
+    except (KeyError, TypeError, ValueError) as exc:  # a malformed body, not a device problem
+        return 400, {"ok": False, "error": f"bad request: {exc}"}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # HTTP
 
 def rgb_mode_names() -> list:
@@ -1559,8 +1674,8 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/DepartureMono-Regular.otf":
                 return self._bytes((STUDIO_DIR / "assets/DepartureMono-Regular.otf").read_bytes(), "font/otf",
                                    {"Cache-Control": "max-age=31536000, immutable"})
-            m = re.fullmatch(r"/web/([a-z]+)\.(js|css)", p)
-            if m and (STUDIO_DIR / "web" / f"{m[1]}.{m[2]}").is_file():
+            m = re.fullmatch(r"/web/([a-z0-9/_-]+)\.(js|css)", p)
+            if m and ".." not in m[1] and (STUDIO_DIR / "web" / f"{m[1]}.{m[2]}").is_file():
                 ctype = "text/javascript; charset=utf-8" if m[2] == "js" else "text/css; charset=utf-8"
                 return self._bytes((STUDIO_DIR / "web" / f"{m[1]}.{m[2]}").read_bytes(), ctype, {"Cache-Control": "no-store"})
             if p == "/api/meta":
@@ -1614,6 +1729,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, companion_check("check"))
             if p == "/api/nowplaying":
                 return self._json(200, now_playing_info())
+            if p.startswith("/api/kb/"):
+                return self._json(*kb_route("GET", p, None))
             if p == "/api/download":
                 if not UF2_PATH.exists():
                     return self._json(404, {"error": "not built"})
@@ -1646,6 +1763,8 @@ class Handler(BaseHTTPRequestHandler):
         p = self.path.split("?", 1)[0]
         try:
             body = json.loads(raw or b"null")
+            if p.startswith("/api/kb/"):
+                return self._json(*kb_route(method, p, body))
             if method == "PUT" and p == "/api/layout":
                 DATA_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = LAYOUT_FILE.with_suffix(".tmp")
