@@ -25,15 +25,21 @@
 import { h, readLocal, writeLocal } from "./dom.js";
 import { mountTray } from "./tray.js";
 import { mountDynamic, mockDynamic } from "./dynamic.js";
+import { mountKnobs } from "./knobs.js";
+import { mountOptions } from "./options.js";
 import { mountLighting, mockLighting } from "./lighting.js";
 import { mockMacros, mountMacros } from "./macros.js";
 import { mockSettings, mountSettings } from "./settings.js";
 
-// Vial's tab order. `layout` is absent on purpose: layout options live on the grid.
-export const TAB_ORDER = ["keymap", "macros", "lighting", "settings", "tap_dance", "combo", "key_override", "alt_repeat"];
+// Vial's tab order, with two additions at the front: a knob has no matrix position, so it cannot live in the
+// keycap grid and needs its own editor, and layout options get a panel because a shifted key is easier to trust
+// when you can see the option that moves it.
+export const TAB_ORDER = ["keymap", "knobs", "layout", "macros", "lighting", "settings", "tap_dance", "combo",
+  "key_override", "alt_repeat"];
 
 export const TAB_LABEL = {
-  keymap: "Keymap", macros: "Macros", lighting: "Lighting", settings: "Settings",
+  keymap: "Keymap", knobs: "Knobs", layout: "Layout",
+  macros: "Macros", lighting: "Lighting", settings: "Settings",
   tap_dance: "Tap Dance", combo: "Combos", key_override: "Key Overrides", alt_repeat: "Alt Repeat",
 };
 
@@ -65,6 +71,10 @@ export function tabModel(state, { counts = {} } = {}) {
     let reason = "";
     if (id === "keymap") {
       reason = caps.keymap ? "" : "this firmware does not answer the VIA keymap commands";
+    } else if (id === "knobs") {
+      reason = state?.encoders ? "" : "this keyboard has no encoders";
+    } else if (id === "layout") {
+      reason = (state?.geometry?.options || []).length ? "" : "this keyboard's vial.json declares no layout options";
     } else if (id === "macros") {
       reason = caps.macros ? "" : "the firmware reports no macro slots (MACRO_COUNT is 0)";
     } else if (id === "lighting") {
@@ -316,7 +326,15 @@ export function mountTabs({ bar, host, state, catalog, api, labelOf, codeOf, onS
   function mountPanel(id) {
     const entry = record(id);
     if (entry.panel) return entry;
-    if (id === "macros") entry.panel = mountMacros(entry.div, panelCtx);
+    // The knob and layout panels take their callbacks as one `on` object; the rest of the pane passes them flat.
+    if (id === "knobs" || id === "layout") {
+      const mount = id === "knobs" ? mountKnobs : mountOptions;
+      entry.panel = mount({
+        root: entry.div, store: panelCtx.store || null, state, api,
+        on: { labelOf, status: onStatus, pickKeycode: () => picker.open() },
+      });
+    }
+    else if (id === "macros") entry.panel = mountMacros(entry.div, panelCtx);
     else if (id === "lighting") entry.panel = mountLighting(entry.div, panelCtx);
     else if (id === "settings") entry.panel = mountSettings(entry.div, panelCtx);
     else if (DYNAMIC_TABS.includes(id)) entry.panel = mountDynamic(entry.div, panelCtx, id);

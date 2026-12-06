@@ -63,10 +63,10 @@ const keyboard = (over = {}) => ({
 
 // ---------------------------------------------------------------------------------------------------------------
 console.log("\n# tabs: Vial's order, and what hides a tab");
-eq(TAB_ORDER, ["keymap", "macros", "lighting", "settings", "tap_dance", "combo", "key_override", "alt_repeat"],
-  "the tabs are in Vial's order (layout options stay on the grid)");
-eq(TAB_ORDER.map((id) => TAB_LABEL[id]), ["Keymap", "Macros", "Lighting", "Settings", "Tap Dance", "Combos", "Key Overrides", "Alt Repeat"],
-  "every tab has a label");
+eq(TAB_ORDER, ["keymap", "knobs", "layout", "macros", "lighting", "settings", "tap_dance", "combo",
+  "key_override", "alt_repeat"], "the tabs are in Vial's order, plus knobs and layout up front");
+eq(TAB_ORDER.map((id) => TAB_LABEL[id]), ["Keymap", "Knobs", "Layout", "Macros", "Lighting", "Settings",
+  "Tap Dance", "Combos", "Key Overrides", "Alt Repeat"], "every tab has a label");
 
 const full = tabModel(keyboard());
 eq(visibleTabs(full), TAB_ORDER, "a fully capable keyboard shows every tab");
@@ -74,19 +74,21 @@ ok(full.every((tab) => tab.hidden === false && tab.reason === ""), "and none of 
 eq(defaultTab(full), "keymap", "the pane opens on the keymap");
 
 const bare = tabModel(keyboard({ macros: false, dynamic: false, settings: false, lighting: "" }));
-eq(visibleTabs(bare), ["keymap"], "a keyboard with nothing hides everything but the keymap");
+eq(visibleTabs(bare), ["keymap", "knobs", "layout"],
+  "a keyboard with nothing hides everything but the keymap, and knobs and layout stay because it has both");
 eq(tabById(bare, "macros").reason, "the firmware reports no macro slots (MACRO_COUNT is 0)", "the macro reason names MACRO_COUNT");
 eq(tabById(bare, "lighting").reason, "this keyboard's vial.json reports no lighting", "the lighting reason names vial.json");
 eq(tabById(bare, "settings").reason, "the firmware reports no QMK settings (needs Vial protocol 4 or newer)", "the settings reason names the protocol version");
 eq(tabById(bare, "combo").reason, "dynamic entries need Vial protocol 4 or newer", "the dynamic reason names the protocol version");
 eq(tabById(tabModel(keyboard({ lighting: "monochrome" })), "lighting").hidden, true, "an unknown lighting kind hides the tab too");
 eq(defaultTab(bare), "keymap");
-eq(defaultTab(tabModel(keyboard({ keymap: false }))), "macros", "with no keymap the first visible tab is the default");
+eq(defaultTab(tabModel(keyboard({ keymap: false }))), "knobs", "with no keymap the first visible tab is the default");
 
 // Slot counts gate a single kind, and only when the caller actually knows them.
 const counts = { tap_dance: 0, combo: 32, key_override: 0, alt_repeat: 0 };
 const gated = tabModel(keyboard(), { counts });
-eq(visibleTabs(gated), ["keymap", "macros", "lighting", "settings", "combo"], "a kind with no slots hides its own tab");
+eq(visibleTabs(gated), ["keymap", "knobs", "layout", "macros", "lighting", "settings", "combo"],
+  "a kind with no slots hides its own tab");
 eq(tabById(gated, "alt_repeat").reason, "the firmware reports no alt-repeat slots", "and says so");
 eq(tabById(tabModel(keyboard()), "alt_repeat").hidden, false, "an unknown count keeps the tab: capabilities.dynamic is the firmware's answer");
 eq(tabById(gated, "tap_dance").reason, "the firmware reports no tap-dance slots", "the tap-dance reason is per kind");
@@ -101,9 +103,10 @@ for (const id of TAB_ORDER) {
   const entry = REGISTRY.find((e) => e.id === `tab.${id}`);
   ok(!!entry && entry.when === "editor", `tab.${id} is a registry entry`);
 }
-eq(resolve(REGISTRY, key("2", { ctrlKey: true, altKey: true }), { scope: "editor" })?.id, "tab.macros", "Ctrl+Alt+2 opens Macros");
-eq(resolve(REGISTRY, key("2", { metaKey: true, altKey: true }), { scope: "editor", isMac: true })?.id, "tab.macros", "Cmd+Alt+2 opens Macros on macOS");
-eq(resolve(REGISTRY, key("5", { ctrlKey: true, altKey: true }), { scope: "editor" })?.id, "tab.tap_dance", "Ctrl+Alt+5 opens Tap Dance");
+eq(resolve(REGISTRY, key("2", { ctrlKey: true, altKey: true }), { scope: "editor" })?.id, "tab.knobs", "Ctrl+Alt+2 opens Knobs");
+eq(resolve(REGISTRY, key("4", { ctrlKey: true, altKey: true }), { scope: "editor" })?.id, "tab.macros", "Ctrl+Alt+4 opens Macros");
+eq(resolve(REGISTRY, key("2", { metaKey: true, altKey: true }), { scope: "editor", isMac: true })?.id, "tab.knobs", "Cmd+Alt+2 opens Knobs on macOS");
+eq(resolve(REGISTRY, key("5", { ctrlKey: true, altKey: true }), { scope: "editor" })?.id, "tab.lighting", "Ctrl+Alt+5 opens Lighting");
 for (const id of ["tab.save", "tab.reset", "macro.addAction", "macro.copyAction", "macro.deleteAction", "macro.moveActionUp", "macro.moveActionDown"]) {
   const entry = REGISTRY.find((e) => e.id === id);
   ok(!!entry && typeof entry.run === "function", `${id} is a palette command`);

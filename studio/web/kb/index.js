@@ -12,6 +12,8 @@ import { MOCK_CATALOG } from "./mock.js";
 import { mountPalette } from "./palette.js";
 import { REGISTRY, ariaKeyshortcuts, formatKeys, resolve } from "./shortcuts.js";
 import { TAB_ORDER, createTabsApi, mountTabs } from "./tabs.js";
+import { mountFileOps } from "./fileops.js";
+import { HELD_CLASS, LAST_CLASS, mountMatrix } from "./matrix.js";
 import { KC_NO, createStore } from "./store.js";
 import { codeIndex, findEntry, mountTray } from "./tray.js";
 
@@ -68,9 +70,14 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   // bar and the grid belong to it, so switching to Macros hides them instead of leaving a dead grid behind.
   const tabBar = h("div", { class: "kbtabs" });
   const panelWrap = h("div", { class: "kb-views" });
+  // Vial keeps `.vil` in a menu and the matrix tester on its own tab. We keep files beside the grid, because
+  // saving is a keyboard-configuration task and not a separate mode, and the tester folds into the keymap view so
+  // the highlight lands on the same keycaps you are editing.
+  const fileBar = h("div", { class: "kbx-filebar" });
+  const matrixRoot = h("div", { class: "kb-matrix" });
   const keymapView = h("div", {
     class: "kb-view", role: "tabpanel", id: "kb-panel-keymap", "aria-labelledby": "kb-tab-keymap", tabindex: "-1",
-  }, layerBar, h("div", { class: "kb-main" }, gridWrap, side));
+  }, layerBar, fileBar, h("div", { class: "kb-main" }, gridWrap, side), matrixRoot);
   panelWrap.hidden = true;
   root.append(head, tabBar, keymapView, panelWrap);
   gridWrap.append(gridEl);
@@ -130,6 +137,11 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
     move(dr, dc, extend) { store.move(dr, dc, extend); grid.focusRoving(); },
     focusSearch() { tray.focusSearch(); },
     openPalette() { palette.open(); },
+    toggleMatrix() {
+      const on = matrix?.toggle?.();
+      status(on ? "Listening to the keyboard" : "Stopped listening", on ? "ok" : "");
+      return on;
+    },
     openHelp() { help.open(); },
     // Tabs: the strip itself handles arrows; these three are what the registry and the palette call.
     showTab(id) { return tabs.showTab(id); },
@@ -258,12 +270,44 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   fit();
   status(client.mode === "live" ? `Connected: ${state.half} half, ${store.layers} layers` : `Mock mode: ${client.lastError || "no server"}`);
 
+  // ---- files: save/load .vil, PNG, cheat sheet --------------------------------------------------------------
+  // The exports need the catalogue to print KC_LSFT instead of 0x12: without it they still work, in hex.
+  const fileOps = mountFileOps({
+    root: fileBar, api: client, store, state, on: { status },
+    catalog: state.catalog || null, codeOf, idOf: (code) => grid.idOf?.(code) || null,
+  });
+
+  // ---- matrix: the tester and the highlight on the grid -----------------------------------------------------
+  // Not auto-started: the server caps concurrent streams, so a page load should not consume one. `Listen` opens it,
+  // and while it is open one painter per animation frame marks held keys and flashes the newest strike.
+  let matrix = null;
+  try {
+    matrix = mountMatrix({ root: matrixRoot, api: client, store, state, on: status });
+    const paintMarks = () => {
+      if (!matrix) return;
+      const view = matrix.marks();
+      for (const el of gridEl.querySelectorAll("[data-cell]")) {
+        const id = el.dataset.cell;
+        el.classList.toggle(HELD_CLASS, view.ids?.includes(id) ?? view.cells?.some((c) => c.id === id && c.state === "held"));
+        el.classList.toggle(LAST_CLASS, view.lastMark?.id === id || view.last === id);
+      }
+    };
+    const originalPaint = matrix.paint?.bind(matrix);
+    if (originalPaint) {
+      matrix.paint = (...args) => { const out = originalPaint(...args); paintMarks(); return out; };
+    }
+  } catch (exc) {
+    matrixRoot.append(h("p", { class: "kb-note" }, `The matrix tester did not load: ${exc.message}`));
+  }
+
   const api2 = {
-    root, store, grid, tray, layers, palette, help, tabs, ctx, client, run,
+    root, store, grid, tray, layers, palette, help, tabs, ctx, client, run, fileOps, matrix,
     destroy() {
       document.removeEventListener("keydown", onKeydown);
       unsubscribe();
       ro?.disconnect();
+      matrix?.destroy?.();
+      fileOps?.destroy?.();
       grid.destroy();
       tray.destroy();
       layers.destroy();

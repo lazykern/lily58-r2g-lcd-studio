@@ -200,14 +200,16 @@ export const REGISTRY = [
   { id: "layer.next", label: "Next layer", keys: ["Mod+Alt+ArrowDown", "PageDown"], when: "editor", group: "Layers", run: (ctx) => ctx.setLayer(ctx.layer() + 1) },
   { id: "kb.push", label: "Push changes to the keyboard", keys: ["Mod+Enter"], when: "editor", group: "Device", run: (ctx) => ctx.push() },
   { id: "kb.revert", label: "Revert to keyboard state", keys: ["Mod+Shift+Backspace"], when: "editor", group: "Device", run: (ctx) => ctx.revert() },
+  { id: "device.listen", label: "Listen to the keyboard (matrix tester)", keys: ["Mod+Alt+L"], when: "editor", group: "Device", run: (ctx) => ctx.toggleMatrix() },
 
   // the tabs beside the grid, in Vial's order. Mod+Alt+digit is free in every browser we target (Mod+digit
-  // selects a browser tab, Mod+Alt+digit does nothing), so one keystroke reaches each tab.
+  // selects a browser tab, Mod+Alt+digit does nothing), so one keystroke reaches each tab. Ten tabs, ten digits.
   ...[
-    ["keymap", 1, "Show the Keymap tab"], ["macros", 2, "Show the Macros tab"],
-    ["lighting", 3, "Show the Lighting tab"], ["settings", 4, "Show the Settings tab"],
-    ["tap_dance", 5, "Show the Tap Dance tab"], ["combo", 6, "Show the Combos tab"],
-    ["key_override", 7, "Show the Key Overrides tab"], ["alt_repeat", 8, "Show the Alt Repeat tab"],
+    ["keymap", 1, "Show the Keymap tab"], ["knobs", 2, "Show the Knobs tab"],
+    ["layout", 3, "Show the Layout tab"], ["macros", 4, "Show the Macros tab"],
+    ["lighting", 5, "Show the Lighting tab"], ["settings", 6, "Show the Settings tab"],
+    ["tap_dance", 7, "Show the Tap Dance tab"], ["combo", 8, "Show the Combos tab"],
+    ["key_override", 9, "Show the Key Overrides tab"], ["alt_repeat", 0, "Show the Alt Repeat tab"],
   ].map(([tab, digit, label]) => ({
     id: `tab.${tab}`, label, keys: [`Mod+Alt+${digit}`], when: "editor", group: "Navigation",
     run: (ctx) => ctx.showTab(tab),

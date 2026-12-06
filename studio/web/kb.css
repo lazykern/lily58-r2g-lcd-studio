@@ -329,3 +329,30 @@ dialog.kbpick::backdrop { background: rgba(0, 0, 0, .55); }
   .kbm-grid, .kbd-grid { grid-template-columns: minmax(0, 1fr); }
   .kbm-slots, .kbd-slots { max-height: 30vh; }
 }
+
+/* files beside the grid, and the matrix tester under it */
+.kbx-filebar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+.kb-matrix { margin-top: 10px; }
+.kb-note { color: var(--muted, #8a8990); margin: 6px 0; }
+.kb [role="gridcell"].kbx-held { outline: 2px solid var(--accent, #ffc600); outline-offset: -2px; }
+.kb [role="gridcell"].kbx-last { background: var(--accent-dim, #141200); }
+
+/* knobs and layout options: pending is a state, not a spinner */
+.kbkn, .kbop { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+.kbkn-head, .kbop-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.kbkn-hint, .kbop-note, .kbop-sub, .kbop-hint { color: var(--muted, #8a8990); }
+.kbkn-cards { display: flex; gap: 12px; flex-wrap: wrap; }
+.kbkn-card { border: 1px solid var(--border-strong, #34343a); padding: 8px 10px; min-width: 220px; }
+.kbkn-title { font-weight: 600; }
+.kbkn-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.kbkn-dir { color: var(--muted, #8a8990); min-width: 28px; }
+.kbkn-card[data-state="pending"] { border-color: var(--warn, #ffb340); }
+.kbkn-card[data-state="error"], .kbop-row[data-state="error"] { border-color: var(--danger, #ff4d45); }
+.kbkn-mark, .kbop-mark { color: var(--accent, #ffc600); }
+.kbkn-error, .kbop-error { color: var(--danger, #ff4d45); }
+.kbop-rows { display: flex; flex-direction: column; gap: 6px; }
+.kbop-row { display: flex; gap: 10px; align-items: center; border: 1px solid var(--border, #1c1c20); padding: 6px 8px; }
+.kbop-row[data-state="pending"] { border-color: var(--warn, #ffb340); }
+.kbop-packed, .kbop-value { color: var(--muted, #8a8990); }
+.kbop-preview { border-top: 1px solid var(--border, #1c1c20); padding-top: 8px; }
+.kbkn-empty, .kbop-empty { color: var(--muted, #8a8990); }
