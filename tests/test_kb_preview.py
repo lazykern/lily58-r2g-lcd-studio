@@ -125,9 +125,11 @@ with tempfile.TemporaryDirectory(prefix="lcdstudio-preview-") as tmp:
     ok(state["capabilities"]["settings"] is True,
        "synthetic: the firmware answers QMK settings whatever the definition's lighting is")
     ok(state["capabilities"]["lighting"] == "none", f"synthetic: lighting {state['capabilities']['lighting']!r}")
-    ok(state["keymap"] == [[[0] * 2] * 2] * len(state["keymap"]), "synthetic: the keymap is empty, not invented")
+    ok(state["keymap"] == [[[0] * 2] * 2] * len(state["keymap"]),
+       "synthetic: with no compiled keymap in hand the grid is empty, not invented")
     ok(all(code == 0 for rows in state["keymap"] for row in rows for code in row),
-       "synthetic: KC_NO everywhere, because compiled defaults live in keymap.c")
+       "synthetic: KC_NO everywhere, rather than made-up keycodes")
+    ok(state["keymapFrom"] is None, "synthetic: and it says it has no keymap source")
     decal = [key for key in state["geometry"]["keys"] if key.get("decal")]
     ok(len(decal) == 1 and (decal[0]["row"], decal[0]["col"]) == (0, 0),
        f"synthetic: the cell that is only a decal under choice 0 is kept and marked ({len(decal)})")
@@ -152,6 +154,25 @@ with tempfile.TemporaryDirectory(prefix="lcdstudio-preview-") as tmp:
         ok(False, "invalid JSON raises")
     except json.JSONDecodeError:
         ok(True, "invalid JSON raises JSONDecodeError")
+
+    # ---- the compiled keymap: LAYOUT() order -> [layer][row][col] -----------------------------
+    placed = preview.place({"layers": [[0x29, 0x1E, 0x04, 0x05]], "positions": [(0, 0), (0, 1), (1, 1)]},
+                           rows=2, cols=2, layers=2)
+    ok(placed[0][0] == [0x29, 0x1E] and placed[0][1] == [0, 0x04],
+       f"keycodes land on their matrix cells in LAYOUT order ({placed[0]})")
+    ok(placed[1] == [[0, 0], [0, 0]], "a layer keymap.c does not have stays empty")
+    offgrid = preview.place({"layers": [[1, 2]], "positions": [(5, 5), (0, 0)]}, rows=2, cols=2)
+    ok(offgrid[0][0] == [2, 0] and offgrid[0][1] == [0, 0],
+       f"a keycode outside the matrix is dropped instead of shifting the rest ({offgrid[0]})")
+    ok(preview.place(None, rows=2, cols=2, layers=1) == [[[0, 0], [0, 0]]], "no defaults means an empty grid")
+
+    defaults = {"layers": [[0x29, 0x1E, 0x04, 0x05]], "positions": [(0, 0), (0, 1), (1, 1), (1, 0)],
+                "source": "keymap.c"}
+    with_defaults = preview.build(write(tmp, SYNTHETIC, "with-keymap.json"), defaults=defaults)
+    ok(with_defaults["state"]["keymapFrom"] == "keymap.c",
+       "the snapshot names where its keycodes came from")
+    ok(with_defaults["state"]["keymap"][0] == [[0x29, 0x1E], [0x05, 0x04]],
+       f"and carries them as [row][col] ({with_defaults['state']['keymap'][0]})")
 
     # ---- the cache is keyed on the file, not on the process ----------------------------------
     path = write(tmp, SYNTHETIC, "cached.json")
@@ -184,6 +205,20 @@ with tempfile.TemporaryDirectory(prefix="lcdstudio-preview-") as tmp:
         thumbs = [key for key in cells if abs(key.get("rot", 0)) == 30]
         ok(len(thumbs) == 2, f"lily58: the two inner thumbs are rotated 30 degrees ({len(thumbs)})")
         ok(all(key.get("rot") for key in thumbs), "lily58: and that rotation travels in the geometry")
+
+        # the keymap the route hands the pane: this project's keymap.c defaults (or a Vial backup)
+        got = server.keymap_layers()
+        ok(bool(got.get("layers")), f"lily58: the studio can read a keymap ({got.get('source')})")
+        with_map = server.kb_preview()
+        live, source = with_map["state"]["keymap"], with_map["state"]["keymapFrom"]
+        ok(source == got.get("source"), f"lily58: the preview names the source it used ({source})")
+        ok(any(code for layer in live for row in layer for code in row),
+           "lily58: the preview is not a blank board when a keymap is on disk")
+        flat = got["layers"][0]
+        ok([live[0][int(row)][int(col)] for row, col, *_ in server.codegen.KEYS] == flat,
+           "lily58: layer 0 is the compiled LAYOUT, key for key, in keyboard.json order")
+        ok(live[0][0][5] == flat[[(int(k[0]), int(k[1])) for k in server.codegen.KEYS].index((0, 5))],
+           "lily58: the top-left key holds the keycode keymap.c puts there")
     else:
         print(f"SKIP no definition at {real}, so only the synthetic checks ran")
 

@@ -277,7 +277,7 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   fit();
   status(client.mode === "live" ? `Connected: ${state.half} half, ${store.layers} layers`
     : client.mode === "preview"
-      ? `Preview: the layout from vial.json, ${store.layers} layers. Keycodes stay empty until a keyboard answers.`
+      ? `Preview: the layout from vial.json${state.keymapFrom ? `, keycodes from ${state.keymapFrom}` : ""}, ${store.layers} layers. Plug in to edit.`
       : `Mock mode: ${client.lastError || "no server"}`);
 
   // ---- files: save/load .vil, PNG, cheat sheet --------------------------------------------------------------

@@ -8,9 +8,10 @@ parser the device path uses -- a `FakeKeyboard` with a real definition -- and re
 and catalogue it produces. What the preview shows is therefore correct by construction: it is the
 same code path as a connected keyboard, minus the hardware.
 
-The keymap itself is empty (KC_NO everywhere), because the compiled defaults live in `keymap.c`
-and the editor already reads those for LCD legends; inventing keycodes here would be a lie the
-moment you plug the board in.
+The keymap itself is the compiled default (or your latest Vial backup, when the studio has one), laid
+out the way `keymap.c`'s `LAYOUT()` lists it: that is what the board would show with virgin EEPROM, so
+the pane is worth reading before you plug anything in. `defaults` is the caller's, because the paths
+and the `keyboard.json` order belong to the LCD half of the studio, not to this module.
 """
 from __future__ import annotations
 
@@ -29,7 +30,25 @@ def _hash(*parts) -> str:
     return h.hexdigest()[:12]
 
 
-def build(vial_json: Path, *, layers: int = LAYERS) -> dict:
+def place(defaults, rows: int, cols: int, layers: int = LAYERS) -> list[list[list[int]]]:
+    """`keymap.c`'s flat `LAYOUT()` lists -> `keymap[layer][row][col]`.
+
+    `defaults` is `{"layers": [[keycode, ...], ...], "positions": [(row, col), ...]}`: the keycodes in
+    `keyboard.json` order, which is the order the `LAYOUT()` macro takes. A keycode that lands outside the
+    matrix, or a layer the firmware does not have, is dropped rather than allowed to shift the rest.
+    """
+    defaults = defaults or {}
+    flat = list(defaults.get("layers") or [])
+    positions = [(int(row), int(col)) for row, col in defaults.get("positions") or []]
+    grid = [[[0] * cols for _ in range(rows)] for _ in range(max(0, layers))]
+    for layer, codes in enumerate(flat[:layers]):
+        for (row, col), code in zip(positions, codes):
+            if 0 <= row < rows and 0 <= col < cols:
+                grid[layer][row][col] = int(code) & 0xFFFF
+    return grid
+
+
+def build(vial_json: Path, *, layers: int = LAYERS, defaults=None) -> dict:
     """`{"state", "catalog", "source"}` for the pane, built from one `vial.json`."""
     from . import catalog, definition
     from .fake import FakeKeyboard
@@ -47,7 +66,8 @@ def build(vial_json: Path, *, layers: int = LAYERS) -> dict:
     settings = catalog.settings(kb)
     keycodes = catalog.keycodes(kb)
     lighting = geometry.get("lighting") or doc.get("lighting") or "none"
-    empty = [[[0] * cols for _ in range(rows)] for _ in range(kb.layers)]
+    keymap = place(defaults, rows, cols, kb.layers) if defaults else \
+        [[[0] * cols for _ in range(rows)] for _ in range(kb.layers)]
     encoders_zero = [[[0, 0] for _ in range(encoders)] for _ in range(kb.layers)]
 
     state = {
@@ -69,11 +89,12 @@ def build(vial_json: Path, *, layers: int = LAYERS) -> dict:
             "definition": True,
         },
         "layers": kb.layers,
+        "keymapFrom": (defaults or {}).get("source"),
         "rows": rows,
         "cols": cols,
         "encoders": encoders,
         "geometry": geometry,
-        "keymap": empty,
+        "keymap": keymap,
         "encoder_map": encoders_zero,
         "layout_options": 0,
         "dirty": [],
@@ -102,15 +123,19 @@ def _encoder_count(doc: dict) -> int:
     return len(indexes)
 
 
-def cached(vial_json: Path, *, layers: int = LAYERS) -> dict:
-    """`build()` behind an mtime check: the preview is built once per edit of `vial.json`, not per request."""
+def cached(vial_json: Path, *, layers: int = LAYERS, defaults=None) -> dict:
+    """`build()` behind an mtime check: the preview is built once per edit of `vial.json`, not per request.
+
+    The keymap is part of the key: editing `keymap.c` (or saving a new Vial backup) has to show up in the
+    pane, and `keymap_layers()` already caches its own read, so hashing what it returned is cheap.
+    """
     path = Path(vial_json)
     stamp = path.stat().st_mtime if path.exists() else 0
-    key = (str(path), stamp, layers)
+    key = (str(path), stamp, layers, _hash((defaults or {}).get("source"), (defaults or {}).get("layers")))
     hit = _CACHE.get("key")
     if hit == key:
         return _CACHE["value"]
-    value = build(path, layers=layers)
+    value = build(path, layers=layers, defaults=defaults)
     _CACHE.update(key=key, value=value)
     return value
 
