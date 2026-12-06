@@ -299,7 +299,7 @@ class Keyboard(ProtocolMacro, ProtocolDynamic, ProtocolTapDance, ProtocolCombo, 
                     self.supported_settings.add(qsid)
 
         for qsid in self.supported_settings:
-            from editor.qmk_settings import QmkSettings
+            from ..qmk_settings_compat import QmkSettings
 
             if not QmkSettings.is_qsid_supported(qsid):
                 continue
@@ -434,7 +434,7 @@ class Keyboard(ProtocolMacro, ProtocolDynamic, ProtocolTapDance, ProtocolCombo, 
         self.restore_alt_repeat_key(data.get("alt_repeat_key", []))
 
         for qsid, value in data.get("settings", dict()).items():
-            from editor.qmk_settings import QmkSettings
+            from ..qmk_settings_compat import QmkSettings
 
             qsid = int(qsid)
             if QmkSettings.is_qsid_supported(qsid):
@@ -511,7 +511,7 @@ class Keyboard(ProtocolMacro, ProtocolDynamic, ProtocolTapDance, ProtocolCombo, 
         return data
 
     def qmk_settings_set(self, qsid, value):
-        from editor.qmk_settings import QmkSettings
+        from ..qmk_settings_compat import QmkSettings
         self.settings[qsid] = value
         data = self.usb_send(self.dev, struct.pack("<BBH", CMD_VIA_VIAL_PREFIX, CMD_VIAL_QMK_SETTINGS_SET, qsid)
                              + QmkSettings.qsid_serialize(qsid, value),

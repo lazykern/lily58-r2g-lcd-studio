@@ -112,6 +112,14 @@ ok(list(vil) == ["version", "uid", "layout", "encoder_layout", "layout_options",
 ok(vil["layout"] == [[[4, -1], [-1, 0x2C]]], "vil holds the dense matrix with -1 for unassigned cells")
 ok(vil["encoder_layout"] == [[[0xA5, 0xA6]]], "vil holds encoder CW/CCW pairs")
 
+# ---------------------------------------------------------------- settings schema shim
+from studio.vial.upstream.qmk_settings_compat import QmkSettings
+
+ok(QmkSettings.is_qsid_supported(7) and not QmkSettings.is_qsid_supported(999),
+   "the settings shim knows QMK's ids and does not invent new ones")
+ok(QmkSettings.qsid_serialize(7, 200) == bytes([200, 0]), "a u16 setting serialises little endian")
+ok(QmkSettings.qsid_deserialize(7, bytes([200, 0])) == 200, "and reads back")
+
 print()
 if FAILS:
     print(f"{len(FAILS)} failed")

@@ -20,7 +20,7 @@ Licence: GPL-2.0-or-later, the same as this project. Every file keeps its
 | `macro/macro_action.py` | `macro/macro_action.py` | 51d9ccc2714c |
 | `protocol/base_protocol.py` | `protocol/base_protocol.py` | af5563f9467b |
 | `protocol/constants.py` | `protocol/constants.py` | e944a87d6bf5 |
-| `protocol/keyboard_comm.py` | `protocol/keyboard_comm.py` | 5255cc9aec30 |
+| `protocol/keyboard_comm.py` | `protocol/keyboard_comm.py` | 482fc449f6b3 |
 | `protocol/dynamic.py` | `protocol/dynamic.py` | 2b8534f5e9c6 |
 | `protocol/tap_dance.py` | `protocol/tap_dance.py` | 670aace179b9 |
 | `protocol/combo.py` | `protocol/combo.py` | 3adb27fbd64f |
@@ -36,6 +36,7 @@ Licence: GPL-2.0-or-later, the same as this project. Every file keeps its
 | `util_base.py` | upstream's imports the `hid` bindings and enumerates HID devices; we keep `MSG_LEN`, `chunks`, `pad_for_vibl` and the serial-number constants, and replace `hid_send` with a registered transport (`set_transport`) |
 | `unlocker.py` | upstream's `Unlocker` is a `QDialog`; ours is a hook the server sets, so the browser can draw the hold-these-keys prompt |
 | `macro_action_tags.py` | the `tag_to_action` map from `macro/macro_action_ui.py`, which imports PyQt5 at module level |
+| `qmk_settings_compat.py` | `protocol/keyboard_comm.py` imports `editor.qmk_settings` (a QTabWidget) for `is_qsid_supported` / `qsid_serialize` / `qsid_deserialize`; this keeps those three and drops the widgets |
 
 ## Re-vendoring
 

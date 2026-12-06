@@ -55,13 +55,16 @@ REWRITES = [
     ("from kle_serial import", "from {rel}kle_serial import"),
     ("from any_keycode import", "from {rel}any_keycode import"),
     ("from unlocker import", "from {rel}unlocker import"),
+    ("from editor.qmk_settings import", "from {rel}qmk_settings_compat import"),
 ]
 
 # Hand-written, because upstream's versions pull in Qt or the hidapi bindings:
 #   util_base.py        - same names and constants, HID replaced by a registered transport
 #   unlocker.py         - stand-in for the QDialog the protocol calls before locked writes
 #   macro_action_tags.py- the tag -> action map from macro/macro_action_ui.py, without Qt
-OWN = ["util_base.py", "unlocker.py", "macro_action_tags.py"]
+#   qmk_settings_compat.py - the three class methods protocol/keyboard_comm.py needs from
+#                            editor/qmk_settings.py, which is a QTabWidget
+OWN = ["util_base.py", "unlocker.py", "macro_action_tags.py", "qmk_settings_compat.py"]
 
 INIT = ["__init__.py", "keycodes/__init__.py", "protocol/__init__.py", "macro/__init__.py"]
 
@@ -129,6 +132,7 @@ Licence: GPL-2.0-or-later, the same as this project. Every file keeps its
 | `util_base.py` | upstream's imports the `hid` bindings and enumerates HID devices; we keep `MSG_LEN`, `chunks`, `pad_for_vibl` and the serial-number constants, and replace `hid_send` with a registered transport (`set_transport`) |
 | `unlocker.py` | upstream's `Unlocker` is a `QDialog`; ours is a hook the server sets, so the browser can draw the hold-these-keys prompt |
 | `macro_action_tags.py` | the `tag_to_action` map from `macro/macro_action_ui.py`, which imports PyQt5 at module level |
+| `qmk_settings_compat.py` | `protocol/keyboard_comm.py` imports `editor.qmk_settings` (a QTabWidget) for `is_qsid_supported` / `qsid_serialize` / `qsid_deserialize`; this keeps those three and drops the widgets |
 
 ## Re-vendoring
 
