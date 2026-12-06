@@ -23,6 +23,8 @@ and flash it, all from a browser. Built on [Vial](https://get.vial.today) / QMK 
   dance, combos, key overrides, alt repeat keys, QMK settings, lighting, matrix tester and `.vil` files.
   With what Vial lacks: undo/redo, keycode search, multi-select, block copy/paste, layer names and layer
   operations, a command palette, and shortcuts documented from one registry.
+- **Knob editor, layout options with a live preview of keys that move, a matrix tester that highlights the key
+  you press on the caps you are editing, and export to `.vil`, PNG or a printable cheat sheet.**
 
 ## Quick start
 

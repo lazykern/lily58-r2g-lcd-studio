@@ -184,12 +184,16 @@ python3 tests/test_vial_upstream.py               # the vendored Vial code: no Q
 python3 tests/test_fake.py                        # the firmware simulator's quirks vs the real Keyboard
 python3 tests/test_definition.py                  # geometry, layout options, encoders
 python3 tests/test_catalog.py                     # keycode and settings catalogues
+python3 tests/test_kb_settings.py                 # settings defaults and reset
 python3 tests/test_kb_layers.py                   # layer ops rewrite every embedded layer index
 python3 tests/test_kb_macros.py                   # macros, lighting, matrix stream and SSE lifecycle
 python3 tests/test_kb_session.py                  # session: batches, isolation, journal, unlock
 python3 tests/test_kb_api.py                      # /api/kb/* against a simulated keyboard
 node tests/kb_contract.mjs                       # shortcut registry, grid, tray, palette (no browser)
 node tests/kb_tabs.mjs                           # tab model, macro/settings/lighting/dynamic models
+node tests/kb_knobs.mjs                          # knob assignments and the layout-option bitfield
+node tests/kb_matrix.mjs                         # matrix stream frames, highlight model, key tester
+node tests/kb_fileops.mjs                        # .vil flows, PNG plan, cheat sheet
 python3 tests/test_optimization.py                # asset reuse, cover transfer
 node tests/test_ui.mjs [--build]                  # headless Chrome drives the editor (LCDSTUDIO_URL, CHROME)
 ```
