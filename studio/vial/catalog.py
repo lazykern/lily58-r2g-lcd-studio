@@ -8,7 +8,10 @@ the firmware, so the browser never needs its own idea of the keycode space:
   numeric code to write to the keymap, a label for the cap, and `hidden`.
 * `settings()` - the QMK Settings schema from `upstream/qmk_settings.json` crossed with what this
   firmware reports, so a field the keyboard does not implement is still sent (with
-  `supported: false`) instead of vanishing without an explanation.
+  `supported: false`) instead of vanishing without an explanation. It also carries the compiled
+  defaults the schema knows about, because the firmware's own reset (`0xFE 0x0C`) is the only
+  honest way to reach them: a host that has to replay values can only replay what it was told,
+  and half a defaults table is worse than none.
 
 `hidden` is the UI's "grey this out": Vial computes it from the per-keyboard counts (layers, tap
 dances, macros) and from optional firmware features (`caps_word`, `layer_lock`, `repeat_key`,
@@ -141,12 +144,60 @@ def _slug(name):
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", name.lower())).strip("-")
 
 
+def _field_default(field):
+    """The default a schema field declares, or None when it declares none.
+
+    Vial's `qmk_settings.json` documents titles, widths and ranges; a `default` key is optional and
+    this copy of the schema carries none. None therefore means "the schema does not know", which is
+    a different answer from 0: a setting whose real default is 0 must never be indistinguishable
+    from one nobody knows, or the UI cannot tell "reset this to off" from "do not touch this".
+    """
+
+    raw = field.get("default")
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, int):
+        return int(raw)
+    return None
+
+
+def _qsid_default(fields):
+    """One qsid's default from the fields that describe it, or None if any of them is unknown.
+
+    A qsid is a single byte, u16 or u32 on the wire and several schema fields can describe its bits
+    (Magic is ten), so a default is only knowable when *every* field carries one: a value assembled
+    from the known bits alone would write zeros into the ones nobody told us about.
+    """
+
+    total = 0
+    for field, kind in fields:
+        raw = _field_default(field)
+        if raw is None:
+            return None
+        if kind == "bool":
+            if raw:
+                total |= 1 << int(field.get("bit", 0) or 0)
+        else:
+            total = raw
+    return total
+
+
 def settings(kb):
-    """The QMK Settings schema for this keyboard, with the values the firmware reported."""
+    """The QMK Settings schema for this keyboard, with the values the firmware reported.
+
+    `defaults` is one entry per qsid the schema describes, keyed by the qsid as a string -- the same
+    thing JSON and a JS object lookup give it, so what the catalogue builds is what the browser
+    reads (an int key would silently become a string on the wire). The value is the firmware's
+    compiled default where the schema declares one and None where it does not, and it covers the
+    unsupported qsids too: the UI iterates the fields it can draw and looks each qsid up, so a
+    missing key would be a third case nobody wants.
+    """
+
     supported = set(getattr(kb, "supported_settings", None) or ())
     values = dict(getattr(kb, "settings", None) or {})
 
     tabs = []
+    by_qsid = {}
     for tab in _settings_schema()["tabs"]:
         fields = []
         for field in tab["fields"]:
@@ -155,6 +206,7 @@ def settings(kb):
                 # A type this UI cannot draw; skipping beats guessing a widget.
                 continue
             qsid = int(field["qsid"])
+            by_qsid.setdefault(qsid, []).append((field, kind))
             raw = int(values.get(qsid, 0) or 0)
             if kind == "bool":
                 bit = int(field.get("bit", 0))
@@ -187,4 +239,5 @@ def settings(kb):
     return {
         "supported": any(not tab["hidden"] for tab in tabs),
         "tabs": tabs,
+        "defaults": {str(qsid): _qsid_default(fields) for qsid, fields in sorted(by_qsid.items())},
     }

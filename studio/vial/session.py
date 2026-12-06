@@ -39,6 +39,11 @@ owns the difference:
   same batched+verified path as any other edit, and put the previous state back if the read-back
   disagrees. `layer_of` / `rewrite_keycode` / `rewrite_layer_mask` are the pure functions that
   decide what "follows the layer" means; the tests drive them over every keycode form there is.
+* **A reset is the firmware's, not a replay.** "Reset to defaults" is one `0xFE 0x0C`
+  (`qmk_settings_reset`), never a write of values this host believes are the defaults: the compiled
+  defaults live in the firmware's own `config.h`, so the command is the only honest way to reach
+  them. What it left behind is then read back setting by setting, which is also the only evidence
+  the caller gets -- the command has no reply of its own.
 * **The read-back is the acknowledgement.** Macros and the matrix have no useful reply: a locked
   firmware drops a macro write and returns the request untouched, and a locked matrix read
   returns an empty matrix that looks exactly like "no keys down". So a macro write is verified
@@ -1126,6 +1131,76 @@ class Session:
     def _refresh_settings_catalog(self) -> None:
         self.settings_catalog = catalog.settings(self.kb)
         self.catalog_rev = catalog_rev(self.kb)
+
+    def reset_settings(self) -> dict:
+        """Put every QMK setting back to the firmware's compiled default; return what it kept.
+
+        `0xFE 0x0C` writes the firmware's own defaults to EEPROM and echoes the request, so the
+        report it comes back with says nothing: the answer here is a fresh `0x0A` read per setting,
+        which is what `applied`/`skipped` count (a setting that already held its default was not
+        changed by the reset) and what `values` carries.
+
+        Locked is a refusal even though the firmware itself does not gate this command: it is a
+        blank `qmk_settings_set` for every setting the board has, and a write that replaces all of
+        them deserves the same confirmation a bootloader keycode gets. The 409 carries the keys to
+        hold, so the UI opens its hold-keys dialog instead of printing a sentence.
+        """
+
+        with self._lock:
+            kb = self._require()
+            if int(getattr(kb, "vial_protocol", -1)) < C.VIAL_PROTOCOL_QMK_SETTINGS:
+                raise Refused("this keyboard's Vial protocol has no QMK Settings reset "
+                              f"(needs {C.VIAL_PROTOCOL_QMK_SETTINGS} or newer)")
+            qsids = sorted(int(qsid) for qsid in (getattr(kb, "supported_settings", None) or ()))
+            if not qsids:
+                raise Refused("this keyboard reports no QMK settings, so there are none to reset")
+            before = {qsid: kb.settings.get(qsid) for qsid in qsids}
+            self._require_unlocked("resetting the QMK settings")
+
+            # The vendored `qmk_settings_reset` sends this once with no retry and drops the reply;
+            # going through `_xfer` gives it the session's retry budget and turns a dead transport
+            # into a 409 instead of a silent no-op.
+            reply = self._xfer(struct.pack("BB", C.CMD_VIA_VIAL_PREFIX, C.CMD_VIAL_QMK_SETTINGS_RESET))
+            if reply[0] != C.CMD_VIA_VIAL_PREFIX:
+                raise Refused("this firmware does not answer the Vial command prefix (0xFE), "
+                              "so it cannot have reset its settings")
+
+            values, packets = self._settings_after_reset(qsids)
+            if not values:
+                raise Refused("the keyboard reports no QMK settings after the reset, so it is "
+                              "impossible to say what it holds now")
+            kb.settings.update(values)
+            self.rejected = []
+            self._refresh_settings_catalog()
+            changed = [qsid for qsid in qsids if before.get(qsid) != values.get(qsid)]
+            return {
+                "ok": True,
+                "applied": len(changed),
+                "skipped": len(qsids) - len(changed),
+                "rejected": [],
+                "packets": packets + 1,
+                "values": {str(qsid): value for qsid, value in values.items()},
+                "settings": self.settings_catalog,
+                "rev": self.catalog_rev,
+            }
+
+    def _settings_after_reset(self, qsids):
+        """Read every qsid back: (values, packets). One the firmware will not report is left out.
+
+        `read_settings` raises on a qsid the firmware refuses, but by now the reset has already
+        happened: one unreadable setting must not turn a write that did succeed into a reported
+        failure. The values that did come back are the answer.
+        """
+
+        values = {}
+        packets = 0
+        for qsid in qsids:
+            packets += 1
+            try:
+                values[qsid] = self.read_settings([qsid])[qsid]
+            except Refused:
+                continue
+        return values, packets
 
     def set_dynamic(self, kind, index, entry) -> dict:
         """Write one tap-dance, combo, key-override or alt-repeat entry, and verify it."""

@@ -1622,6 +1622,11 @@ def kb_route(method: str, path: str, body) -> tuple[int, dict]:
             return 200, kb_require().lock()
         if path == "/api/kb/settings":
             return 200, kb_require().set_settings(body.get("changes"))
+        if path == "/api/kb/settings/reset":
+            # The firmware's own compiled defaults, written by the firmware (0xFE 0x0C) and read
+            # back: the answer carries the set-settings shape plus the values that came back, so a
+            # panel can redraw from one response.
+            return 200, kb_require().reset_settings()
         if path == "/api/kb/dynamic":
             return 200, kb_require().set_dynamic(body.get("kind"), body.get("index"), body.get("entry"))
         if path == "/api/kb/macros":
