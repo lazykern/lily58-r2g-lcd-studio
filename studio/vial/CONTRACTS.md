@@ -160,3 +160,99 @@ These override the text above where they disagree.
    rebuilds the vendored `Keycode` objects and mutates the global tables that
    `Keycode.deserialize` depends on. Build it once per session, before any keycode decoding
    in a request, and cache it for the life of the connection.
+
+---
+
+## WS5 — the six tabs' endpoints (`studio/vial/session.py`, `studio/server.py`)
+
+Added after WS4; nothing above changes. Every response is the session's own answer, and every
+`SessionError` becomes `{"ok": false, "error": "<sentence>", "detail": ...}` with the class's
+`status` (400 bad request, 409 no keyboard / locked / refused). `detail` is present only when the
+error carries machine-readable data — for `Locked` it is the list of `[row, col]` keys to hold, so
+the hold-keys dialog needs no prose parsing.
+
+### Macros
+
+```jsonc
+GET  /api/kb/macros -> {"count":16,"capacity":2351,"protocol":6,"usable":2350,
+                        "used":54,"free":2297,"valid":true,"unlocked":true,
+                        "slots":[{"index":0,"actions":[{"text":"hi","kind":"text"},
+                                                       {"tap":"KC_A","kind":"tap",
+                                                        "keys":[{"id":"KC_A","code":4}]}],
+                                  "used":11,"free":2340}, ...]}
+POST /api/kb/macros {"entries":[[...]]}   or   {"slots":[{"actions":[...]}],"protocol":6}
+     -> {"ok":true,"applied":1,"skipped":0,"packets":4,"used":9,"free":2342,"rejected":[],
+         "slots":[...]}                 # or {"ok":false,"rejected":[{"index","offset","reason"}],"error"}
+```
+
+An action has three interchangeable spellings: `{"tap": "KC_A"}` (the `.vil` tag object this API
+emits and accepts), `["tap", "KC_A"]` (what a `.vil` file holds) and `{"kind": "tap", "keys":
+[{"id","code"}]}` (what the panel holds in memory). A read returns the tag object *plus* `kind` and
+`keys`, which are derived from it, so both consumers can read the same payload. `{"tap": [...]}`
+carries several keycodes in one action; `{"text": str}` and `{"delay": ms}` (0..65024) are the other
+two. Fewer slots than `count` are emptied, more are truncated, and a payload larger than `capacity`
+is a 400 with the byte counts. Writes need an unlock (409 with the keys); the read-back is the only
+success signal, so a firmware that ignored the write reports `ok:false` naming the slot and byte.
+
+### Lighting
+
+```jsonc
+GET  /api/kb/lighting -> {"ok":true,"lighting":"vialrgb","kind":"vialrgb","family":"vialrgb",
+                          "families":["vialrgb"],"protocol":6,
+                          "served":[{"id":0,"name":"Off"}, ...],     // every id we can name
+                          "supported":[0,1,2,4,5,6,13,...],          // the ids this firmware reports
+                          "current":{"on":true,"mode":2,"effect":2,"speed":128,"brightness":200,
+                                     "hsv":{"h":0,"s":255,"v":200}},
+                          "maxBrightness":255,
+                          "backlight":null,"rgblight":null,
+                          "vialrgb":{...}}                            // per-family detail
+POST /api/kb/lighting {"family":"vialrgb","effect":6,"speed":200,"hue":0,"sat":255,"val":200,
+                       "save":true}
+                     | {"kind":"vialrgb","fields":{"effect":6},"hsv":{"h":0,"s":255,"v":200},
+                        "mode":6,"speed":200,"on":true,"persist":true}
+     -> the whole GET payload plus {"ok","applied" (0x07 reports sent),"packets","persisted"}
+```
+
+`lighting` is the definition's own string and `kind` is the one family a single-kind panel should
+open (`qmk_backlight_rgblight` boards have two; `families` lists both and each has its own block).
+A field the request does not name is not written, so a no-op write costs no report. `persisted`
+says the `0x09` went out; the values are verified against a fresh read either way, and a value the
+firmware kept differently comes back as `ok:false` with `rejected:[{field,wrote,read,reason}]`.
+`enumerated:false` on the two QMK families means "these are QMK's names, the build decides which
+exist" — only VialRGB can be asked.
+
+### The matrix
+
+```jsonc
+GET  /api/kb/matrix/state  -> {"rows":10,"cols":6,"pressed":[[1,2]],"count":1,"t":1699...}
+GET  /api/kb/matrix/stream[?hz=25..40]  -> text/event-stream
+```
+
+The stream is SSE in the request's own thread (no extra thread, nothing to leak), capped at
+`KB_STREAM_LIMIT` (4) concurrent streams — one more is a 429 rather than a thread leak. Frames:
+`event: hello` `{rows,cols,hz,pressed,interval}`, then `event: press|release`
+`{row,col,t(epoch ms),seq,pressed}`, and `event: ping` `{t,seq,pressed}` once a second so a client
+that went away is noticed by a write that fails. `event: error` `{ok:false,error,status}` ends the
+stream when the keyboard locks or disappears. A locked keyboard is a JSON 409 *before* the stream
+headers: a locked matrix read returns nothing, which is byte-for-byte what an untouched keyboard
+looks like.
+
+### Layer operations
+
+```jsonc
+POST /api/kb/layers/duplicate {"src":0,"dst":3}
+POST /api/kb/layers/clear     {"layer":1}
+POST /api/kb/layers/swap      {"a":0,"b":2}
+POST /api/kb/layers/move      {"from":3,"to":0}
+  -> {"ok":true,"order":[3,0,1,2],"layers":4,"applied":132,"skipped":0,"packets":28,
+      "remapped":{"keymap":10,"encoderMap":2,"keyOverrideLayers":1,"macros":1,"tap_dance":1,
+                  "combo":2,"key_override":0,"alt_repeat":0},
+      "keymap":[[...]],"encoder_map":[[...]],"dirty":[...],"rejected":[]}
+```
+
+`order[new] = old`: the index each layer came from, so the UI can renumber layer names. Every layer
+reference follows its layer — keycodes (TO/MO/DF/TG/OSL/TT/LT/LM), key-override layer masks, encoder
+cells, all four dynamic tables and macro actions — so `MO(2)` still opens the same layer. A copy or a
+clear moves no index and rewrites nothing (a cleared layer is `KC_TRNS`, except layer 0, which is
+`KC_NO`). If any write or read-back fails the whole operation is put back and the answer is a 409;
+the journal keeps no entries from a rolled-back operation.

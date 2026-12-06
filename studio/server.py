@@ -24,6 +24,7 @@ import fcntl
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 # Ensure Pillow + milc (needed by qmk.painter_qff) are available; prefer local .venv, then qmk's Python.
 def _has_deps() -> bool:
@@ -1490,6 +1491,45 @@ def kb_require():
     return sess
 
 
+MATRIX_HZ_DEFAULT = 30
+
+# A matrix stream holds a request thread for as long as it lasts, so the count is capped: a browser
+# that reconnects in a loop (or a page that opens EventSources it never reads) must not eat the
+# threads this server answers everything else with.
+KB_STREAM_LIMIT = 4
+KB_STREAMS = 0
+
+
+def kb_stream_open() -> bool:
+    global KB_STREAMS
+    with KB_SESSION_LOCK:
+        if KB_STREAMS >= KB_STREAM_LIMIT:
+            return False
+        KB_STREAMS += 1
+        return True
+
+
+def kb_stream_close() -> None:
+    global KB_STREAMS
+    with KB_SESSION_LOCK:
+        KB_STREAMS = max(0, KB_STREAMS - 1)
+
+
+def matrix_hz(query: str) -> int:
+    """The stream's poll rate: `?hz=`, clamped to what the plan allows rather than refused.
+
+    The band is about the browser (25 Hz is smooth, 40 Hz is plenty), so an out-of-range request is a
+    preference to correct, not a bad request to reject.
+    """
+
+    low, high = kb_modules()["session"].MATRIX_HZ_RANGE
+    try:
+        hz = int(dict(parse_qsl(query)).get("hz", MATRIX_HZ_DEFAULT))
+    except (TypeError, ValueError):
+        hz = MATRIX_HZ_DEFAULT
+    return max(low, min(high, hz))
+
+
 def kb_connect() -> dict:
     """Open the session, or hand back the one that is already open."""
     global KB_SESSION
@@ -1517,6 +1557,24 @@ def kb_disconnect() -> dict:
     return {"ok": True, "connected": False}
 
 
+def kb_error(exc) -> tuple[int, dict]:
+    """A `SessionError` as (status, payload), with the machine-readable part kept machine-readable.
+
+    `detail` is where a locked answer carries the keys to hold: the message says it in a sentence for
+    a human, and a hold-keys dialog needs `[[row, col], ...]` without parsing prose.
+    """
+
+    status = int(getattr(exc, "status", 400) or 400)
+    payload = {"ok": False, "error": str(exc)}
+    detail = getattr(exc, "detail", "")
+    if detail:
+        try:
+            payload["detail"] = json.loads(detail)
+        except (TypeError, ValueError):
+            payload["detail"] = detail
+    return status, payload
+
+
 def kb_route(method: str, path: str, body) -> tuple[int, dict]:
     """`/api/kb/*` -> (status, payload). The one place a device problem becomes an HTTP status.
 
@@ -1537,6 +1595,12 @@ def kb_route(method: str, path: str, body) -> tuple[int, dict]:
                 return 200, {**sess.catalog, "rev": sess.catalog_rev, "settings": sess.settings_catalog}
             if path == "/api/kb/geometry":
                 return 200, kb_require().geometry
+            if path == "/api/kb/macros":
+                return 200, kb_require().read_macros()
+            if path == "/api/kb/lighting":
+                return 200, kb_require().read_lighting()
+            if path == "/api/kb/matrix/state":
+                return 200, kb_require().matrix_state()
             return 404, {"ok": False, "error": "not found"}
 
         if path == "/api/kb/connect":
@@ -1560,6 +1624,20 @@ def kb_route(method: str, path: str, body) -> tuple[int, dict]:
             return 200, kb_require().set_settings(body.get("changes"))
         if path == "/api/kb/dynamic":
             return 200, kb_require().set_dynamic(body.get("kind"), body.get("index"), body.get("entry"))
+        if path == "/api/kb/macros":
+            # `entries` is the documented name; `slots` is what the Macros panel holds its draft in.
+            slots = body.get("entries", body.get("slots"))
+            return 200, kb_require().write_macros(slots)
+        if path == "/api/kb/lighting":
+            return 200, kb_require().write_lighting(body)
+        if path == "/api/kb/layers/duplicate":
+            return 200, kb_require().duplicate_layer(body.get("src"), body.get("dst"))
+        if path == "/api/kb/layers/clear":
+            return 200, kb_require().clear_layer(body.get("layer"))
+        if path == "/api/kb/layers/swap":
+            return 200, kb_require().swap_layers(body.get("a"), body.get("b"))
+        if path == "/api/kb/layers/move":
+            return 200, kb_require().move_layer(body.get("from"), body.get("to"))
         if path == "/api/kb/vil/save":
             sess = kb_require()
             text = mods["vil"].save(sess)
@@ -1570,7 +1648,7 @@ def kb_route(method: str, path: str, body) -> tuple[int, dict]:
                                          allow_uid_mismatch=bool(body.get("allowUidMismatch")))
         return 404, {"ok": False, "error": "not found"}
     except mods["session"].SessionError as exc:
-        return int(getattr(exc, "status", 400) or 400), {"ok": False, "error": str(exc)}
+        return kb_error(exc)
     except OSError as exc:  # a transport failure that happened outside the session's own translation
         return 409, {"ok": False, "error": f"the keyboard is not reachable: {exc}"}
     except (KeyError, TypeError, ValueError) as exc:  # a malformed body, not a device problem
@@ -1666,6 +1744,62 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    # ---- the matrix stream (Server-Sent Events) -------------------------------------------------
+
+    def _sse(self, event: str, data: dict) -> None:
+        """One SSE frame. `wfile` is unbuffered, so a write is also a probe: it fails on a dead peer."""
+
+        self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
+        self.wfile.flush()
+
+    def _kb_matrix_stream(self, query: str) -> None:
+        """`GET /api/kb/matrix/stream`: press/release edges until the client goes away.
+
+        The loop runs in this request's own thread and the session yields the frames, so a browser
+        that closes the tab ends it by breaking the generator: nothing keeps polling, no thread is
+        left behind, and the rest of the server (one thread per connection) keeps answering. A
+        locked keyboard is a JSON 409 with the keys to hold, sent before the stream headers exist.
+        """
+
+        mods = kb_modules()
+        try:
+            hz = matrix_hz(query)
+            sess = kb_require()
+            head = sess.matrix_state()  # locked or unreadable: a 409, never an empty-looking stream
+        except mods["session"].SessionError as exc:
+            return self._json(*kb_error(exc))
+        if not kb_stream_open():
+            return self._json(429, {"ok": False, "error": f"{KB_STREAM_LIMIT} matrix streams are "
+                                                         f"already open; close one and retry"})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+        edges = sess.matrix_edges(interval=1.0 / hz)
+        try:
+            self._sse("hello", {"rows": head["rows"], "cols": head["cols"], "hz": hz,
+                                "pressed": head["pressed"], "interval": round(1.0 / hz, 4)})
+            for frame in edges:
+                self._sse(frame["event"], frame)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the client hung up: the one ending this loop is supposed to have
+        except OSError:
+            pass  # a socket that died some other way is still a client that left
+        except mods["session"].SessionError as exc:
+            status, payload = kb_error(exc)
+            try:
+                self._sse("error", {**payload, "status": status})
+            except OSError:
+                pass
+        except Exception:  # noqa: BLE001 -- the headers are out; a JSON 500 would corrupt the stream
+            pass
+        finally:
+            edges.close()
+            kb_stream_close()
+
     def do_GET(self) -> None:
         p, _, query = self.path.partition("?")
         try:
@@ -1729,6 +1863,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, companion_check("check"))
             if p == "/api/nowplaying":
                 return self._json(200, now_playing_info())
+            if p == "/api/kb/matrix/stream":
+                return self._kb_matrix_stream(query or "")
             if p.startswith("/api/kb/"):
                 return self._json(*kb_route("GET", p, None))
             if p == "/api/download":
