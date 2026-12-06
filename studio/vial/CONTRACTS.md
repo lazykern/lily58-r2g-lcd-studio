@@ -132,3 +132,31 @@ and, once WS4 lands, `GET /api/kb/state`:
 ```
 `keymap[layer][row][col]` is a raw u16. Mutations go through one endpoint in wave 4:
 `POST /api/kb/keymap {"changes": [{"layer":0,"row":0,"col":0,"keycode":4}]} -> {"ok":true,"applied":1,"rejected":[]}`
+
+---
+
+## Corrections found while building wave 1
+
+These override the text above where they disagree.
+
+1. **`0x13` (keymap buffer write) applies the QK_BOOT firewall; `0x05` does not.** The
+   firmware rewrites `0x7C00` to `0xFFFF` inside `nvm_dynamic_keymap_update_buffer`, so a
+   batched write silently turns a bootloader key into "no key", while a single `0x05` write
+   lets it through. Rule for the session: never batch `QK_BOOT`, `QK_CLEAR_EEPROM` or any
+   reset keycode through `0x13`; send those one at a time with a confirmation, and report
+   them as outside undo. `FakeKeyboard(..., keymap_buffer_firewall=False)` reproduces the
+   no-firewall behaviour if we ever need to test the older assumption.
+2. **The transport is raw HID only.** The CDC serial port speaks this project's own framed
+   protocol (`0xA5 0x5A`), not `raw_hid_receive`, so VIA/Vial cannot travel over it;
+   `transport.open_link` does not try. `TransportError.reason` is `"busy"` (another process
+   holds the device) or `"gone"` (unplugged) — branch on that, not on the message.
+3. **Geometry reality for the Lily58 R2G**: 60 matrix cells, 4 encoder entries (2 knobs x
+   CW/CCW), 17.0 x 5.7606 key units. An encoder has no matrix position, so its `row`/`col`
+   are `null`; use `index`/`direction`. The contract's example numbers were illustrative.
+4. **`editor.qmk_settings` is resolved**: the vendor script rewrites that import to
+   `upstream/qmk_settings_compat.py`, so `Keyboard.reload()` needs no sys.modules games.
+   Tests must not install their own shim any more (one source of truth).
+5. **Catalogue cost**: `catalog.keycodes(kb)` re-runs `recreate_keyboard_keycodes`, which
+   rebuilds the vendored `Keycode` objects and mutates the global tables that
+   `Keycode.deserialize` depends on. Build it once per session, before any keycode decoding
+   in a request, and cache it for the life of the connection.
