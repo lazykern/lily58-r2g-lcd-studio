@@ -7,7 +7,7 @@ import { validateState } from "../studio/web/kb/api.js";
 import {
   REGISTRY, SCOPES, RESERVED, ariaKeyshortcuts, comboStrings, isCharacterBinding, reservedCombos, resolve, formatKeys, scopesFor,
 } from "../studio/web/kb/shortcuts.js";
-import { layoutCells, findOverlaps, cellQuad } from "../studio/web/kb/grid.js";
+import { layoutCells, layoutChoices, findOverlaps, cellQuad } from "../studio/web/kb/grid.js";
 import { rankEntries, rankKeycodes } from "../studio/web/kb/search.js";
 import { trayModel } from "../studio/web/kb/tray.js";
 import { layerView } from "../studio/web/kb/layers.js";
@@ -150,6 +150,38 @@ const turned = cellQuad({ x: 0, y: 0, w: 1, h: 1, rot: 90, rx: 0, ry: 0 });
 ok(Math.abs(turned[1].x - 0) < 1e-9 && Math.abs(turned[1].y - 1) < 1e-9, "a 90 degree rotation about (0,0) maps (1,0) to (0,1)");
 eq(layoutCells({ keys: [{ row: 0, col: 0, x: 0, y: 0, w: 1, h: 1, rot: 0, rx: 0, ry: 0 }] }).length, 1, "layoutCells tolerates a minimal key");
 eq(layoutCells({ keys: [] }).length, 0, "layoutCells tolerates empty geometry");
+
+// A cell that is only a decal until its layout option is on: the shape the real Lily58's encoder
+// placeholders have. The decal is not a key, so the grid must not draw one, and choosing the option
+// must put the real key where the definition says (plus the option's shift).
+const gated = {
+  rows: 1, cols: 2, width: 8, height: 1,
+  options: [{ index: 0, type: "bool", title: "Encoder", choices: null, bits: 1, shifts: [[0, 0], [5, -1]] }],
+  keys: [
+    {
+      row: 0, col: 0, encoder: null, direction: null, layout: [0, 0], decal: true, labels: [], alt: [[0, 1]],
+      variants: [{ x: 0, y: 0, w: 1, h: 1, rot: 0, rx: 0, ry: 0, layout: [0, 0], decal: true },
+        { x: 5, y: 1, w: 1, h: 1, rot: 0, rx: 0, ry: 0, layout: [0, 1], decal: false }],
+      x: 0, y: 0, w: 1, h: 1, rot: 0, rx: 0, ry: 0,
+    },
+    { row: 0, col: 1, encoder: null, direction: null, layout: null, decal: false, labels: [], alt: [],
+      variants: [{ x: 2, y: 0, w: 1, h: 1, rot: 0, rx: 0, ry: 0, layout: null, decal: false }],
+      x: 2, y: 0, w: 1, h: 1, rot: 0, rx: 0, ry: 0 },
+  ],
+};
+eq(layoutCells(gated, { options: [0] }).map((c) => `${c.row}:${c.col}`), ["0:1"],
+   "a decal-only cell is not a keycap, so it is not in the grid");
+eq(layoutCells(gated, { options: [1] }).map((c) => `${c.row}:${c.col}`), ["0:0", "0:1"],
+   "turning the option on puts the real key back in the grid");
+const atOne = layoutCells(gated, { options: [1] })[0];
+eq([atOne.x, atOne.y], [10, 0], "the chosen variant is drawn at its rectangle plus the option's shift");
+eq(layoutCells(gated).map((c) => `${c.row}:${c.col}`), ["0:1"],
+   "with no choices in hand the default (choice 0) is drawn, so a caller that ignores options still gets a board");
+eq(layoutCells(gated, { options: [3] }).map((c) => `${c.row}:${c.col}`), ["0:1"],
+   "a choice the definition does not have falls back to what is drawn, rather than throwing");
+eq(layoutChoices({ layout_options: 0, geometry: gated }), [0], "layout_options 0 unpacks to every option at choice 0");
+eq(layoutChoices({ layout_options: 1, geometry: gated }), [1], "and 1 turns the single boolean option on");
+eq(layoutChoices({ layout_options: 0, geometry: { keys: [] } }), [], "a keyboard with no options unpacks to nothing");
 
 // ---------------------------------------------------------------------------------------------------------------
 console.log("\n# catalogue, tray ranking and layers");

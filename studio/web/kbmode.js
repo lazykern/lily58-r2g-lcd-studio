@@ -22,16 +22,28 @@ function setMode(mode) {
   else if (window.KB?.store) window.KB.store.blur?.();
 }
 
+// The catalogue names keycodes for the tray and for exports. A connected keyboard answers it directly;
+// otherwise the preview carries the same catalogue built from the checked-in definition.
+async function loadCatalog() {
+  for (const url of ["/api/kb/catalog", "/api/kb/preview"]) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) continue;
+      const data = await r.json();
+      const cat = url.endsWith("preview") ? data.catalog : data;
+      if (cat && Array.isArray(cat.groups) && cat.groups.length) return cat;
+    } catch {}
+  }
+  return null;
+}
+
 async function ensureKeymap() {
   const root = $("#kbRoot");
   if (!root || M.mounted) return;
   M.mounted = true;
   root.innerHTML = '<p class="kb-loading">Loading the keymap…</p>';
   try {
-    const [{ mountKb }, catalog] = await Promise.all([
-      import(KB_PANE),
-      fetch("/api/kb/catalog").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]);
+    const [{ mountKb }, catalog] = await Promise.all([import(KB_PANE), loadCatalog()]);
     const pane = mountKb(root, catalog ? { catalog } : {});
     M.pane = pane;
     window.KB = pane;

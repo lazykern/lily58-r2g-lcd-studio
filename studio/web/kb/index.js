@@ -62,7 +62,7 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   const head = h("header", { class: "kb-head" },
     h("div", { class: "kb-title" },
       h("b", {}, "Keymap"),
-      h("span", { class: "kb-badge", "data-mode": client.mode }, client.mode === "live" ? "live" : "mock")),
+      h("span", { class: "kb-badge", "data-mode": client.mode }, client.mode)),
     undoBtn, redoBtn, h("span", { class: "kb-sep" }), pushBtn, revertBtn, h("span", { class: "kb-sep" }),
     shortcutsBtn, paletteBtn, statusEl);
 
@@ -236,6 +236,13 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
     bar: tabBar, host: panelWrap, state, catalog, labelOf, codeOf, tabShortcuts,
     api: createTabsApi({ protocol: Number(state.protocol?.vial ?? 6), lighting: state.capabilities?.lighting || "" }),
     onStatus: (msg, cls) => status(msg, cls),
+    // A layout-option write changes where keys physically are, so the board is rebuilt from the bitfield the
+    // firmware read back rather than left showing the old case.
+    onLayoutChange({ value }) {
+      if (!Number.isInteger(value)) return;
+      state.layout_options = value;
+      grid.rebuild();
+    },
     onShow(id) {
       const keymap = id === "keymap";
       keymapView.hidden = !keymap;
@@ -268,7 +275,10 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   const unsubscribe = store.subscribe(() => renderChrome());
   renderChrome();
   fit();
-  status(client.mode === "live" ? `Connected: ${state.half} half, ${store.layers} layers` : `Mock mode: ${client.lastError || "no server"}`);
+  status(client.mode === "live" ? `Connected: ${state.half} half, ${store.layers} layers`
+    : client.mode === "preview"
+      ? `Preview: the layout from vial.json, ${store.layers} layers. Keycodes stay empty until a keyboard answers.`
+      : `Mock mode: ${client.lastError || "no server"}`);
 
   // ---- files: save/load .vil, PNG, cheat sheet --------------------------------------------------------------
   // The exports need the catalogue to print KC_LSFT instead of 0x12: without it they still work, in hex.

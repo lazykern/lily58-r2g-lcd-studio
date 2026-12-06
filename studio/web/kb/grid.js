@@ -4,6 +4,7 @@
 // the contract test can prove one cell per key and no overlaps without a DOM.
 
 import { h } from "./dom.js";
+import { previewRect, unpackOptions } from "./options.js";
 
 const DEG = Math.PI / 180;
 
@@ -58,36 +59,44 @@ export function findOverlaps(cells) {
   return out;
 }
 
-// CONTRACTS.md: `alt: [[optionIndex, value], ...]` marks the positions this key takes under a layout option.
-// `alts` is the parallel array of that geometry. Until definition.py says otherwise we treat `alt` as a
-// position override only: presence gating would make cells vanish mid-edit, which is worse than a key that
-// looks stale for one frame.
-function positionOf(key, options) {
-  const pairs = key.alt || [];
-  const alts = key.alts || [];
-  for (let i = 0; i < pairs.length && i < alts.length; i++) {
-    const [optionIndex, value] = pairs[i];
-    if (options[optionIndex] === value) return { ...key, ...alts[i] };
-  }
-  return key;
-}
-
+// Where a key sits is not `key.x`/`key.y`: it depends on the layout-option choices (a split backspace, an
+// encoder that only exists while its option is on, a case that moves whole groups), and the answer also says
+// whether the key is on the board at all. `previewRect` in options.js owns that rule, so the grid and the
+// Layout panel cannot disagree about where a key is.
+//
+// A decal is the other half of the same problem: KLE decoration that owns a matrix cell but has no switch
+// behind it, and whose cell only becomes real under another choice. It is skipped, exactly as Vial skips it,
+// because drawing it puts a keycap in the middle of a board that has none.
 export function layoutCells(geometry, { options = [] } = {}) {
+  const list = geometry?.options || [];
   const seen = new Map();
   for (const raw of geometry?.keys || []) {
     // A knob has no matrix position (row/col are null, index/direction address it), so it has
     // no place in the keycap grid. Knobs get their own control once the encoder map is editable.
     if (raw.encoder != null && (raw.row == null || raw.col == null)) continue;
-    const key = positionOf(raw, options);
-    const id = `${key.row}:${key.col}`;
+    const rect = previewRect(raw, options, list);
+    if (!rect.drawn || rect.decal) continue;
+    const id = `${raw.row}:${raw.col}`;
     if (seen.has(id)) continue; // one cell per matrix position, first one wins
     seen.set(id, {
-      row: key.row, col: key.col, x: key.x, y: key.y, w: key.w, h: key.h,
-      rot: key.rot || 0, rx: key.rx || 0, ry: key.ry || 0,
-      labels: key.labels || [], encoder: key.encoder ?? null,
+      row: raw.row, col: raw.col, x: rect.x, y: rect.y, w: rect.w, h: rect.h,
+      rot: rect.rot, rx: rect.rx, ry: rect.ry,
+      labels: raw.labels || [], encoder: raw.encoder ?? null,
     });
   }
   return [...seen.values()].sort((a, b) => a.row - b.row || a.col - b.col);
+}
+
+// The layout-option choices a state snapshot stands for. `layout_options` is the firmware's packed bitfield,
+// so this is the same unpack the Layout panel does.
+export function layoutChoices(state) {
+  const options = state?.geometry?.options || [];
+  if (!options.length) return [];
+  try {
+    return unpackOptions(Number.isInteger(state?.layout_options) ? state.layout_options : 0, options);
+  } catch {
+    return new Array(options.length).fill(0);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -103,13 +112,11 @@ export function cellAriaLabel(cell, { layer, layers, label, state, reason }) {
 
 // store: the object from store.js. labelOf(keycode, {transparent}) -> display text.
 export function mountGrid(root, { store, labelOf }) {
-  const cells = layoutCells(store.state.geometry);
+  let cells = [];
+  let packed = null;
   const byRow = new Map();
+  const nodes = new Map();
   root.innerHTML = "";
-  if (!cells.length) {
-    root.append(h("p", { class: "kbg-empty" }, "This keyboard sends no layout, so there is nothing to show."));
-    return { cells, paint() {}, focusRoving() {}, destroy() {} };
-  }
   root.classList.add("kbg");
   root.setAttribute("role", "grid");
   root.setAttribute("aria-multiselectable", "true");
@@ -120,34 +127,48 @@ export function mountGrid(root, { store, labelOf }) {
   root.style.width = `calc(${store.state.geometry.width} * var(--kb-unit))`;
   root.style.height = `calc(${store.state.geometry.height} * var(--kb-unit))`;
 
-  const nodes = new Map();
-  for (const cell of cells) {
-    const id = `${cell.row}:${cell.col}`;
-    if (!byRow.has(cell.row)) {
-      const rowEl = h("div", { class: "kbg-row", role: "row" });
-      byRow.set(cell.row, rowEl);
+  // The board is a function of the layout-option bitfield, so a new bitfield is a new board: the cells are
+  // rebuilt from scratch rather than moved, which keeps the one-cell-per-matrix-position rule true.
+  function build() {
+    packed = store.state.layout_options ?? 0;
+    cells = layoutCells(store.state.geometry, { options: layoutChoices(store.state) });
+    byRow.clear();
+    nodes.clear();
+    root.innerHTML = "";
+    if (!cells.length) {
+      root.append(h("p", { class: "kbg-empty" }, "This keyboard sends no layout, so there is nothing to show."));
+      return;
     }
-    const pos = (v) => `calc(${v} * var(--kb-unit))`;
-    const node = h("div", {
-      class: `kbc${cell.encoder != null ? " kbc-enc" : ""}`,
-      role: "gridcell",
-      tabindex: "-1",
-      "data-cell": id,
-      style: [
-        `left:${pos(cell.x)}`, `top:${pos(cell.y)}`, `width:${pos(cell.w)}`, `height:${pos(cell.h)}`,
-        cell.rot ? `transform:rotate(${cell.rot}deg)` : "",
-        cell.rot ? `transform-origin:${pos(cell.rx - cell.x)} ${pos(cell.ry - cell.y)}` : "",
-      ].filter(Boolean).join(";"),
-    }, h("span", { class: "kbc-label" }), h("span", { class: "kbc-badge", "aria-hidden": "true" }), h("span", { class: "kbc-legend" }));
-    byRow.get(cell.row).append(node);
-    nodes.set(id, { node, cell });
+    for (const cell of cells) {
+      const id = `${cell.row}:${cell.col}`;
+      if (!byRow.has(cell.row)) {
+        const rowEl = h("div", { class: "kbg-row", role: "row" });
+        byRow.set(cell.row, rowEl);
+      }
+      const pos = (v) => `calc(${v} * var(--kb-unit))`;
+      const node = h("div", {
+        class: `kbc${cell.encoder != null ? " kbc-enc" : ""}`,
+        role: "gridcell",
+        tabindex: "-1",
+        "data-cell": id,
+        style: [
+          `left:${pos(cell.x)}`, `top:${pos(cell.y)}`, `width:${pos(cell.w)}`, `height:${pos(cell.h)}`,
+          cell.rot ? `transform:rotate(${cell.rot}deg)` : "",
+          cell.rot ? `transform-origin:${pos(cell.rx - cell.x)} ${pos(cell.ry - cell.y)}` : "",
+        ].filter(Boolean).join(";"),
+      }, h("span", { class: "kbc-label" }), h("span", { class: "kbc-badge", "aria-hidden": "true" }), h("span", { class: "kbc-legend" }));
+      byRow.get(cell.row).append(node);
+      nodes.set(id, { node, cell });
+    }
+    for (const [row, rowEl] of byRow) { rowEl.setAttribute("aria-rowindex", String(row + 1)); root.append(rowEl); }
+    for (const { node, cell } of nodes.values()) node.setAttribute("aria-colindex", String(cell.col + 1));
   }
-  for (const [row, rowEl] of byRow) { rowEl.setAttribute("aria-rowindex", String(row + 1)); root.append(rowEl); }
-  for (const { node, cell } of nodes.values()) node.setAttribute("aria-colindex", String(cell.col + 1));
+  build();
 
   function paint() {
     const focus = store.focusCell && store.focusCell.layer === store.layer ? store.focusCell : null;
     const first = cells[0];
+    if (!first) return;
     const roving = focus ? `${focus.row}:${focus.col}` : `${first.row}:${first.col}`;
     for (const [id, { node, cell }] of nodes) {
       const { code, transparent } = store.resolve(store.layer, cell.row, cell.col);
@@ -191,6 +212,7 @@ export function mountGrid(root, { store, labelOf }) {
   // Keyboard moves focus; scroll the roving cell into view so arrows work on a board wider than the pane.
   function focusRoving() {
     const focus = store.focusCell;
+    if (!cells.length) return;
     const id = focus && focus.layer === store.layer ? `${focus.row}:${focus.col}` : `${cells[0].row}:${cells[0].col}`;
     const target = nodes.get(id)?.node;
     if (target && document.activeElement !== target) {
@@ -201,8 +223,11 @@ export function mountGrid(root, { store, labelOf }) {
 
   paint();
   const unsubscribe = store.subscribe((reason) => {
+    // `rebuild` is how the Layout panel says the bitfield moved; this catches the other route (a reconnect
+    // bringing the firmware's own options) without either side having to know about the other.
+    if ((store.state.layout_options ?? 0) !== packed) build();
     paint();
     if (reason === "selection" && root.contains(document.activeElement)) focusRoving();
   });
-  return { cells, paint, focusRoving, destroy: unsubscribe };
+  return { get cells() { return cells; }, paint, focusRoving, rebuild: () => { build(); paint(); }, destroy: unsubscribe };
 }

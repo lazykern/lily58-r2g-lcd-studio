@@ -1484,6 +1484,20 @@ def kb_session():
     return KB_SESSION
 
 
+def kb_preview() -> dict:
+    """State + catalogue from `keymaps/vial/vial.json`, for the pane before anything is plugged in.
+
+    The same parser the device path uses, fed the file the firmware would serve, so the preview cannot
+    disagree with the real keyboard. Cached on the file's mtime.
+    """
+    from studio.vial import preview as preview_py
+
+    vial_json = KEYMAP_DIR / "vial.json"
+    if not vial_json.is_file():
+        raise ValueError(f"no keyboard definition to preview at {vial_json}")
+    return preview_py.cached(vial_json)
+
+
 def kb_require():
     sess = KB_SESSION
     if sess is None or not sess.connected:
@@ -1586,6 +1600,8 @@ def kb_route(method: str, path: str, body) -> tuple[int, dict]:
     body = body if isinstance(body, dict) else {}
     try:
         if method == "GET":
+            if path == "/api/kb/preview":  # no session needed: this is the on-disk definition
+                return 200, kb_preview()
             if path == "/api/kb/state":
                 return 200, kb_require().state()
             if path == "/api/kb/capabilities":

@@ -284,7 +284,7 @@ export function mountKeycodePicker({ catalog, mountTo = null }) {
 // ---------------------------------------------------------------------------------------------------------------
 // the strip
 
-export function mountTabs({ bar, host, state, catalog, api, labelOf, codeOf, onStatus = null, onShow = null, tabShortcuts = {} }) {
+export function mountTabs({ bar, host, state, catalog, api, labelOf, codeOf, onStatus = null, onShow = null, onLayoutChange = null, tabShortcuts = {} }) {
   // Slot counts: capabilities only say "dynamic entries exist". If the caller knows the counts (state.dynamic,
   // catalog.dynamic or an earlier GET /api/kb/dynamic) they gate the four kinds; otherwise all four show.
   const counts = state?.dynamic?.counts || catalog?.dynamic?.counts || {};
@@ -331,7 +331,10 @@ export function mountTabs({ bar, host, state, catalog, api, labelOf, codeOf, onS
       const mount = id === "knobs" ? mountKnobs : mountOptions;
       entry.panel = mount({
         root: entry.div, store: panelCtx.store || null, state, api,
-        on: { labelOf, status: onStatus, pickKeycode: () => picker.open() },
+        on: {
+          labelOf, status: onStatus, pickKeycode: () => picker.open(),
+          changed: typeof onLayoutChange === "function" ? onLayoutChange : null,
+        },
       });
     }
     else if (id === "macros") entry.panel = mountMacros(entry.div, panelCtx);

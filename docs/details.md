@@ -147,6 +147,14 @@ What we add on top, because Vial has none of it:
   layer is a diffable row instead of one key per line.
 - **A keyboard simulator** (`studio/vial/fake.py`) that reproduces the firmware byte for byte, so all of
   this is tested without hardware.
+- **The board before the board** — with nothing plugged in the pane still draws the real thing:
+  `GET /api/kb/preview` feeds the checked-in `vial.json` to the same parser the device path uses, so the
+  stagger, the rotated thumbs, the two knobs and the keycode catalogue are the keyboard's own rather than
+  a skeleton that happens to have 58 cells. It says *preview*, and the keycodes stay empty because the
+  compiled defaults live in `keymap.c`. Layout options are applied to the grid in both directions: a cell
+  whose only variant belongs to another choice is not drawn, and a decal — KLE decoration that owns a
+  matrix cell but has no switch behind it — is never a keycap. Vial shows the same board only once a
+  keyboard answers.
 
 ## How it builds
 
@@ -189,6 +197,7 @@ python3 tests/test_kb_layers.py                   # layer ops rewrite every embe
 python3 tests/test_kb_macros.py                   # macros, lighting, matrix stream and SSE lifecycle
 python3 tests/test_kb_session.py                  # session: batches, isolation, journal, unlock
 python3 tests/test_kb_api.py                      # /api/kb/* against a simulated keyboard
+python3 tests/test_kb_preview.py                  # the board before anything is plugged in
 node tests/kb_contract.mjs                       # shortcut registry, grid, tray, palette (no browser)
 node tests/kb_tabs.mjs                           # tab model, macro/settings/lighting/dynamic models
 node tests/kb_knobs.mjs                          # knob assignments and the layout-option bitfield

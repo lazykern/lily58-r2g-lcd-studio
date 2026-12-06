@@ -62,6 +62,7 @@ export function createApi({ base = "", fetchImpl = null, mock = null, header = "
   const api = {
     mode: "mock",
     lastError: null,
+    catalog: null,  // the preview carries one, so the tray shows the real keycodes without a keyboard
     state: mockState,
     async loadState() {
       if (!doFetch) return api._fallback("no fetch in this environment");
@@ -75,7 +76,27 @@ export function createApi({ base = "", fetchImpl = null, mock = null, header = "
         api.lastError = null;
         return data;
       } catch (e) {
+        const preview = await api.loadPreview();
+        if (preview) return preview;
         return api._fallback(e.message);
+      }
+    },
+    // No keyboard on USB is the normal case, not an error: the definition on disk still knows the real
+    // geometry and catalogue, and drawing that beats drawing an invented board.
+    async loadPreview() {
+      if (!doFetch) return null;
+      try {
+        const r = await doFetch(`${base}/api/kb/preview`, { method: "GET", headers: { "X-Studio": header, Accept: "application/json" } });
+        if (!r.ok) return null;
+        const data = await r.json();
+        const problems = validateState(data.state);
+        if (problems.length) throw new Error(`GET /api/kb/preview is not a state snapshot: ${problems.slice(0, 3).join("; ")}`);
+        api.mode = "preview";
+        api.lastError = null;
+        api.catalog = data.catalog || null;
+        return data.state;
+      } catch {
+        return null;
       }
     },
     _fallback(reason) {

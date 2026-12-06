@@ -29,8 +29,9 @@ export function createStore(state, { api = null, coalesceMs = 800, now = () => D
   let clipboard = null;
   let pendingKeycode = null;
   const listeners = new Set();
-  // Positions with geometry: arrows have to step over the gaps in a split keyboard, not into them.
-  const present = new Set((state.geometry?.keys || []).map((k) => `${k.row},${k.col}`));
+  // Positions with geometry: arrows have to step over the gaps in a split keyboard, not into them. A decal has
+  // a matrix cell but no keycap, so it is not somewhere the cursor can land.
+  const present = new Set((state.geometry?.keys || []).filter((k) => !k.decal).map((k) => `${k.row},${k.col}`));
 
   const store = {
     state,
