@@ -116,6 +116,38 @@ Layouts using the clock, stats, text, knob feedback, Caps Word, held modifiers o
 `raw_hid_receive_kb`, `process_record_user`, `housekeeping_task_user` and `keyboard_post_init_user` to the generated
 code. Don't define them in `keymap.c`.
 
+## Keymap editor
+
+A second mode in the same page (**Keymap**, next to **Screens**). It is a full Vial editor, not a viewer:
+the keymap, encoders, layout options, macros, tap dance, combos, key overrides, alt repeat keys, QMK
+settings, lighting and the matrix tester, plus `.vil` files that Vial and this editor can both read.
+
+The protocol layer is Vial's own, vendored under `studio/vial/upstream/` (see
+`studio/vial/PROVENANCE.md`) rather than reimplemented — the file keeps Vial's SPDX header and only
+imports change. Three upstream modules are replaced because they pull in Qt or the `hid` bindings:
+`util_base` (HID goes through a registered transport), `unlocker` (the hold-these-keys dialog becomes a
+hook) and `qmk_settings_compat` (the schema without the widgets). `tools/vendor_vial.py` re-does the copy.
+
+What we add on top, because Vial has none of it:
+
+- **Undo and redo** with a device journal. Cells are clean, dirty, pending or rejected; undo moves the
+  document, **Push** converges the keyboard, and undoing a pushed cell writes the old value back and says
+  so. Vial writes on every click with no history at all.
+- **Shortcuts** from one registry that also generates the tooltips, the command palette (`Ctrl+K`), the
+  shortcut sheet (`Ctrl+/-`) and `aria-keyshortcuts`, so they cannot drift.
+- **Keycode search** across every category with prefix-first ranking, recents and pins. Vial's picker is
+  ten tabs with no search field.
+- **Multi-select** — click, shift-click, ctrl-click, marquee, shift-arrows, `Ctrl+A` — and block copy,
+  cut, paste, duplicate.
+- **Layer names** (host-side, kept with the layout) and layer duplicate, clear, swap and move.
+- **Batched writes** through `0x13` (14 keycodes per packet) instead of one round trip per key, with
+  reset keycodes always sent alone: the firmware rewrites `QK_BOOT` inside a buffer write but not through
+  `0x05`, so a batch could eat a bootloader key.
+- **`.vil` files formatted for git** — pretty-printed, arrays of keycodes collapsed onto one line, so a
+  layer is a diffable row instead of one key per line.
+- **A keyboard simulator** (`studio/vial/fake.py`) that reproduces the firmware byte for byte, so all of
+  this is tested without hardware.
+
 ## How it builds
 
 The build writes `custom_display.c`, `assets/` and generated blocks in `rules.mk` / `config.h` (originals kept as
@@ -130,6 +162,8 @@ Newer Pillow crashes QMK's image converter (trimmed palettes, float APNG delays)
 | `studio/server.py` | fonts, images, build, flash, export/import, live push, Vial backup |
 | `studio/legends.py` | key labels and the legend font (Python, C and JS mirrors) |
 | `studio/vialkeep.py` | Vial keymap backup/restore over HID |
+| `studio/vial/` | keymap editor: vendored Vial protocol (`upstream/`), device session, `.vil` files, catalogues, and a firmware simulator |
+| `studio/web/kb/` | the keymap pane: grid, keycode tray, shortcut registry, palette, store |
 | `companion/` | PC companion and the shared image pipeline |
 | `tests/` | the test suites below |
 | `packaging/` | Linux app-menu launcher, systemd user services, udev rule |
@@ -146,6 +180,13 @@ python3 tests/test_server.py                      # HTTP API against a simulated
 python3 tests/test_imgproc.py                     # image pipeline; palettes survive QMK's converter
 python3 tests/test_legends.py                     # legends: C == python == JS for every keycode × OS
 python3 tests/test_vialkeep.py                    # Vial backup/restore vs a simulated keyboard
+python3 tests/test_vial_upstream.py               # the vendored Vial code: no Qt, correct packets
+python3 tests/test_fake.py                        # the firmware simulator's quirks vs the real Keyboard
+python3 tests/test_definition.py                  # geometry, layout options, encoders
+python3 tests/test_catalog.py                     # keycode and settings catalogues
+python3 tests/test_kb_session.py                  # session: batches, isolation, journal, unlock
+python3 tests/test_kb_api.py                      # /api/kb/* against a simulated keyboard
+node tests/kb_contract.mjs                       # shortcut registry, grid, tray, palette (no browser)
 python3 tests/test_optimization.py                # asset reuse, cover transfer
 node tests/test_ui.mjs [--build]                  # headless Chrome drives the editor (LCDSTUDIO_URL, CHROME)
 ```

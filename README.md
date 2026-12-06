@@ -1,7 +1,7 @@
 # Lily58 LCD Studio
 
-Design what the two 135×240 screens on a Mechboards **Lily58 Pro R2G** show, then build and flash it, all from a
-browser. Built on [Vial](https://get.vial.today) / QMK Quantum Painter.
+Design what the two 135×240 screens on a Mechboards **Lily58 Pro R2G** show and edit the keymap, then build
+and flash it, all from a browser. Built on [Vial](https://get.vial.today) / QMK Quantum Painter.
 
 ![Editor](docs/editor.png)
 
@@ -19,6 +19,10 @@ browser. Built on [Vial](https://get.vial.today) / QMK Quantum Painter.
 - **Image quality** controls: sharpen, gamma-correct scaling, dithering.
 - **Keeps your Vial keymap** across flashes, and **Push live** changes colours and positions without reflashing.
 - Screen dim/sleep, accent colour that follows RGB or the album cover, custom boot screen.
+- **Keymap editor** in the same page: a full Vial editor — keymap, encoders, layout options, macros, tap
+  dance, combos, key overrides, alt repeat keys, QMK settings, lighting, matrix tester and `.vil` files.
+  With what Vial lacks: undo/redo, keycode search, multi-select, block copy/paste, layer names and layer
+  operations, a command palette, and shortcuts documented from one registry.
 
 ## Quick start
 
