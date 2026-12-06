@@ -147,15 +147,17 @@ What we add on top, because Vial has none of it:
   layer is a diffable row instead of one key per line.
 - **A keyboard simulator** (`studio/vial/fake.py`) that reproduces the firmware byte for byte, so all of
   this is tested without hardware.
-- **The board before the board** — with nothing plugged in the pane still draws the real thing:
-  `GET /api/kb/preview` feeds the checked-in `vial.json` to the same parser the device path uses, so the
-  stagger, the rotated thumbs, the two knobs and the keycode catalogue are the keyboard's own rather than
-  a skeleton that happens to have 58 cells. The keycaps are the keymap the board would boot with — the
-  compiled `LAYOUT()` defaults from `keymap.c`, or your latest Vial backup when the studio has one, put
-  into `[layer][row][col]` from `keyboard.json` order — and the status line names which of the two it
-  used. Layout options are applied to the grid in both directions: a cell whose only variant belongs to
-  another choice is not drawn, and a decal — KLE decoration that owns a matrix cell but has no switch
-  behind it — is never a keycap. Vial shows the same board only once a keyboard answers.
+- **The board before the board** — the pane connects on open: a board on USB means `POST /api/kb/connect`
+  and everything downstream reads the keyboard's own EEPROM keymap. Only when nothing answers does
+  `GET /api/kb/preview` draw the definition instead, and it draws the real thing: the checked-in
+  `vial.json` through the same parser the device path uses, so the stagger, the rotated thumbs, the two
+  knobs and the keycode catalogue are the keyboard's own rather than a skeleton that happens to have 58
+  cells. Those keycaps are the keymap the board would boot with — the compiled `LAYOUT()` defaults from
+  `keymap.c`, or your latest Vial backup when the studio has one, put into `[layer][row][col]` from
+  `keyboard.json` order — and the status line says which of the three it is showing, including why the
+  keyboard did not answer. Layout options are applied to the grid in both directions: a cell whose only
+  variant belongs to another choice is not drawn, and a decal — KLE decoration that owns a matrix cell
+  but has no switch behind it — is never a keycap. Vial shows nothing at all until a keyboard answers.
 
 ## How it builds
 

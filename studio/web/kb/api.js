@@ -62,12 +62,19 @@ export function createApi({ base = "", fetchImpl = null, mock = null, header = "
   const api = {
     mode: "mock",
     lastError: null,
+    connectError: null,  // why the keyboard did not answer, when one was expected to
     catalog: null,  // the preview carries one, so the tray shows the real keycodes without a keyboard
     state: mockState,
     async loadState() {
       if (!doFetch) return api._fallback("no fetch in this environment");
       try {
         const r = await doFetch(`${base}/api/kb/state`, { method: "GET", headers: { "X-Studio": header, Accept: "application/json" } });
+        // 409 is "no session yet", which is not the same as "no keyboard": the board can be sitting on USB
+        // with nothing having asked to talk to it. Vial connects the moment it opens; the pane does too.
+        if (r.status === 409) {
+          const connected = await api.connect();
+          if (connected) return connected;
+        }
         if (!r.ok) throw new Error(`GET /api/kb/state -> ${r.status} ${r.statusText || ""}`.trim());
         const data = await r.json();
         const problems = validateState(data);
@@ -79,6 +86,35 @@ export function createApi({ base = "", fetchImpl = null, mock = null, header = "
         const preview = await api.loadPreview();
         if (preview) return preview;
         return api._fallback(e.message);
+      }
+    },
+    // Open the session. One request, no retry loop: a locked or absent keyboard leaves `connectError` for
+    // the status line, and the preview still draws the board, so a failure costs nothing but a sentence.
+    async connect() {
+      if (!doFetch) return null;
+      try {
+        const r = await doFetch(`${base}/api/kb/connect`, {
+          method: "POST",
+          headers: { "X-Studio": header, "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await r.json().catch(() => null);
+        if (!r.ok || !data || !data.state) {
+          api.connectError = (data && data.error) || `POST /api/kb/connect -> ${r.status}`;
+          return null;
+        }
+        const problems = validateState(data.state);
+        if (problems.length) {
+          api.connectError = `the keyboard's snapshot is not usable: ${problems.slice(0, 3).join("; ")}`;
+          return null;
+        }
+        api.mode = "live";
+        api.lastError = null;
+        api.connectError = null;
+        return data.state;
+      } catch (e) {
+        api.connectError = e.message;
+        return null;
       }
     },
     // No keyboard on USB is the normal case, not an error: the definition on disk still knows the real

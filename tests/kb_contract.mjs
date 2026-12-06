@@ -3,7 +3,7 @@
 //   node tests/kb_contract.mjs          exits non-zero on the first failing assertion group
 
 import { mockState, createMockApi, MOCK_CATALOG, QK_BOOT } from "../studio/web/kb/mock.js";
-import { validateState } from "../studio/web/kb/api.js";
+import { createApi, validateState } from "../studio/web/kb/api.js";
 import {
   REGISTRY, SCOPES, RESERVED, ariaKeyshortcuts, comboStrings, isCharacterBinding, reservedCombos, resolve, formatKeys, scopesFor,
 } from "../studio/web/kb/shortcuts.js";
@@ -302,6 +302,56 @@ eq(sem.layer, 3, "setLayer clamps to the last layer");
 eq(KC_NO, 0x0000, "KC_NO is exported for callers");
 eq(KC_TRNS, 0x0001, "KC_TRNS is exported for callers");
 eq(cellKey(2, 3, 4), "2:3:4", "cell keys are stable strings");
+
+// ---------------------------------------------------------------------------------------------------------------
+console.log("\n# api: connect, and what happens when there is nothing to talk to");
+// A fetch stub keyed on path: `routes[path]` is (status, body), so each case below reads as the server's answer.
+const stub = (routes, calls = []) => async (url, opts = {}) => {
+  const path = url.replace(/^https?:\/\/[^/]+/, "");
+  calls.push(`${opts.method || "GET"} ${path}`);
+  const answer = routes[path];
+  if (answer === undefined) throw new Error(`no stub for ${path}`);
+  const [status, body] = typeof answer === "function" ? answer(opts) : answer;
+  return { ok: status >= 200 && status < 300, status, statusText: "", json: async () => body };
+};
+
+const live = mockState();
+const connectCalls = [];
+const connecting = createApi({ fetchImpl: stub({
+  "/api/kb/state": [409, { ok: false, error: "no keyboard session: POST /api/kb/connect first" }],
+  "/api/kb/connect": [200, { ok: true, reused: false, state: live }],
+}, connectCalls) });
+const fromDevice = await connecting.loadState();
+eq(connecting.mode, "live", "a 409 from /api/kb/state is followed by a connect, not by the mock");
+eq(connectCalls, ["GET /api/kb/state", "POST /api/kb/connect"],
+   "and the connect is the request that makes it live");
+eq(fromDevice.keymap[0][0], live.keymap[0][0], "the snapshot is the keyboard's own keymap");
+eq(connecting.connectError, null, "a successful connect leaves no error behind");
+
+const nothing = createApi({ fetchImpl: stub({
+  "/api/kb/state": [409, { ok: false, error: "no keyboard session: POST /api/kb/connect first" }],
+  "/api/kb/connect": [409, { ok: false, error: "the keyboard is not on USB" }],
+  "/api/kb/preview": [404, { ok: false, error: "no keyboard definition to preview" }],
+}) });
+const fallback = await nothing.loadState();
+eq(nothing.mode, "mock", "no session, no keyboard and no definition ends at the mock, which says so");
+eq(nothing.connectError, "the keyboard is not on USB", "and the reason the keyboard did not answer is kept");
+ok(Array.isArray(fallback.keymap) && fallback.keymap.length > 0, "the mock still draws something");
+
+const previewing = createApi({ fetchImpl: stub({
+  "/api/kb/state": [409, { ok: false, error: "no keyboard session" }],
+  "/api/kb/connect": [409, { ok: false, error: "the keyboard is not on USB" }],
+  "/api/kb/preview": [200, { state: { ...mockState(), preview: true, keymapFrom: "keymap.c" }, catalog: MOCK_CATALOG, source: "x/vial.json" }],
+}) });
+const board = await previewing.loadState();
+eq(previewing.mode, "preview", "with a definition but no keyboard the preview wins over the mock");
+eq(board.keymapFrom, "keymap.c", "and the preview says where its keycodes came from");
+ok(previewing.catalog === MOCK_CATALOG, "the preview hands the tray the real catalogue");
+
+const broken = createApi({ fetchImpl: async () => { throw new Error("network down"); } });
+await broken.loadState();
+eq(broken.mode, "mock", "a fetch that throws does not take the pane down with it");
+ok(/network down/.test(broken.connectError || broken.lastError || ""), "the failure is reported once, as a sentence");
 
 // ---------------------------------------------------------------------------------------------------------------
 console.log(`\n${failures ? `${failures} of ${checks} checks FAILED` : `all ${checks} checks passed`}`);
