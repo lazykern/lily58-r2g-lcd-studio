@@ -253,6 +253,12 @@ written before the code, not after.
 | WS7 matrix stream + live highlight | SSE endpoint, `studio/web/kb/matrix.js` | WS4 | 4 |
 | WS8 QoL pass | palette polish, multi-select, layer ops + index rewrite, export | WS5 | 4 |
 
+Where it stands after the first pass: M0 done; WS1-WS6 done (transport, firmware simulator, geometry,
+catalogues, session, `.vil`, API, the pane with grid/tray/layers/palette/help, the four feature tabs,
+macros, lighting, matrix stream, layer ops). Open: the layout-options panel in the UI, the matrix overlay
+on the grid, `.vil` in the File menu, PNG/cheat-sheet export, drag-and-drop from the tray, and the
+firmware-build extras of M10.
+
 Rules that keep this working: one file one owner; never edit another workstream's files (add a note
 to `CONTRACTS.md` instead); nobody but the integrator runs git; every workstream ships a test that
 passes standalone, because a workstream whose tests need someone else's half-finished file blocks
