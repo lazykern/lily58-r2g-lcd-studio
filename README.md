@@ -48,7 +48,11 @@ uv run companion --once      # check the keyboard answers
 [docs/details.md](docs/details.md) covers how your Vial keymap is kept, live push, legends, the image pipeline,
 companion text slots, the build, and the tests.
 
+[docs/vial-parity-plan.md](docs/vial-parity-plan.md) is the plan for a full keymap editor: Vial parity, then the
+quality-of-life work Vial never had.
+
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled Departure Mono font keeps its own licence
+GPL-2.0-or-later, see [LICENSE](LICENSE). The GPL is what Vial, VIA and QMK use, so code and keycode
+tables can be shared with them in both directions. The bundled Departure Mono font keeps its own licence
 ([studio/assets/DepartureMono-LICENSE.txt](studio/assets/DepartureMono-LICENSE.txt)).

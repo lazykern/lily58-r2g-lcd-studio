@@ -3,7 +3,7 @@ name = "lily58-r2g-lcd-studio"
 version = "0.1.0"
 description = "Visual editor and firmware builder for Mechboards Lily58 Pro R2G 135x240 LCDs"
 readme = "README.md"
-license = "MIT"
+license = "GPL-2.0-or-later"
 requires-python = ">=3.11"
 dependencies = [
     "milc>=1.9.0",
