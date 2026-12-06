@@ -32,13 +32,19 @@ function geometry() {
   const thumb = (row, col, x, y, rot) => put(row, col, x, y, { rot, rx: x + 0.5, ry: y + 0.5 });
   [[2, -8], [3, -8], [4, 8], [5, 8]].forEach(([col, rot], i) => thumb(4, col, 1.6 + i * 1.25, 4.5 + i * 0.05, rot));
   [[0, 8], [1, 8], [2, -8], [3, -8]].forEach(([col, rot], i) => thumb(9, col, 10.9 - i * 1.25, 4.5 + i * 0.05, rot));
-  put(4, 0, 0.35, 4.4, { encoder: 0 });
-  put(9, 5, 12.1, 4.4, { encoder: 1 });
-  keys.sort((a, b) => a.row - b.row || a.col - b.col);
+  // Knobs have no matrix position, exactly like definition.py: row/col null, index/direction address them.
+  const knob = (index, x, y) => keys.push({
+    row: null, col: null, x, y, w: 1, h: 1, rot: 0, rx: 0, ry: 0, labels: [], alt: [],
+    encoder: index, index, direction: 0,
+  });
+  knob(0, 0.35, 4.4);
+  knob(1, 12.1, 4.4);
+  keys.sort((a, b) => (a.row ?? 99) - (b.row ?? 99) || (a.col ?? 99) - (b.col ?? 99));
   return {
     rows: 10, cols: 6, lighting: "vialrgb", vibl: false, name: "Lily58 Pro R2G (mock)",
     width: RIGHT_X + 6, height: 5.65, keys,
-    encoders: [{ index: 0, row: 4, col: 0 }, { index: 1, row: 9, col: 5 }],
+    encoders: [{ index: 0, direction: 0, row: null, col: null },
+               { index: 1, direction: 0, row: null, col: null }],
     options: [
       { type: "bool", title: "Left Encoder" },
       { type: "select", title: "Split Backspace", choices: ["ANSI", "ISO"] },

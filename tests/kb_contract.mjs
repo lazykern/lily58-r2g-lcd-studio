@@ -131,7 +131,10 @@ console.log("\n# grid layout");
 const cells = layoutCells(state.geometry);
 const positions = new Set(cells.map((c) => `${c.row}:${c.col}`));
 eq(cells.length, positions.size, "one cell per matrix position");
-eq(cells.length, state.geometry.keys.length, "one cell per geometry key");
+const matrixKeys = state.geometry.keys.filter((k) => k.encoder == null || (k.row != null && k.col != null));
+eq(cells.length, matrixKeys.length, "one cell per geometry key that has a matrix position");
+eq(state.geometry.keys.length - matrixKeys.length, state.geometry.encoders.length,
+   "every knob is excluded from the grid and still listed in encoders");
 const overlaps = findOverlaps(cells);
 eq(overlaps.length, 0, `no cells overlap${overlaps.length ? ` (${overlaps.slice(0, 2).map(([a, b]) => `${a.row},${a.col} vs ${b.row},${b.col}`).join("; ")})` : ""}`);
 ok(cells.every((c) => Number.isFinite(c.x) && Number.isFinite(c.y) && c.w > 0 && c.h > 0), "every cell has a usable rectangle");

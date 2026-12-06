@@ -11,6 +11,7 @@ import { mountLayers } from "./layers.js";
 import { MOCK_CATALOG } from "./mock.js";
 import { mountPalette } from "./palette.js";
 import { REGISTRY, ariaKeyshortcuts, formatKeys, resolve } from "./shortcuts.js";
+import { TAB_ORDER, createTabsApi, mountTabs } from "./tabs.js";
 import { KC_NO, createStore } from "./store.js";
 import { codeIndex, findEntry, mountTray } from "./tray.js";
 
@@ -35,6 +36,12 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
     const hit = codes.get(code);
     return hit ? hit.label : `0x${code.toString(16).padStart(4, "0")}`;
   };
+  // The macros and dynamic-entry editors keep a keycode as both halves (id for `.vil` and the API, code for the
+  // wire), so they need the reverse of `codeIndex`, and the catalogue is the only thing that knows it.
+  const codeOf = (id) => {
+    const hit = findEntry(catalog, id);
+    return hit ? hit.code : null;
+  };
 
   root.classList.add("kb");
   root.innerHTML = "";
@@ -57,7 +64,15 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
     undoBtn, redoBtn, h("span", { class: "kb-sep" }), pushBtn, revertBtn, h("span", { class: "kb-sep" }),
     shortcutsBtn, paletteBtn, statusEl);
 
-  root.append(head, layerBar, h("div", { class: "kb-main" }, gridWrap, side));
+  // The tab strip sits above the view it changes, like Vial's, and the keymap view is one of the views: the layer
+  // bar and the grid belong to it, so switching to Macros hides them instead of leaving a dead grid behind.
+  const tabBar = h("div", { class: "kbtabs" });
+  const panelWrap = h("div", { class: "kb-views" });
+  const keymapView = h("div", {
+    class: "kb-view", role: "tabpanel", id: "kb-panel-keymap", "aria-labelledby": "kb-tab-keymap", tabindex: "-1",
+  }, layerBar, h("div", { class: "kb-main" }, gridWrap, side));
+  panelWrap.hidden = true;
+  root.append(head, tabBar, keymapView, panelWrap);
   gridWrap.append(gridEl);
   side.append(trayRoot);
 
@@ -116,11 +131,28 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
     focusSearch() { tray.focusSearch(); },
     openPalette() { palette.open(); },
     openHelp() { help.open(); },
+    // Tabs: the strip itself handles arrows; these three are what the registry and the palette call.
+    showTab(id) { return tabs.showTab(id); },
+    saveTab() { return tabs.saveCurrent(); },
+    resetTab() { return tabs.resetCurrent(); },
+    macroAddAction() { return macroVerb("addAction", "action added"); },
+    macroCopyAction() { return macroVerb("copyAction", "action copied"); },
+    macroDeleteAction() { return macroVerb("deleteAction", "action deleted"); },
+    macroMoveAction(delta) { return macroVerb(delta < 0 ? "moveActionUp" : "moveActionDown", "action moved"); },
+    async settingDefaults() {
+      if (tabs.current !== "settings") await tabs.showTab("settings");
+      const panel = tabs.active();
+      if (!panel || typeof panel.defaults !== "function") { status("The Settings tab is not available", "err"); return false; }
+      const done = await panel.defaults();
+      status(done ? "Wrote the firmware's default settings" : "Could not reset the settings", done ? "ok" : "err");
+      return done;
+    },
     // One Escape level per press: overlay, then selection, then nothing. Never two things at once.
     escapeOne() {
       if (palette.isOpen()) { palette.close(); return true; }
       if (help.isOpen()) { help.close(); return true; }
-      const openDialog = root.querySelector("dialog[open]");
+      if (tabs.picker.isOpen) { tabs.picker.close(); return true; }
+      const openDialog = document.querySelector("dialog[open]");
       if (openDialog) { openDialog.close(); return true; }
       if (store.clearSelection()) { status("Selection cleared"); return true; }
       return false;
@@ -182,6 +214,34 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
   ro?.observe(gridWrap);
 
+  // ---- tabs beside the grid ------------------------------------------------------------------------------------
+  const tabShortcuts = {};
+  for (const id of TAB_ORDER) {
+    const entry = ENTRY(`tab.${id}`);
+    if (entry) tabShortcuts[id] = { label: entry.label, keys: formatKeys(entry, { isMac }), aria: ariaKeyshortcuts(entry, { isMac }) };
+  }
+  const tabs = mountTabs({
+    bar: tabBar, host: panelWrap, state, catalog, labelOf, codeOf, tabShortcuts,
+    api: createTabsApi({ protocol: Number(state.protocol?.vial ?? 6), lighting: state.capabilities?.lighting || "" }),
+    onStatus: (msg, cls) => status(msg, cls),
+    onShow(id) {
+      const keymap = id === "keymap";
+      keymapView.hidden = !keymap;
+      panelWrap.hidden = keymap;
+      if (keymap) { fit(); grid.focusRoving(); }
+    },
+  });
+
+  // One verb, one status line: the macro panel owns what "the selected action" means.
+  async function macroVerb(method, done) {
+    if (tabs.current !== "macros") await tabs.showTab("macros");
+    const panel = tabs.active();
+    if (!panel || typeof panel[method] !== "function") { status("The Macros tab is not available", "err"); return false; }
+    const result = panel[method]();
+    status(result ? `Macro: ${done}` : "Nothing selected in this macro", result ? "ok" : "err");
+    return !!result;
+  }
+
   function renderChrome() {
     const dirty = store.changes().length;
     pushBtn.textContent = dirty ? `Push ${dirty}` : "Push";
@@ -199,8 +259,16 @@ export async function mountKb(root, { api = null, catalog = MOCK_CATALOG, isMac 
   status(client.mode === "live" ? `Connected: ${state.half} half, ${store.layers} layers` : `Mock mode: ${client.lastError || "no server"}`);
 
   const api2 = {
-    root, store, grid, tray, layers, palette, help, ctx, client, run,
-    destroy() { document.removeEventListener("keydown", onKeydown); unsubscribe(); ro?.disconnect(); grid.destroy(); tray.destroy(); layers.destroy(); },
+    root, store, grid, tray, layers, palette, help, tabs, ctx, client, run,
+    destroy() {
+      document.removeEventListener("keydown", onKeydown);
+      unsubscribe();
+      ro?.disconnect();
+      grid.destroy();
+      tray.destroy();
+      layers.destroy();
+      tabs.destroy();
+    },
   };
   globalThis.KB = api2;
   return api2;

@@ -169,3 +169,163 @@ dialog.kbh[open] { display: flex; flex-direction: column; }
   .kb-side { border-left: 0; border-top: 1px solid var(--kb-border); max-height: 40vh; }
 }
 @media (prefers-reduced-motion: reduce) { .kb * { transition: none !important; animation: none !important; } }
+
+/* tabs beside the grid ------------------------------------------------------------------------------------- */
+/* The pane is a grid of block rows; a view that is hidden has to stop taking a row, and `[hidden]` alone loses
+   to the class rules below (same specificity, author sheet wins over the UA sheet). */
+.kb [hidden] { display: none !important; }
+.kbtabs {
+  display: flex; gap: 2px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--kb-border);
+  background: var(--kb-bg);
+}
+.kbtab {
+  appearance: none; background: none; border: 1px solid transparent; color: var(--kb-muted);
+  font: inherit; font-size: 11px; padding: 4px 9px; cursor: pointer; min-height: 26px;
+}
+.kbtab:hover { color: var(--kb-text); border-color: var(--kb-border); }
+/* Selection is not the accent colour alone: the border, the weight and aria-selected all say it. */
+.kbtab.on { color: var(--kb-accent); border-color: var(--kb-accent); font-weight: 700; }
+.kbtab:focus-visible { outline: 2px solid var(--kb-text); outline-offset: -2px; }
+.kb-view, .kb-views { display: flex; flex-direction: column; min-height: 0; }
+.kb-views { border-top: 0; }
+.kb-panels { display: flex; flex-direction: column; min-height: 0; }
+.kb-panel { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+.kb-panel:focus-visible { outline: 2px solid var(--kb-text); outline-offset: -2px; }
+.kb-reason { color: var(--kb-muted); }
+.kb-reason p { margin: 0; }
+
+/* macro tab ------------------------------------------------------------------------------------------------ */
+.kbm, .kbd { display: flex; flex-direction: column; min-height: 0; }
+.kbm-grid, .kbd-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; min-height: 0; }
+.kbm-col, .kbd-col { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.kbm-slots, .kbd-slots {
+  display: flex; flex-direction: column; gap: 2px; overflow: auto; max-height: 60vh;
+  border: 1px solid var(--kb-border); padding: 4px;
+}
+/* A button lays its content out through its own anonymous box, which squeezes a two-row grid; the grid therefore
+   lives in a span and the button stays a plain block. `flex: none` is what keeps the column from shrinking every
+   row to fit: the list scrolls instead, which is the point of the max-height on the list. `height: auto` undoes
+   studio.css's `button { height: 26px }`, which these two-line rows cannot live inside. */
+.kbm-slot, .kbd-slot {
+  appearance: none; background: none; border: 1px solid transparent; color: inherit; font: inherit;
+  text-align: left; cursor: pointer; padding: 3px 6px; display: block; flex: none; height: auto;
+}
+.kbm-slotbody, .kbd-slotbody {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; align-items: baseline;
+}
+.kbm-slot:hover, .kbd-slot:hover { border-color: var(--kb-border); }
+.kbm-slot.on, .kbd-slot.on { border-color: var(--kb-accent); background: var(--kb-panel); }
+.kbm-slot:focus-visible, .kbd-slot:focus-visible { outline: 2px solid var(--kb-text); outline-offset: -2px; }
+.kbm-slotname, .kbd-slotidx { font-weight: 700; }
+.kbm-slotstate, .kbd-slotstate { color: var(--kb-muted); font-size: 10px; text-align: right; }
+.kbm-slotstate.bad { color: var(--kb-danger); }
+.kbm-slotsum, .kbd-slotstate { grid-column: 1 / -1; color: var(--kb-muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kbd-slot.used .kbd-slotidx::before { content: "\2022 "; color: var(--kb-accent); }
+.kbd-mark { grid-column: 1 / -1; font-size: 10px; }
+.kbd-mark.pending { color: var(--kb-accent); }
+.kbd-mark.rejected { color: var(--kb-danger); }
+
+.kbm-edit { gap: 8px; }
+.kbm-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.kbm-namelabel { display: inline-flex; gap: 6px; align-items: center; color: var(--kb-muted); }
+.kbm-name, .kbm-text, .kbm-delay, .kbs-int {
+  background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 3px 6px;
+}
+.kbm-name { min-width: 16ch; }
+.kbm-count { color: var(--kb-muted); font-size: 10px; margin-left: auto; }
+.kbm-actions, .kbm-tools, .kbm-add { margin: 0; }
+.kbm-actions {
+  list-style: none; padding: 4px; border: 1px solid var(--kb-border); overflow: auto; max-height: 34vh;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.kbm-act {
+  display: grid; grid-template-columns: 5ch minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
+  padding: 2px 6px; cursor: pointer; border: 1px solid transparent;
+}
+.kbm-act.on { border-color: var(--kb-accent); background: var(--kb-panel); }
+.kbm-act:focus-visible { outline: 2px solid var(--kb-text); outline-offset: -2px; }
+.kbm-actkind { color: var(--kb-muted); font-size: 10px; text-transform: uppercase; }
+/* A broken action says so in a word, not only in a colour. */
+.kbm-act.bad .kbm-actsize { color: var(--kb-danger); }
+.kbm-actsize { color: var(--kb-muted); font-size: 10px; }
+.kbm-empty { color: var(--kb-muted); padding: 8px; }
+.kbm-tools { display: flex; gap: 4px; flex-wrap: wrap; }
+.kbm-add { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.kbm-kind { background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 3px 6px; }
+.kbm-value { display: flex; gap: 6px; align-items: center; }
+.kbm-keys, .kbm-unit { color: var(--kb-muted); font-size: 10px; }
+.kbm-meter { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.kbm-meterbar { display: block; height: 4px; background: var(--kb-ok); width: 0; }
+.kbm-meter[data-state="warn"] .kbm-meterbar { background: var(--kb-warn); }
+.kbm-meter[data-state="over"] .kbm-meterbar { background: var(--kb-danger); }
+.kbm-metertext { color: var(--kb-muted); font-size: 10px; }
+.kbm-problem, .kbs-status { margin: 4px 0 0; color: var(--kb-muted); min-height: 1.4em; }
+.kbm-problem.ok, .kbs-status.ok { color: var(--kb-ok); }
+.kbm-problem.err, .kbs-status.err { color: var(--kb-danger); }
+.kbm-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+
+/* settings, lighting and dynamic-entry panels share the field look ----------------------------------------- */
+.kbs-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.kbs-count { color: var(--kb-muted); font-size: 10px; margin-right: auto; }
+.kbs-body { display: flex; flex-direction: column; gap: 12px; }
+.kbs-tab { border: 1px solid var(--kb-border); padding: 8px 10px; }
+.kbs-title { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--kb-muted); }
+.kbs-field { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin: 3px 0; }
+.kbs-field.off { opacity: .55; }
+.kbs-label { min-width: 18ch; }
+.kbs-hint { color: var(--kb-muted); font-size: 10px; }
+.kbs-bits { border: 1px solid var(--kb-border); margin: 4px 0; padding: 6px 8px; }
+.kbs-bits legend, .kbd-bits legend { color: var(--kb-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; padding: 0 4px; }
+.kbs-check { display: flex; gap: 6px; align-items: baseline; }
+/* Ten flags stacked is a wall of rows; the boxes flow and the group stays readable. */
+.kbs-checks, .kbd-checks { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.kbs-check input:focus-visible, .kbs-int:focus-visible, .kbs-head .kb-btn:focus-visible { outline: 2px solid var(--kb-text); outline-offset: 1px; }
+.kbs-absent, .kbs-empty { color: var(--kb-muted); margin: 4px 0; }
+.kbs-empty { padding: 16px; }
+
+/* lighting ------------------------------------------------------------------------------------------------ */
+.kbl2 { display: flex; flex-direction: column; min-height: 0; }
+.kbl2-body { display: flex; flex-direction: column; gap: 8px; }
+.kbl2-row { display: flex; gap: 12px; align-items: center; }
+.kbl2-power, .kbd-enabledlabel { display: inline-flex; gap: 6px; align-items: center; }
+.kbl2-select { background: var(--kb-bg); color: inherit; border: 1px solid var(--kb-strong); font: inherit; padding: 3px 6px; }
+/* studio.css says `input[type=range] { width: 100% }`, so the width has to outrank an attribute selector. */
+.kb input[type="range"].kbl2-range { width: min(240px, 40vw); }
+.kb input[type="range"].kbl2-hsv { width: min(120px, 22vw); }
+.kbl2-num { color: var(--kb-muted); font-size: 10px; min-width: 4ch; display: inline-block; }
+.kbl2-colour { display: grid; gap: 4px; justify-items: start; border: 1px solid var(--kb-border); padding: 8px; }
+.kbl2-swatchrow { display: flex; gap: 8px; align-items: center; }
+.kbl2-swatch { width: 44px; height: 26px; border: 1px solid var(--kb-strong); display: inline-block; }
+.kbl2-swatchtext { font-size: 10px; color: var(--kb-muted); }
+.kbl2-slider { display: grid; grid-template-columns: 12ch minmax(80px, 220px) 5ch; gap: 8px; align-items: center; }
+.kbl2-note { margin: 10px 0 0; color: var(--kb-muted); font-size: 10px; max-width: 70ch; }
+.kbl2-note code { border: 1px solid var(--kb-strong); padding: 0 3px; }
+
+/* dynamic entries ----------------------------------------------------------------------------------------- */
+.kbd-form { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
+.kbd-enabled { margin-bottom: 6px; }
+.kbd-keyrow { align-items: center; }
+.kbd-key {
+  appearance: none; background: var(--kb-panel); color: inherit; border: 1px solid var(--kb-strong);
+  font: inherit; padding: 3px 8px; cursor: pointer; display: inline-flex; gap: 8px; align-items: baseline;
+}
+.kbd-key:hover { border-color: var(--kb-muted); }
+.kbd-key:focus-visible { outline: 2px solid var(--kb-text); outline-offset: 1px; }
+.kbd-keyid { color: var(--kb-muted); font-size: 10px; }
+
+/* the shared keycode picker (a tray in a dialog) ---------------------------------------------------------- */
+dialog.kbpick {
+  border: 1px solid var(--kb-strong, var(--border-strong, #3a3a42));
+  background: var(--kb-bg, var(--bg, #0b0b0d)); color: var(--kb-text, var(--text, #f2f1ec));
+  padding: 0; width: min(440px, 94vw); max-width: 94vw; max-height: 80vh;
+}
+dialog.kbpick:not([open]) { display: none; }
+dialog.kbpick[open] { display: flex; flex-direction: column; }
+dialog.kbpick::backdrop { background: rgba(0, 0, 0, .55); }
+.kbpick-tray { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.kbpick-foot { display: flex; justify-content: flex-end; padding: 8px; border-top: 1px solid var(--kb-border); }
+
+@media (max-width: 860px) {
+  .kbm-grid, .kbd-grid { grid-template-columns: minmax(0, 1fr); }
+  .kbm-slots, .kbd-slots { max-height: 30vh; }
+}

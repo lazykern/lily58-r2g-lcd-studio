@@ -201,6 +201,27 @@ export const REGISTRY = [
   { id: "kb.push", label: "Push changes to the keyboard", keys: ["Mod+Enter"], when: "editor", group: "Device", run: (ctx) => ctx.push() },
   { id: "kb.revert", label: "Revert to keyboard state", keys: ["Mod+Shift+Backspace"], when: "editor", group: "Device", run: (ctx) => ctx.revert() },
 
+  // the tabs beside the grid, in Vial's order. Mod+Alt+digit is free in every browser we target (Mod+digit
+  // selects a browser tab, Mod+Alt+digit does nothing), so one keystroke reaches each tab.
+  ...[
+    ["keymap", 1, "Show the Keymap tab"], ["macros", 2, "Show the Macros tab"],
+    ["lighting", 3, "Show the Lighting tab"], ["settings", 4, "Show the Settings tab"],
+    ["tap_dance", 5, "Show the Tap Dance tab"], ["combo", 6, "Show the Combos tab"],
+    ["key_override", 7, "Show the Key Overrides tab"], ["alt_repeat", 8, "Show the Alt Repeat tab"],
+  ].map(([tab, digit, label]) => ({
+    id: `tab.${tab}`, label, keys: [`Mod+Alt+${digit}`], when: "editor", group: "Navigation",
+    run: (ctx) => ctx.showTab(tab),
+  })),
+  { id: "tab.save", label: "Save the open tab", keys: ["Mod+Alt+Enter"], when: "editor", group: "Device", run: (ctx) => ctx.saveTab() },
+  { id: "tab.reset", label: "Reset the open tab to the keyboard's values", keys: ["Mod+Alt+Backspace"], when: "editor", group: "Edit", run: (ctx) => ctx.resetTab() },
+  { id: "settings.defaults", label: "Settings: reset every setting to the firmware defaults", keys: ["Mod+Alt+Shift+R"], when: "editor", group: "Device", run: (ctx) => ctx.settingDefaults() },
+  // Macros: the four edits Vial cannot do at all, so they are worth a binding as well as a palette row.
+  { id: "macro.addAction", label: "Macro: add an action", keys: ["Mod+Alt+N"], when: "editor", group: "Edit", run: (ctx) => ctx.macroAddAction() },
+  { id: "macro.copyAction", label: "Macro: copy the selected action", keys: ["Mod+Alt+C"], when: "editor", group: "Edit", run: (ctx) => ctx.macroCopyAction() },
+  { id: "macro.deleteAction", label: "Macro: delete the selected action", keys: ["Mod+Alt+Delete"], when: "editor", group: "Edit", run: (ctx) => ctx.macroDeleteAction() },
+  { id: "macro.moveActionUp", label: "Macro: move the selected action up", keys: ["Mod+Alt+Shift+ArrowUp"], when: "editor", group: "Edit", run: (ctx) => ctx.macroMoveAction(-1) },
+  { id: "macro.moveActionDown", label: "Macro: move the selected action down", keys: ["Mod+Alt+Shift+ArrowDown"], when: "editor", group: "Edit", run: (ctx) => ctx.macroMoveAction(1) },
+
   // grid: only while a keycap has focus (accessibility: character keys must not fire elsewhere)
   { id: "grid.apply", label: "Apply keycode to selection", keys: ["Enter"], when: "grid", group: "Selection", run: (ctx) => ctx.applyPending() },
   { id: "grid.clear", label: "Clear selected keys", keys: ["Delete", "Backspace"], when: "grid", group: "Selection", run: (ctx) => ctx.clearSelection() },

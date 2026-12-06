@@ -75,6 +75,9 @@ function positionOf(key, options) {
 export function layoutCells(geometry, { options = [] } = {}) {
   const seen = new Map();
   for (const raw of geometry?.keys || []) {
+    // A knob has no matrix position (row/col are null, index/direction address it), so it has
+    // no place in the keycap grid. Knobs get their own control once the encoder map is editable.
+    if (raw.encoder != null && (raw.row == null || raw.col == null)) continue;
     const key = positionOf(raw, options);
     const id = `${key.row}:${key.col}`;
     if (seen.has(id)) continue; // one cell per matrix position, first one wins
